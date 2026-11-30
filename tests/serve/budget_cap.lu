@@ -1,4 +1,4 @@
-//! check: run(exit=0, stdout="envelope: 200 rt>0 true site=\noff: 200 rt>0 true\nstream: 200 rt>0 true site=\njoin: normal cls=0 wcode=0 rt>0 true | breach cls=2 wcode=0 rt=0\nbackstop: no admitted body crosses the cap\nlive: reclaimed true\n")
+//! check: run(exit=0, stdout="envelope: 200 rt>0 true site=\noff: 200 rt>0 true\nstream: 200 rt>0 true site=\njoin: normal cls=0 wcode=0 rt>0 true | breach cls=2 wcode=0 rt=0 | boundary cls=0 wcode=0 rt=64\nbackstop: no admitted body crosses the cap\nlive: reclaimed true\n")
 //! phase: run
 //! lanes: native
 //! conforms: err.union, err.propagate, mem.region.cap.1, mem.region.cap.3, conc.proc.exit
@@ -9,8 +9,9 @@
 //! gone, and the checked lane is not declared: it runs the file to the
 //! end but answers row 4's breach as `cls=0 wcode=0 rt=18` — its
 //! ledger charges the 18-byte body under the 64-byte cap, where the
-//! native ledger's envelope breaches it (a region's ledger units are
-//! per tier — the wolf guide's "compare relations, never numbers";
+//! native ledger's envelope breached it through wolf 0.2.41 (a
+//! region's ledger units are per tier — the wolf guide's "compare
+//! relations, never numbers";
 //! kasumi:~/lanes/ws62/t-chk.log). Native is the tier lobo ships; the
 //! cap's relations are pinned there.
 //!
@@ -32,11 +33,16 @@
 //!      through the proc, chunk by chunk, `mem_rt` the per-chunk high
 //!      water;
 //!   4. THE JOIN, driven directly (`budget.run_small` on a loopback
-//!      pair): a cap the body cannot fit (64) dies at the read with
+//!      pair): a cap the body cannot fit (32) dies at the read with
 //!      fault(alloc-contract), contained at the proc boundary
 //!      ([mem.region.cap.3], D68) and reported as class 2 with NOTHING
 //!      on the pipe (a killed proc wrote nothing); a roomy cap answers
-//!      class 0 with the measured bytes back through the pipe.
+//!      class 0 with the measured bytes back through the pipe. The
+//!      BOUNDARY is pinned on both sides: at wolf 0.2.42 a list's header
+//!      is 32 bytes (it was 40, charged 48), so the 18-byte body's read
+//!      peaks at exactly 64 and a 64-byte cap answers class 0 with
+//!      rt=64, where through 0.2.41 the same cap breached. A runtime
+//!      change that moves the header shows here as a moved boundary.
 //! serve maps class 2 to the 503 with a name (site=region). ws15's
 //! D40 re-baselines the envelope to `16 x pow2ceil(budget)` (the
 //! growth law ws14 measured), which CLOSES the band in which the
@@ -228,12 +234,13 @@ fn main() -> !int {
         ""
     }
     assert(got.starts_with("HTTP/1.1 200 OK"), "the proc wrote the response: {got}")
-    let breach = budget.run_small(sock, "{root}/small.html", head, 64, pipe.0, pipe.1)
+    let breach = budget.run_small(sock, "{root}/small.html", head, 32, pipe.0, pipe.1)
+    let edge = budget.run_small(sock, "{root}/small.html", head, 64, pipe.0, pipe.1)
     net_close(cli)?
     net_close(l)?
     net_close(sock) else |_| {}
     print(
-        "join: normal cls={ok.cls} wcode={ok.wcode} rt>0 {ok.rt > 0} | breach cls={breach.cls} wcode={breach.wcode} rt={breach.rt}",
+        "join: normal cls={ok.cls} wcode={ok.wcode} rt>0 {ok.rt > 0} | breach cls={breach.cls} wcode={breach.wcode} rt={breach.rt} | boundary cls={edge.cls} wcode={edge.wcode} rt={edge.rt}",
     )
 
     // 5. THE BACKSTOP THEOREM (D40, ws15). The ledger's growth law is
