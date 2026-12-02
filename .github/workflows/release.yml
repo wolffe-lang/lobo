@@ -358,8 +358,15 @@ jobs:
           set -euo pipefail
           a="lobo-${GITHUB_REF_NAME#v}-${{ matrix.host }}.tar.gz"
           base="https://github.com/${GH_REPO}/releases/download/${GITHUB_REF_NAME}"
-          curl -fsSL --retry 3 -o "$a" "$base/$a"
-          curl -fsSL --retry 3 -o "$a.sha256" "$base/$a.sha256"
+          # Retried through any error and bounded in time; this job has no checkout
+          # (the clean-stranger test), so the download is spelled out here, and a
+          # download that fails for good names itself.
+          fetch() {
+            curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 600 -o "$2" "$1" \
+              || { echo "FETCH-FAILURE $1 curl-exit=$?" >&2; exit 2; }
+          }
+          fetch "$base/$a" "$a"
+          fetch "$base/$a.sha256" "$a.sha256"
           ls -l
 
       - name: take the rehearsal archive
