@@ -14,6 +14,10 @@ answers by a plan, so no network is used:
 - fetch-failure-named: that failure prints `FETCH-FAILURE <url> curl-exit=<n>`.
 - fetch-argv-pinned-flags: -f, --retry 3, --retry-all-errors, --connect-timeout 30
   and --max-time 600 stay in the command.
+- release-fetch-retry-618, release-fetch-fails-the-step: the exact shell of release.yml's fetch() is extracted
+  from the workflow text and run under `bash -euo pipefail` against the same server: 618 once then the bytes (exit 0,
+  two requests); 618 always (exit 2, the named line, at most four requests, and the next command of the step NOT run).
+- release-fetch-delay-from-env: the function reads $FETCH_RETRY_DELAY, so these rows do not wait on its default.
 - fetch-sites-use-the-ladder: the three download sites (the Linux and macOS nginx source in ci.yml, the published archive in release.yml)
   go through the ladder, so the rows above cover what they run.
 
@@ -139,9 +143,72 @@ def row_uses(work):
     return '; '.join(why)
 
 
+def release_fetch_script(after):
+    """The exact shell of release.yml's fetch(), extracted from the workflow text, then `after`."""
+    text = (ROOT / '.github' / 'workflows' / 'release.yml').read_text()
+    m = re.search(r'^( +)fetch\(\) \{\n(.*?)^\1\}\n', text, re.M | re.S)
+    if not m:
+        return None
+    ind = m[1]
+    body = ''.join(l[len(ind):] + '\n' for l in (ind + 'fetch() {\n' + m[2] + ind + '}\n').splitlines())
+    return 'set -euo pipefail\n' + body + after
+
+
+def run_release(statuses, work, after):
+    script = release_fetch_script(after)
+    if script is None:
+        return None
+    plan = Plan(statuses)
+    s = serve(plan)
+    try:
+        url = 'http://127.0.0.1:%d/lobo-0.0.0-target.tar.gz' % s.server_address[1]
+        d = subprocess.run(['bash', '-c', script, 'bash', url, str(Path(work) / 'a.tar.gz')], capture_output=True, text=True,
+                           env={'PATH': os.environ['PATH'], 'FETCH_RETRY_DELAY': '1'}, timeout=120)
+        out = Path(work) / 'a.tar.gz'
+        return d, plan.requests, (out.read_bytes() if out.exists() else None), url
+    finally:
+        s.shutdown(); s.server_close()
+
+
+def row_release_618(work):
+    got = run_release([618, 200], work, 'fetch "$1" "$2"\necho REACHED\n')
+    if got is None:
+        return 'no fetch() in release.yml'
+    d, n, data, url = got
+    if d.returncode != 0 or 'REACHED' not in d.stdout:
+        return 'exit %d after %d request(s): %s' % (d.returncode, n, d.stderr.strip())
+    if data != BODY:
+        return 'exit 0 but the bytes differ'
+    return '' if n == 2 else '%d requests, wanted 2' % n
+
+
+def row_release_fails_the_step(work):
+    got = run_release([618], work, 'fetch "$1" "$2"\necho CONTINUED\n')
+    if got is None:
+        return 'no fetch() in release.yml'
+    d, n, data, url = got
+    why = []
+    if d.returncode != 2:
+        why.append('exit %d, wanted 2' % d.returncode)
+    if 'CONTINUED' in d.stdout:
+        why.append('the step went on after a failed download')
+    if not re.search(r'^FETCH-FAILURE %s curl-exit=\d+' % re.escape(url), d.stderr, re.M):
+        why.append('no named FETCH-FAILURE line: %r' % d.stderr.strip())
+    if n > 4:
+        why.append('%d requests, past one and three retries' % n)
+    return '; '.join(why)
+
+
+def row_release_delay(work):
+    text = (ROOT / '.github' / 'workflows' / 'release.yml').read_text()
+    return '' if 'FETCH_RETRY_DELAY' in text else 'release.yml fixes the retry delay at 5 s, so its rows would wait about 15 s each'
+
+
 def main():
     rows = [('fetch-retry-618', row_618), ('fetch-retry-gives-up', row_gives_up), ('fetch-failure-named', row_named),
-            ('fetch-argv-pinned-flags', row_argv), ('fetch-sites-use-the-ladder', row_uses)]
+            ('fetch-argv-pinned-flags', row_argv), ('fetch-sites-use-the-ladder', row_uses),
+            ('release-fetch-retry-618', row_release_618), ('release-fetch-fails-the-step', row_release_fails_the_step),
+            ('release-fetch-delay-from-env', row_release_delay)]
     failed = 0
     for name, row in rows:
         with tempfile.TemporaryDirectory() as work:
