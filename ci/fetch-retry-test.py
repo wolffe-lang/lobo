@@ -130,10 +130,12 @@ def row_uses(work):
         why.append('ci.yml calls tools/lobo-fetch %d times, wanted 2 (Linux and macOS nginx)' % ci.count('tools/lobo-fetch'))
     if re.search(r'curl -fsSL --retry 3 -o', rel):
         why.append('release.yml still downloads the archive with --retry 3 alone')
-    if rel.count('--retry-all-errors') < 2 or rel.count('FETCH-FAILURE') < 2:
+    if '--retry-all-errors' not in rel or 'FETCH-FAILURE' not in rel:
         why.append('release.yml download lacks --retry-all-errors or the named FETCH-FAILURE line')
-    if rel.count('--max-time') < 2:
+    if '--max-time' not in rel:
         why.append('release.yml download is not bounded in time')
+    if rel.count('fetch "$base/') != 2:
+        why.append('release.yml does not fetch both the archive and its digest through fetch()')
     return '; '.join(why)
 
 
