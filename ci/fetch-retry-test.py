@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""the rig's CI downloads, retried through a transient error of any kind.
+
+    ci/fetch-retry-test.py
+
+GitHub has answered a release download with HTTP 618, which curl's --retry does
+not count as transient, so one bad answer ended a toolchain stage. Each row runs
+exactly the command tools/lobo-fetch builds against a loopback HTTP server that
+answers by a plan, so no network is used:
+
+- fetch-retry-618: 618 once, then the bytes. Exit 0, the bytes on disk, two requests.
+- fetch-retry-gives-up: 618 always. Exit 2 after at most four requests (one try and
+  three retries): a lasting error is still an error.
+- fetch-failure-named: that failure prints `FETCH-FAILURE <url> curl-exit=<n>`.
+- fetch-argv-pinned-flags: -f, --retry 3, --retry-all-errors, --connect-timeout 30
+  and --max-time 600 stay in the command.
+- fetch-sites-use-the-ladder: the three download sites (the Linux and macOS nginx source in ci.yml, the published archive in release.yml)
+  go through the ladder, so the rows above cover what they run.
+
+Prints PASS or FAIL per row, then FETCH-RETRY-ROWS rows=N failed=M; exit 1 when any row fails.
+"""
+import http.server
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BODY = b'ladder-archive-bytes\n' * 64
+
+
+class Plan:
+    def __init__(self, statuses):
+        self.statuses, self.requests = statuses, 0
+        self.lock = threading.Lock()
+
+    def next(self):
+        with self.lock:
+            i = self.requests
+            self.requests += 1
+        return self.statuses[min(i, len(self.statuses) - 1)]
+
+
+def serve(plan):
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            code = plan.next()
+            if code == 200:
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(BODY)))
+                self.end_headers()
+                self.wfile.write(BODY)
+            else:
+                self.send_response(code, 'Transient')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s
+
+
+def sh(*args):
+    tool = ROOT / 'tools' / 'lobo-fetch'
+    if not tool.exists():
+        return 127, '', 'tools/lobo-fetch does not exist'
+    env = {'PATH': os.environ['PATH'], 'FETCH_RETRY_DELAY': '1'}
+    d = subprocess.run([str(tool)] + list(args), capture_output=True, text=True, env=env, timeout=120)
+    return d.returncode, d.stdout, d.stderr
+
+
+def run_plan(statuses, work):
+    plan = Plan(statuses)
+    s = serve(plan)
+    try:
+        url = 'http://127.0.0.1:%d/lupin-0.0.0-target.tar.gz' % s.server_address[1]
+        out = Path(work) / 'archive.tar.gz'
+        code, o, err = sh(url, str(out))
+        return code, plan.requests, (out.read_bytes() if out.exists() else None), err.strip(), url
+    finally:
+        s.shutdown(); s.server_close()
+
+
+def row_618(work):
+    code, requests, got, err, url = run_plan([618, 200], work)
+    if code != 0:
+        return 'exit %d after %d request(s): %s' % (code, requests, err)
+    if got != BODY:
+        return 'exit 0 but the bytes differ'
+    return '' if requests == 2 else 'exit 0 after %d requests, wanted 2' % requests
+
+
+def row_gives_up(work):
+    code, requests, got, err, url = run_plan([618], work)
+    if code != 2:
+        return 'exit %d, wanted 2' % code
+    return '' if requests <= 4 else '%d requests, past one and three retries' % requests
+
+
+def row_named(work):
+    code, requests, got, err, url = run_plan([618], work)
+    return '' if re.search(r'^FETCH-FAILURE %s curl-exit=\d+' % re.escape(url), err, re.M) else 'no named line: %r' % err
+
+
+def row_argv(work):
+    code, out, err = sh('--print-curl-argv', 'URL', 'OUT')
+    if code:
+        return err.strip()
+    words = out.split()
+    if not any(w.startswith('-') and not w.startswith('--') and 'f' in w for w in words):
+        return 'missing: -f'
+    pairs = ['--retry 3', '--retry-all-errors', '--connect-timeout 30', '--max-time 600']
+    text = ' ' + ' '.join(words) + ' '
+    missing = [p for p in pairs if (' %s ' % p) not in text and (' %s' % p) not in text]
+    return ('missing: ' + ', '.join(missing)) if missing else ''
+
+
+def row_uses(work):
+    ci = (ROOT / '.github' / 'workflows' / 'ci.yml').read_text()
+    rel = (ROOT / '.github' / 'workflows' / 'release.yml').read_text()
+    why = []
+    if re.search(r'curl -sSLO', ci):
+        why.append('ci.yml still downloads nginx with a bare curl -sSLO')
+    if ci.count('tools/lobo-fetch') != 2:
+        why.append('ci.yml calls tools/lobo-fetch %d times, wanted 2 (Linux and macOS nginx)' % ci.count('tools/lobo-fetch'))
+    if re.search(r'curl -fsSL --retry 3 -o', rel):
+        why.append('release.yml still downloads the archive with --retry 3 alone')
+    if rel.count('--retry-all-errors') < 2 or rel.count('FETCH-FAILURE') < 2:
+        why.append('release.yml download lacks --retry-all-errors or the named FETCH-FAILURE line')
+    if rel.count('--max-time') < 2:
+        why.append('release.yml download is not bounded in time')
+    return '; '.join(why)
+
+
+def main():
+    rows = [('fetch-retry-618', row_618), ('fetch-retry-gives-up', row_gives_up), ('fetch-failure-named', row_named),
+            ('fetch-argv-pinned-flags', row_argv), ('fetch-sites-use-the-ladder', row_uses)]
+    failed = 0
+    for name, row in rows:
+        with tempfile.TemporaryDirectory() as work:
+            try:
+                got = row(work)
+            except Exception as e:
+                got = '%s: %s' % (type(e).__name__, e)
+        if got:
+            failed += 1
+            print('FAIL %s %s' % (name, got), flush=True)
+        else:
+            print('PASS %s' % name, flush=True)
+    print('FETCH-RETRY-ROWS rows=%d failed=%d' % (len(rows), failed), flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
