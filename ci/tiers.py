@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""ci/tiers.py — which jobs a CI run runs, and whether it ran them (tl28,
-ruling #92; wolf-lang's ci/tiers.py, tl21, cut to lobo).
+"""ci/tiers.py — which jobs a CI run runs, and whether it ran them (lobo#97,
+from wolf-lang's ci/tiers.py, wolf-lang#754, cut to lobo).
 
     ci/tiers.py plan [--event E] [--action A] [--label L] [--labels L1,L2]
                      [--tier full|pr] [--input KEY=VALUE]...
@@ -32,8 +32,8 @@ THE TIERS. A job is a job of .github/workflows/ci.yml between `plan` and
   noop     nothing but the plan and the verdict: a pull request whose
            changed paths are ALL prose, and a `labeled` event for a label
            other than `full-matrix`.
-  measure  a dispatch with `parity`, `profile` or `syscalls` (ws22, ws25,
-           ws27): the linux job alone, which runs the measurement INSTEAD
+  measure  a dispatch with `parity`, `profile` or `syscalls` (`94af3b4`,
+           lobo#9): the linux job alone, which runs the measurement INSTEAD
            of the gauntlet, as before. A number, never merge evidence.
 
 A dispatch with `tier` pr reads the dispatched branch's change against
@@ -141,7 +141,7 @@ RULES = [
     (".gitattributes", LINUX),
 ]
 # --- end of this repository's -------------------------------------------------
-# Below: the planner itself, the same in every repository tl28 tiered (wolf-std,
+# Below: the planner itself, the same in every repository tiered this way (wolf-std,
 # pelt, wolf-book, lobo, boreutils, wolf-lsp). Only the docstring and the
 # block above are this repository's.
 

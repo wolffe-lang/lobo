@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""ci/tiers-test.py — the planner's own proof (tl28; wolf-lang's
-ci/tiers-test.py, tl21, cut to lobo). python3, git and bash only.
+"""ci/tiers-test.py — the planner's own proof (lobo#97; wolf-lang's
+ci/tiers-test.py, wolf-lang#754, cut to lobo). python3, git and bash only.
 
     ci/tiers-test.py
 
@@ -22,7 +22,7 @@ ci/tiers-test.py, tl21, cut to lobo). python3, git and bash only.
       cancel-in-progress is for pull requests only and every other run has a
       concurrency group of its own run id; the trunk push (and no other
       branch's), the nightly, the label and the dispatch's `tier` input are
-      there; the full tier's hosts are the ones the jobs ran on before tl28.
+      there; the full tier's hosts are the ones the jobs ran on before lobo#97.
   T5  the tripwire: no line of this repository's code that reads a file
       names a path the planner calls prose (THIS repository's block). The
       search is shown to fire on paths it must find. (A WARN, not a
@@ -96,7 +96,7 @@ PR_PATHS = [(p, ["gauntlet"]) for p in [
     ".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/actions/acquire-toolchain/action.yml",
     "ci/tiers.py", "ci/tiers-test.py", "ci/nightly-red.sh", "LICENSE", "LICENSE-TRAINING-DATA", ".gitignore",
     ".gitattributes"]]
-PROSE_PATHS = ["notes/ws66-evidence.md", "CLAUDE.md", "notes/ws67-contract.md", "notes/ws66-evidence/x.log"]
+PROSE_PATHS = ["notes/example-evidence.md", "CLAUDE.md", "notes/example-contract.md", "notes/example-evidence/x.log"]
 PR_UNIONS = []
 READS = re.compile(r"\bopen\(|\.read\(|read_text|os\.path\.join|\bPath\(|"
                    r"\b(cat|source|cp|diff|cmp|grep|sed|awk|head|tail|wc|ls|find|read|mv|tar|for)\b|<\s*\S|^\s*\.\s+\S|\[\s+!?\s*-[efdrs]\s")
@@ -336,7 +336,7 @@ say(re.search(r"^  schedule:\n(\s+#.*\n)*\s+- cron: ", wf, re.M) is not None, "T
 say("    types: [opened, synchronize, reopened, labeled]\n" in wf, "T4 adding a label starts a run")
 say(re.search(r"^  workflow_dispatch:\n    inputs:\n(?:      [a-z_]+:\n(?:        .*\n)+)*      tier:\n", wf, re.M) is not None
     and "        options: [full, pr]\n" in wf, "T4 a dispatch takes the tier input, full or pr")
-say(plan(event="push")["matrix"] == ALL_HOSTS, "T4 the full tier's hosts are the ones before tl28: %s" % json.dumps(BEFORE_HOSTS))
+say(plan(event="push")["matrix"] == ALL_HOSTS, "T4 the full tier's hosts are the ones before tiering: %s" % json.dumps(BEFORE_HOSTS))
 say(all(e in ALL_HOSTS.get(k, []) for k, v in BEFORE_HOSTS.items() for e in v) and
     all(len(ALL_HOSTS[k]) == len(v) for k, v in BEFORE_HOSTS.items()), "T4 no host left the full tier")
 
