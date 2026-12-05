@@ -15,13 +15,13 @@ an outside machine fetching the page) right before filming.
 
 | what | value |
 |---|---|
-| lobo | 0.1.2 (Homebrew), which carries ws49's fixes (lobo#46, #47, #54) that scenes 4 to 6 assume; `REEL_LOBO_VERSION=lobo/0.1.2+dev` for a trunk build, `lobo/0.1.1` for the older release |
+| lobo | 0.1.2 (Homebrew), which carries lobo#56's fixes (lobo#46, #47, #54) that scenes 4 to 6 assume; `REEL_LOBO_VERSION=lobo/0.1.2+dev` for a trunk build, `lobo/0.1.1` for the older release |
 | wolf | 0.2.20 (`~/.local/bin` first on `PATH`) |
 | cloudflared | 2026.9.3 |
 | local address | `http://127.0.0.1:8088` (port 8080 is llama-swap: never used here); `REEL_PORT` moves the scripts to another port, and `listen` in `conf/site.conf` must move with it (a rehearsal copy, never the filming folder) |
-| public address | `REEL_PUBLIC_URL`, default `https://wolf.espadonne.com` (named tunnel `wolf-demo`, config `REEL_TUNNEL_CONFIG`, default `tunnel.yml` beside the scripts, else `~/scratch/wolf/lobo-demo/tunnel.yml`) |
+| public address | `REEL_PUBLIC_URL`, default `https://wolf.example.com` (named tunnel `wolf-demo`, config `REEL_TUNNEL_CONFIG`, default `tunnel.yml` beside the scripts, else `~/scratch/wolf/lobo-demo/tunnel.yml`) |
 | fallback | `REEL_PUBLIC_URL=quick` runs a Cloudflare quick tunnel and reads its random URL from the tunnel log |
-| outside witness | `ssh almanta` (`REEL_OUTSIDE`) |
+| outside witness | `ssh` to `REEL_OUTSIDE`, a host outside your network |
 | nginx contrast | scenes 2 and 3 run a real `nginx -t` / `-T` when one is found (`REEL_NGINX`, else `PATH`, else the lobo checkout's pinned oracle in `tests/differential/bin/`); without one they skip that beat |
 
 Terminal: about 60 columns, large font, any folder. Every script
@@ -30,9 +30,9 @@ moves into its own folder first, so a full path (`bash
 only a folder with no `conf/nginx.conf`. A raw `lobo` command needs
 `-p <reel> -c <reel>/conf/nginx.conf` from another folder, which a
 lobo 0.1.2 honours for the control socket too (lobo#54); with 0.1.1,
-type raw `lobo` commands in the reel folder. The maintainer films from a copy at
+type raw `lobo` commands in the reel folder. The film is shot from a copy at
 `~/scratch/wolf/lobo-demo` (every file here, plus `tunnel.yml`);
-scripts use a `tunnel.yml` beside them when there is one. `SHOTLIST.md` is the maintainer's edit
+scripts use a `tunnel.yml` beside them when there is one. `SHOTLIST.md` is the edit
 plan, shot by shot, built on these scripts; this file is the
 runbook behind it.
 
@@ -54,7 +54,7 @@ cd demo/reel
 4. `lobo -t` passes
 5. lobo starts and `GET /` answers 200 with the `<h1>`
 6. the tunnel registers a connection
-7. **almanta fetches the public URL: 200 with the `<h1>`** (asked before this Mac ever looks the name up, so no cached NXDOMAIN can poison the browser)
+7. **The outside host fetches the public URL: 200 with the `<h1>`** (asked before this Mac ever looks the name up, so no cached NXDOMAIN can poison the browser)
 8. this Mac fetches the public URL (the browser's resolver and path)
 9. `/metrics` answers
 10. the control socket answers `pong`
@@ -66,7 +66,7 @@ tears down anything it started.
 
 lobo stopped through its control socket (`lobo -s stop`), the tunnel
 process stopped by its exact pid, port 8088 free, no reel process
-left, and the public URL no longer serving the page from almanta
+left, and the public URL no longer serving the page from the outside host
 (the named tunnel answers 530 when it is down).
 
 Processes are identified by the pid each script recorded AND their
@@ -124,13 +124,13 @@ $ grep location conf/site.conf
     location / { }
     location = / { }
     location /files/ {
-$ lobo -t --request 'GET http://wolf.espadonne.com/files/big.bin' 2>/dev/null | grep -E '^location|candidate|^decision'
+$ lobo -t --request 'GET http://wolf.example.com/files/big.bin' 2>/dev/null | grep -E '^location|candidate|^decision'
 location: /files/ (./conf/site.conf:11)
   candidate location / (./conf/site.conf:9) — lost: the prefix matches, but a longer prefix won (1 < 7)
   candidate location = / (./conf/site.conf:10) — lost: the path is not exactly this location's `=` argument
   candidate location /files/ (./conf/site.conf:11) — won: the longest matching prefix wins (7 bytes)
 decision: would serve: html/files/big.bin (not checked)
-$ lobo -t --request 'GET http://wolf.espadonne.com/' 2>/dev/null | grep ...
+$ lobo -t --request 'GET http://wolf.example.com/' 2>/dev/null | grep ...
 location: / (./conf/site.conf:10)
   ... = / ... — won: exact match — `location =` beats every prefix and regex
 $ nginx -p . -c conf/nginx.conf -t
@@ -325,13 +325,13 @@ third-party module or the commercial build", which skips
 internet."
 
 ```
-$ open https://wolf.espadonne.com
+$ open https://wolf.example.com
 ```
 
 Before the browser opens, the script fetches the URL itself; if it
 is not a 200 with the page's `<h1>`, it prints `NOT LIVE` and does
 not open anything. Rehearsals (`REEL_REHEARSAL=1`) fetch the URL from
-this Mac and from almanta instead of opening a browser.
+this Mac and from the outside host instead of opening a browser.
 
 **nginx:** no contrast. The public HTTPS here is Cloudflare's tunnel;
 lobo serves plain HTTP on loopback. (lobo has ACME, `cert auto`, but
@@ -343,7 +343,7 @@ certificates.)
 
 All found while building this reel, filed with witnesses, and
 reproduced on trunk (866789c) as well as 0.1.1. The first three are
-fixed by ws49 and released in 0.1.2:
+fixed by lobo#56 and released in 0.1.2:
 
 - lobo#46: **a slow download stalls the server for 3 to 8 s as it
   starts.** Requests and control verbs that arrive in that window
@@ -388,7 +388,7 @@ nothing secret, but not nothing). To hide them, add a rule above the
 hostname's rule in the tunnel config:
 
 ```yaml
-  - hostname: wolf.espadonne.com
+  - hostname: wolf.example.com
     path: ^/(metrics|status\.json)$
     service: http_status:404
 ```
@@ -401,5 +401,5 @@ hostname's rule in the tunnel config:
 | `conf/nginx.conf`, `conf/site.conf` | the config (lobo reads nginx's grammar; the default config path means `lobo -t`, `-T`, `-s`, `status` need no flags) |
 | `lib.sh` | shared settings and helpers |
 | `preflight.sh`, `scene0.sh` ... `scene7.sh`, `teardown.sh` | the reel (`scene4.sh` and `scene5.sh` also take the shot list's sub-steps) |
-| `SHOTLIST.md` | the maintainer's shot list for the edit |
+| `SHOTLIST.md` | the shot list for the edit |
 | `rehearse.sh` | the whole reel, timed, with scene 7 fetching instead of opening |
