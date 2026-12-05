@@ -2910,7 +2910,7 @@ whole process for `proxy_read_timeout`.
 
 ### The predictions (the contract commit `05d6897`, §3)
 
-- Held: zero diagnostics at 0.2.22; no E0817, no E1010; the else-less `if` rule
+- Held: zero diagnostics at 0.2.22; no E0817, no E1010; ruling #34
   absent from 0.2.22; stamps only; gauntlet green at the pin; the 1.3 MB
   file does not stall on linux; the 24 MiB stall at trunk past every
   probe's bound and under 50 ms at head; #47 and #54 red at trunk as
