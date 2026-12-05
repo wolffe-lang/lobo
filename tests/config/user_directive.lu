@@ -3,20 +3,20 @@
 //! lanes: native checked lupin
 //! stage-src: config
 //!
-//! ws41: the `user` directive. nginx drops privileges when its master
+//! The `user` directive. nginx drops privileges when its master
 //! is root and warns when it is not (probed against nginx/1.30.4: `[warn]
 //! the "user" directive makes sense only if the master process runs
-//! with super-user privileges, ignored in <file>:<line>`, exit 0). ws67
+//! with super-user privileges, ignored in <file>:<line>`, exit 0). lobo#98
 //! (lobo#96): lobo drops too — as root the verdict is `drop:` and the
 //! ids resolve from the account files by nginx's rules (measured as root
-//! in a container, notes/ws67-contract.md §2: `user lw lwx;` is uid
+//! in a container, lobo#98: `user lw lwx;` is uid
 //! 1500, gid 1600, groups 1600; `user lw;` takes the group NAMED lw,
 //! 1500, and groups 1500 1600; an unknown name is `getpwnam("x") failed`
-//! / `getgrnam("x") failed`, located). Through ws66 root was refused by
-//! name. A host with no uid answer is still refused. ws68 (the `user`
+//! / `getgrnam("x") failed`, located). Through lobo#93 root was refused by
+//! name. A host with no uid answer is still refused. lobo#103 (the `user`
 //! default, ruled at audit "match nginx"): root with NO `user` line drops
 //! to nginx's default `user nobody nobody`, resolved as the pinned nginx
-//! was measured to resolve it (notes/ws68-contract.md §3: the account
+//! was measured to resolve it (lobo#103: the account
 //! named nobody; the group named nobody, else nogroup — the group is the
 //! nginx build's; that gid and every group listing nobody), except where
 //! no account named nobody exists (nginx refuses to start), on a host
@@ -54,7 +54,7 @@ fn main() -> !int {
         "unprivileged: nginx's warning, located: {w}",
     )
     let r = config.user_verdict(c1, 0)
-    assert(r == "drop:t.conf:1", "root: the drop is asked for, located (ws41-ws66: refused): {r}")
+    assert(r == "drop:t.conf:1", "root: the drop is asked for, located (refused before): {r}")
     assert(config.user_drops(c1, 0), "root with a user line drops")
     assert(!config.user_drops(c1, 1000), "not root: no drop")
     assert(
@@ -68,7 +68,7 @@ fn main() -> !int {
         "unknown uid: the reason names the missing answer: {u}",
     )
 
-    // ---- ws67: the ids, by nginx's rules, off the account files' texts
+    // ---- lobo#98: the ids, by nginx's rules, off the account files' texts
     let pw = "root:x:0:0:root:/root:/bin/sh\nlw:x:1500:1500::/nonexistent:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/:/usr/bin/nologin\n"
     let gr = "root:x:0:\nlw:x:1500:\nlwx:x:1600:lw\nnobody:x:65534:\nother:x:1700:root,lw\n"
     let a = config.user_ids(conf_of("user lw lwx;"), pw, gr)
@@ -104,7 +104,7 @@ fn main() -> !int {
     let none = config.user_ids(c0, pw, gr)
     assert(none.ok && none.uid == -1, "no user line: nothing to resolve")
 
-    // ---- ws68: nginx's default, as measured (notes/ws68-contract.md §3)
+    // ---- lobo#103: nginx's default, as measured (lobo#103)
     let nb_pw = "root:x:0:0::/root:/bin/sh\nnobody:x:65534:65534:Kernel Overflow User:/:/usr/bin/nologin\n"
     let arch_gr = "root:x:0:\nnobody:x:65534:\n"
     let ubu_gr = "root:x:0:\nnogroup:x:65534:\n"
