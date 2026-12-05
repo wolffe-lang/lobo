@@ -10,7 +10,7 @@
 //! is held to the pinned nginx by the two-sided differential.
 //! Direction (ARCHITECTURE.md, locked): {main, serve} → proxy →
 //! {config, http, resolver}; proxy reads the config model, http's byte
-//! predicates and the resolver's answers, never the other way. ws29
+//! predicates and the resolver's answers, never the other way. lobo#11
 //! (lobo#4): this line used to name `obs` as a callee and lobo has
 //! never had that arrow — proxy raises no log line of its own, it
 //! answers and its caller logs. ARCHITECTURE.md's re-read against the
@@ -21,7 +21,7 @@
 //! closeout and the directive table.
 //! Lane note: net moves `str`, not bytes (D8/#137) — a proxied body
 //! with a code point split across a read boundary is the `utf8` row,
-//! handled as the str path ws02 established; binary bodies wait on the
+//! handled as the str path `003f3cc` established; binary bodies wait on the
 //! net bytes tier.
 //! File-header note (F-0016): comments never sit directly above a
 //! dotted call in this repo; `wolf fmt` splits the call at the dot.
@@ -33,8 +33,8 @@ use std.net
 use std.x.tls.cert
 use std.x.tls.client as tlsc
 
-/// This module's interface version. Bumped from the ws00 stub as
-/// ws03's first real surface lands. Total; never traps.
+/// This module's interface version. Bumped from the `830eb55` stub as
+/// `2d71d0e`'s first real surface lands. Total; never traps.
 pub fn version() -> str {
     "0.1.0"
 }
@@ -76,7 +76,7 @@ pub fn peer_count(p: UpPool) -> int {
 /// unknown unit → seconds.
 
 /// `n` CSPRNG octets as a byte list. `os_random` is the one producer
-/// the language still answers `List[int]` from after s136 ([os.random]
+/// the language still answers `List[int]` from after wolf-lang#236 ([os.random]
 /// pins it there on purpose — the row is a draw count, not a byte
 /// read), so this narrowing walk sits at every crypto call site. The
 /// twin of `tls.rand_bytes` and `acme.rand_bytes`; the three modules
@@ -342,8 +342,8 @@ pub fn peer_down(fails: int, last_fail_ms: int, max_fails: int, fail_ms: int, no
 // proxy_pass parse + the rewrite table (probed from the oracle first)
 // ------------------------------------------------------------------
 
-/// A parsed proxy_pass target. `scheme` is "http" or "https" (wsm04,
-/// the D21 retirement: the https leg rides std.x.tls.client).
+/// A parsed proxy_pass target. `scheme` is "http" or "https" (`f3dc03a`,
+/// the https-upstream retirement: the https leg rides std.x.tls.client).
 /// `is_pool` true means `authority` is an upstream pool name; false
 /// means a direct host:port. `has_uri` says a path component followed
 /// the authority (the slash-arithmetic switch); `uri` is that path
@@ -363,8 +363,8 @@ pub struct PassTarget {
 /// `http://host:port/`, each probed. A `$` anywhere is the variable
 /// form: nginx changes resolution mode entirely, so lobo refuses it by
 /// name (`err` set) rather than half-emulating (report-11 Class-C).
-/// `https://` parses like http:// with `scheme` "https" (wsm04 — the
-/// D21 named refusal RETIRED; the io leg dials through
+/// `https://` parses like http:// with `scheme` "https" (the
+/// The https-upstream named refusal RETIRED; the io leg dials through
 /// std.x.tls.client and -t demands proxy_ssl_trusted_certificate).
 /// Whether the authority is a pool is decided by the config model (an
 /// `upstream` block of that name). PURE.
@@ -577,7 +577,7 @@ pub fn expand_var(v: str, host: str, remote_addr: str, proxy_host: str, inbound_
 }
 
 // ------------------------------------------------------------------
-// upstream response parsing (the response leg — ws02's parser is a
+// upstream response parsing (the response leg — `003f3cc`'s parser is a
 // REQUEST parser, so the response gets its own light head split here,
 // reusing http's byte discipline)
 // ------------------------------------------------------------------
@@ -689,7 +689,7 @@ pub fn status_code(status_line: str) -> int {
 /// prefix, the parsed proxy_pass target, and the resolved leg
 /// deadlines (proxy_connect_timeout / proxy_read_timeout, innermost
 /// level wins; nginx defaults 60s). `is_proxy` false means fall back
-/// to static serving. wsm04 adds the https-leg material: `trust_path`
+/// to static serving. `f3dc03a` adds the https-leg material: `trust_path`
 /// is the resolved proxy_ssl_trusted_certificate ("" when unset — a
 /// -t failure for an https target, a run-time named 502 if reached),
 /// `ssl_name` the proxy_ssl_name override for SNI/verification (""
@@ -738,7 +738,7 @@ pub fn plan(c: config.Conf, path: str) -> Plan {
     plan_at(c, 0, path)
 }
 
-/// `plan` in server ordinal `s` (ws62, px25's finding (a): the server
+/// `plan` in server ordinal `s` (lobo#80, finding (a): the server
 /// `config.server_pick` chose; 0 is the first, all `plan` ever read).
 /// PURE. Total.
 pub fn plan_at(c: config.Conf, s: int, path: str) -> Plan {
@@ -835,7 +835,7 @@ pub fn plan_at(c: config.Conf, s: int, path: str) -> Plan {
     pl.read_ms = timeout_ms(c, loc, srv, pl.http_blk, "proxy_read_timeout", 60000)
     pl.trust_path = str_setting(c, loc, srv, pl.http_blk, "proxy_ssl_trusted_certificate")
     pl.ssl_name = str_setting(c, loc, srv, pl.http_blk, "proxy_ssl_name")
-    // ws13: the resolver in effect at the proxy_pass row (nearest
+    // The resolver in effect at the proxy_pass row (nearest
     // enclosing block that holds one), its `valid=` override and the
     // innermost `resolver_timeout`
     let prow = config.child_row(c, loc, "proxy_pass")
@@ -851,7 +851,7 @@ pub fn plan_at(c: config.Conf, s: int, path: str) -> Plan {
 }
 
 // ------------------------------------------------------------------
-// the resolver seam (ws13) — which name a request must wait for, and
+// the resolver seam — which name a request must wait for, and
 // what a cached name expands to
 // ------------------------------------------------------------------
 
@@ -892,11 +892,11 @@ fn peer_resolver(c: config.Conf, row: int) -> (str, int, int) {
 /// request whose path does not route to a proxy, or whose target is
 /// literal, or whose names are all fresh, needs nothing. Total.
 pub fn resolve_need(c: config.Conf, s: int, path: str, rs: resolver.Resolver, now: int) -> Need {
-    // ws54 (F1): a config whose resolved route rows carry no
+    // lobo#63 (F1): a config whose resolved route rows carry no
     // `proxy_pass` has no upstream to resolve, so every request on it
     // was decoding, normalizing and planning its path here a second
     // time (`handle_request` does it again) to learn nothing — 3.1 %
-    // of a static hand's user cycles (notes/ws54-contract.md §3b).
+    // of a static hand's user cycles (lobo#63).
     // The rows are the load-time table, so this asks no question the
     // plan below would answer differently.
     var any_pass = false
@@ -950,7 +950,7 @@ pub fn resolve_need(c: config.Conf, s: int, path: str, rs: resolver.Resolver, no
 
 /// Expand one peer through the cache: a literal is itself; a name
 /// with no resolver in effect is itself (the dial resolves it — the
-/// pre-ws13 path); a name under a resolver is its cached address set
+/// earlier path); a name under a resolver is its cached address set
 /// rotated round-robin — resolved INLINE first when the cache is not
 /// fresh (the blocking driver's path; the loop parks before it gets
 /// here). A held failure expands to NOTHING (the peer is skipped, or
@@ -1127,7 +1127,7 @@ fn finish_length(head: str, n: int) -> str {
 // deadlines, with peer failover. Held to the pinned nginx by the
 // two-sided differential; str-only net (D8) means a proxied body that
 // splits a code point at a read boundary is the `utf8` row, folded to
-// io as the ws02 str path does.
+// io as the `003f3cc` str path does.
 // ==================================================================
 
 /// The Connection token for the client-facing relay. Total.
@@ -1254,12 +1254,12 @@ fn relay_name(lname: str) -> str {
 }
 
 /// What a plaintext exchange watches while it waits on its upstream
-/// (ws68, lobo#99): its `client` (-1: nothing), the loop's `stop`
-/// socket (ws69: the proc's job socket — a byte there is the loop
+/// (lobo#99): its `client` (-1: nothing), the loop's `stop`
+/// socket (lobo#107: the proc's job socket — a byte there is the loop
 /// asking the exchange to end; -1: nothing), the read budget `ms`
 /// (`proxy_read_timeout`, between two successive reads), and whether
 /// the client has sent bytes meanwhile (`piped`: a pipelined request,
-/// read and so no longer the loop's) and what they were (`carry`, ws69:
+/// read and so no longer the loop's) and what they were (`carry`, lobo#107:
 /// lobo#104 — handed back to the caller, which puts them in front of
 /// the connection's next read).
 struct Watch {
@@ -1271,20 +1271,20 @@ struct Watch {
 }
 
 /// Wait until the upstream `conn` can be read, watching the client
-/// beside it (ws68, lobo#99) and the loop's stop (ws69). nginx
+/// beside it (lobo#99) and the loop's stop. nginx
 /// (`proxy_ignore_client_abort off`, its default) ends an exchange the
 /// moment its client closes or half-closes — the upstream connection
 /// closed at once and the request logged 499 (measured:
-/// notes/ws68-contract.md §2); through ws67 lobo's exchange waited in a
+/// lobo#103); through lobo#98 lobo's exchange waited in a
 /// blocking upstream read and saw nothing until `proxy_read_timeout`.
 /// `net_wait` takes the sockets at once, so no new wait is needed
 /// (`os_signal_wait_fds` is for a descriptor that is not a socket). The
 /// client readable is a close (`closed`, or an error: `gone`) or bytes:
 /// a pipelined request, which nginx answers next: the watch keeps the
 /// bytes (`carry`), stops watching the client (`piped`), and the
-/// exchange hands them back with its account (ws69, lobo#104; through
-/// ws68 they were lost and the reply closed the connection). The upstream
-/// readable first wins: the client's bytes are then left unread. ws69:
+/// exchange hands them back with its account (lobo#107, lobo#104; through
+/// lobo#103 they were lost and the reply closed the connection). The upstream
+/// readable first wins: the client's bytes are then left unread. lobo#107:
 /// `net_wait` is one poll(2), which a kill cannot reach (only the
 /// reactor's parks see one), so the loop's way to end an exchange that
 /// waits here is a byte on `stop`, read as `stopped` — and never read
@@ -1352,8 +1352,8 @@ fn up_wait(conn: int, mut w: Watch) -> () ! {timeout, gone, stopped, io} {
 /// (`up_wait`). The read deadline must be armed on `conn` before
 /// calling. Rows: `timeout` (deadline fired before a full head — 504 at
 /// the caller), `closed` (peer closed before a head — a broken
-/// upstream, 502), `gone` (the client closed — 499, ws68), `stopped`
-/// (the loop's stop — 497, ws69), `io`.
+/// upstream, 502), `gone` (the client closed — 499, lobo#103), `stopped`
+/// (the loop's stop — 497, lobo#107), `io`.
 fn read_up_head(conn: int, mut w: Watch) -> (str, str) ! {timeout, closed, gone, stopped, io} {
     var buf = ""
     loop {
@@ -1383,7 +1383,7 @@ fn read_up_head(conn: int, mut w: Watch) -> (str, str) ! {timeout, closed, gone,
 /// Read exactly `want` bytes of body beyond `carry` from `conn`,
 /// watching the client (`up_wait`). Rows: net `io`/`timeout` folded to
 /// `io` (a broken read mid-body is a truncation the caller must close
-/// on); `gone` (the client closed, ws68); `stopped` (ws69). str-only
+/// on); `gone` (the client closed, lobo#103); `stopped`. str-only
 /// (D8).
 fn read_up_length(conn: int, mut w: Watch, carry: str, want: int) -> str ! {gone, stopped, io} {
     var buf = carry
@@ -1399,7 +1399,7 @@ fn read_up_length(conn: int, mut w: Watch, carry: str, want: int) -> str ! {gone
         }
         buf = "{buf}{piece}"
     }
-    // ws60: same split-scalar class as serve's body reader — a
+    // Same split-scalar class as serve's body reader — a
     // Content-Length from the upstream that falls mid-scalar would
     // make `buf[0..want]` fault `bounds` (`[mem.str.get]`). `.get`
     // closes the exchange cleanly (`io` → 502 at the caller) instead
@@ -1412,8 +1412,8 @@ fn read_up_length(conn: int, mut w: Watch, carry: str, want: int) -> str ! {gone
 
 /// Read an upstream body to EOF (the 1.0-style close-delimited body),
 /// bounded so a peer dribbling forever cannot pin memory, watching the
-/// client (`up_wait`). Rows: io; `gone` (the client closed, ws68);
-/// `stopped` (ws69).
+/// client (`up_wait`). Rows: io; `gone` (the client closed, lobo#103);
+/// `stopped`.
 fn read_up_close(conn: int, mut w: Watch, carry: str, cap: int) -> str ! {gone, stopped, io} {
     var buf = carry
     loop {
@@ -1441,7 +1441,7 @@ fn read_up_close(conn: int, mut w: Watch, carry: str, cap: int) -> str ! {gone, 
 }
 
 // ------------------------------------------------------------------
-// the https upstream leg (wsm04, the D21 retirement) — the dial goes
+// the https upstream leg (`f3dc03a`, the https-upstream retirement) — the dial goes
 // through std.x.tls.client: caller-owned socket, caller-supplied
 // trust anchors, SNI from the peer host (or proxy_ssl_name), the
 // chain + CertificateVerify + Finished all verified before a byte of
@@ -1499,7 +1499,7 @@ fn cli_dead() -> tlsc.Client {
 
 /// The operator hint that follows a NAMED upstream-TLS refusal —
 /// lobo's own prose, keyed by `std.x.tls.client`'s stable row name
-/// (ws12, wolf-std#3). Empty (and correct) for rows whose own name is
+/// (wolf-std#3). Empty (and correct) for rows whose own name is
 /// the whole story, and empty for any row std grows later: a missing
 /// hint reads as a bare name, never as a broken build. Leading space
 /// included so the caller writes `"{name}{tls_hint(name, host)}"`.
@@ -1572,7 +1572,7 @@ fn tls_read_str(mut cli: tlsc.Client) -> str ! {timeout, closed, io} {
 /// The upstream response head off the TLS session (read_up_head's
 /// twin over decrypted records), watching the client and the loop
 /// before each record it asks std for (`up_wait` on the upstream
-/// socket `up`, ws69: lobo#104). std.x.tls.client reads a record
+/// socket `up`, lobo#107: lobo#104). std.x.tls.client reads a record
 /// exactly and keeps nothing past it, so the socket readable is the
 /// right gate — but a call that meets a post-handshake message (a
 /// NewSessionTicket) reads on for the next record inside std, where
@@ -1612,7 +1612,7 @@ fn tls_read_head(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, str) ! {
 
 /// Exactly `want` body bytes beyond `carry` (read_up_length's twin),
 /// watching as `tls_read_head` does. Rows: io; `gone`, `stopped`
-/// (ws69).
+///.
 fn tls_read_len(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, want: int) -> str ! {
     gone,
     stopped,
@@ -1631,7 +1631,7 @@ fn tls_read_len(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, want: i
         }
         buf = "{buf}{piece}"
     }
-    // ws60: split-scalar guard (read_up_length's twin, same reasoning).
+    // Split-scalar guard (read_up_length's twin, same reasoning).
     buf.get(0..want) else {
         return io
     }
@@ -1641,7 +1641,7 @@ fn tls_read_len(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, want: i
 /// close_notify or clean EOF ends it; a deadline expiry on a
 /// close-delimited body ends it too, the plaintext leg's own
 /// posture), watching as `tls_read_head` does. Rows: io; `gone`,
-/// `stopped` (ws69).
+/// `stopped`.
 fn tls_read_close(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, cap: int) -> str ! {
     gone,
     stopped,
@@ -1676,7 +1676,7 @@ fn tls_read_close(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, cap: 
 /// AND reads — the client's per-fd contract), two-phase handshake
 /// with `sni_host` verified against `anchors`, send the built
 /// request under the session keys, read and relay the response.
-/// Every handshake failure is a NAMED [error] line (the ws09 prose
+/// Every handshake failure is a NAMED [error] line (the `f283537` prose
 /// ladder; the access log's 502 row is the event) and maps to 502 —
 /// except `timeout`, which is the gateway's 504. Same status
 /// contract as `attempt`: 0 relayed, 502 retry-safe, 504 terminal,
@@ -1721,8 +1721,8 @@ fn attempt_tls(
         up_close(notes, up)
         return 502
     }
-    // ws69 (lobo#104): the waits watch the client and the loop, as the
-    // plaintext leg's do (ws68, lobo#99) — first the wait for the
+    // lobo#107 (lobo#104): the waits watch the client and the loop, as the
+    // plaintext leg's do (lobo#99) — first the wait for the
     // server's first flight, where an upstream that accepts and never
     // answers holds an exchange (the handshake's reads are
     // std.x.tls.client's own, which the watch can only stand in front
@@ -1739,7 +1739,7 @@ fn attempt_tls(
         up_close(notes, up)
         return ww
     }
-    // ws12 (wolf-std#3/sc31): the row NAMES itself. What stood here
+    // `e6c3920` (wolf-std#3): the row NAMES itself. What stood here
     // was a twenty-arm match that re-listed std.x.tls.client's whole
     // refusal vocabulary — a list lobo had to keep in step with a
     // module it does not own, and which broke the build the day std
@@ -1747,7 +1747,7 @@ fn attempt_tls(
     // `Row(str)` carrying the row's own name; the operator prose that
     // used to ride each arm moves to `tls_hint`, which is lobo's own
     // text keyed by a STRING — a new std row gets no hint, not a
-    // compile error. Bind first, then name (the sc31 call contract;
+    // compile error. Bind first, then name (the call contract;
     // the inline form is F-0103 on the checked tier). The messages
     // are byte-identical to the twenty-arm shape.
     var gw: int = 0
@@ -1881,7 +1881,7 @@ fn attempt_tls(
     up_note(notes, "x", up)
     tlsc.close(take cli) else |_| {}
     if bgw == 497 || bgw == 499 {
-        // ws69: the client closed (499) or the loop stopped the exchange
+        // The client closed (499) or the loop stopped the exchange
         // (497) while the response came: nothing is written to the client
         pacc.status = bgw
         pacc.body_bytes = 0
@@ -1892,7 +1892,7 @@ fn attempt_tls(
     }
     pacc.status = status_code_of(parsed.status_line)
     pacc.body_bytes = body.len
-    // ws69 (lobo#104): what the client pipelined meanwhile goes back
+    // lobo#107 (lobo#104): what the client pipelined meanwhile goes back
     pacc.carry = w.carry
     let out = relay_response(parsed, body, token, date, keep)
     net_write(client, out)?
@@ -1940,15 +1940,15 @@ fn gw_body(code: int, token: str) -> str {
     "<html>\r\n<head><title>{code} {phrase}</title></head>\r\n<body>\r\n<center><h1>{code} {phrase}</h1></center>\r\n<hr><center>{token}</center>\r\n</body>\r\n</html>\r\n"
 }
 
-/// What one proxied exchange looked like, for the access log (ws09):
+/// What one proxied exchange looked like, for the access log:
 /// `addr` is the comma-joined list of peers TRIED (nginx's
 /// $upstream_addr shape; the LAST one answered), `status` the status
 /// relayed to the client (upstream's on success, the gateway error
 /// otherwise), `body_bytes` the response body length, `up_ms` the
 /// upstream leg's wall time in ms, and `carry` what the client
-/// pipelined while the exchange waited (ws69, lobo#104): bytes a
+/// pipelined while the exchange waited (lobo#104): bytes a
 /// caller that keeps the connection must put in front of its next read,
-/// and `end_ms` the wall clock where the exchange ended (ws69, lobo#105:
+/// and `end_ms` the wall clock where the exchange ended (lobo#107, lobo#105:
 /// `job_serve`'s, the end of `$request_time`). Filled by `run`; a
 /// caller that does not log passes a fresh one. lobo#142: an exchange
 /// that read an owed body says so (`owed`), with the body's bytes as
@@ -2068,8 +2068,8 @@ fn attempt(
         up_close(notes, up)
         return 502
     }
-    // ws68 (lobo#99): the waits that follow watch the client too, and
-    // (ws69) the loop's stop on the job socket the notes go to
+    // lobo#103 (lobo#99): the waits that follow watch the client too, and
+    // the loop's stop on the job socket the notes go to
     var w = Watch { client: client, stop: notes, ms: read_ms, piped: false, carry: "" }
     let hr = read_up_head(up, mut w) else |e| match e {
         timeout => {
@@ -2160,14 +2160,14 @@ fn attempt(
     }
     up_close(notes, up)
     if stop_mid {
-        // ws69: the loop stopped the exchange (its generation passed
+        // The loop stopped the exchange (its generation passed
         // worker_shutdown_timeout): nothing is written to the client
         pacc.status = 497
         pacc.body_bytes = 0
         return 497
     }
     if gone_mid {
-        // ws68 (lobo#99): the client closed while the body came: nothing
+        // lobo#103 (lobo#99): the client closed while the body came: nothing
         // was written to it, and the upstream status is the upstream's
         pacc.status = 499
         pacc.body_bytes = 0
@@ -2175,7 +2175,7 @@ fn attempt(
     }
     pacc.status = status_code_of(parsed.status_line)
     pacc.body_bytes = body.len
-    // ws69 (lobo#104): what the client pipelined while this exchange
+    // lobo#107 (lobo#104): what the client pipelined while this exchange
     // waited goes back to the caller, which puts it in front of the
     // connection's next read: the connection is kept, as nginx's
     pacc.carry = w.carry
@@ -2230,14 +2230,14 @@ fn selection_order(p: UpPool, mut s: Swrr) -> (List[str], List[int]) {
 /// serve calls when a location has a proxy_pass and the caller is not
 /// the serving loop (the differential, the rig, a TLS-less test): it is
 /// `prepare` and `exchange` back to back, on the caller's thread. The
-/// serving loop takes the two halves apart (ws67, lobo#81): the step
-/// prepares, and a proc of the loop's exchange pool (`job_loop`, ws69)
+/// serving loop takes the two halves apart (lobo#81): the step
+/// prepares, and a proc of the loop's exchange pool (`job_loop`, lobo#107)
 /// exchanges beside it, so an upstream that never answers holds that
 /// proc and not the loop.
 /// Selects a peer, builds the upstream request (rewrite + header
 /// discipline), tries peers in selection order on a connect-time
 /// failure (the retry-safety rule: only while NO response byte has
-/// reached the client), and relays the reply. An https target (wsm04)
+/// reached the client), and relays the reply. An https target
 /// dials through std.x.tls.client — the trust anchors load per
 /// exchange from `pl.trust_path` (read-what-exists: a rotated root
 /// applies on the next request), SNI/verification is proxy_ssl_name
@@ -2268,20 +2268,20 @@ pub fn run(
 }
 
 // ------------------------------------------------------------------
-// ws67 (lobo#81): THE EXCHANGE BESIDE THE LOOP. Through 0.1.4 `run`
+// lobo#98 (lobo#81): THE EXCHANGE BESIDE THE LOOP. Through 0.1.4 `run`
 // ran inside the serving loop's step, so a proxied request to an
 // upstream that accepts and never answers held the whole process for
-// `proxy_read_timeout` (60 s): ws61 measured 48 of 49 static GETs
-// timed out, and `-s stop` not obeyed within 10 s; ws67 measured 0 of
+// `proxy_read_timeout` (60 s): lobo#77 measured 48 of 49 static GETs
+// timed out, and `-s stop` not obeyed within 10 s; lobo#98 measured 0 of
 // 250 answered with one silent upstream and 50 concurrent clients, and
 // the process still running 15 s after `-s stop`
-// (notes/ws67-contract.md §2). The exchange is connect → write → read
+// (lobo#98). The exchange is connect → write → read
 // → relay under deadlines, with failover and an https leg whose
 // handshake is several blocking reads, so it runs in a PROC beside the
-// loop — the shape the loop already has for a large body (ws49's
-// streams) and the ACME daemon (ws56) — and reports one line down the
-// stream pipe when it is done. ws67 spawned one proc per exchange;
-// since ws69 (lobo#100) the loop keeps a POOL of them, each on its own
+// loop — the shape the loop already has for a large body (lobo#56's
+// streams) and the ACME daemon — and reports one line down the
+// stream pipe when it is done. lobo#98 spawned one proc per exchange;
+// since lobo#107 (lobo#100) the loop keeps a POOL of them, each on its own
 // job socket, across exchanges (`job_loop`).
 //
 // What crosses into the proc is bytes, never a view: the loop's
@@ -2298,7 +2298,7 @@ pub fn run(
 // keeps nothing but ints for a row whose exchange is out.
 // ------------------------------------------------------------------
 
-/// One prepared exchange (ws67): `fail` is 0 when the exchange is to
+/// One prepared exchange: `fail` is 0 when the exchange is to
 /// run, else the gateway status to answer at once (502) with `addr`
 /// as the access log's `$upstream_addr` (empty: none); the peers, in
 /// selection order, each with the upstream request built for it; and
@@ -2406,7 +2406,7 @@ pub fn prepare(
     if !pl.pt.err.is_empty() {
         return job_failed(502, "", token, date)
     }
-    // the https leg's trust anchors (wsm04): loaded per exchange,
+    // the https leg's trust anchors: loaded per exchange,
     // refused loudly when the -t contract was somehow skipped
     var anchors = List[byte]()
     if pl.pt.scheme == "https" {
@@ -2444,7 +2444,7 @@ pub fn prepare(
         }
         var rot = swrr_new(peer_count(pool))
         let ord = selection_order(pool, mut rot)
-        // ws13: each selected peer expands through the resolver cache
+        // Each selected peer expands through the resolver cache
         // under ITS OWN block's resolver settings (a name with none
         // stays a name and the dial resolves it, as before)
         var oi: int = 0
@@ -2478,7 +2478,7 @@ pub fn prepare(
             // split_hostport's no-colon default is 80; https defaults 443
             dport = 443
         }
-        // ws13: a NAME under a resolver dials its cached addresses in
+        // A NAME under a resolver dials its cached addresses in
         // round-robin order (nginx's several-addresses rule); a held
         // failure is a 502 naming the host, never a dial of the text
         let ex = expand_peer(
@@ -2642,7 +2642,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
             return !j.keep
         }
         if st == 497 {
-            // ws69: stopped by the loop (its generation passed
+            // Stopped by the loop (its generation passed
             // worker_shutdown_timeout): the upstream is closed and nothing
             // was written; the loop closes the client, as nginx does
             acc.status = 497
@@ -2650,7 +2650,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
             return true
         }
         if st == 499 {
-            // ws68 (lobo#99): the client closed while the exchange
+            // lobo#103 (lobo#99): the client closed while the exchange
             // waited: the upstream is closed, nothing is written, and
             // the request is logged 499 (nginx's "client closed
             // request"), its upstream status none
@@ -2678,7 +2678,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
 /// with: 400 (the framing is malformed, the bytes are not UTF-8, or the
 /// client closed: `gone`), 408 (the client sent nothing for the read
 /// timeout), 413, 503 (the budget: `site` and `would` as the loop's read
-/// named them) or 497 (the loop stopped the exchange, ws69). A whole
+/// named them) or 497 (the loop stopped the exchange, lobo#107). A whole
 /// length body is `parts`, the pieces its reads returned, kept as they
 /// came (nothing is copied: `attempt` sends them behind the head in one
 /// gathered write); a whole chunked body is `body`, decoded, with
@@ -2959,7 +2959,7 @@ fn owed_refuse(client: int, o: Owed, t: Took, mut acc: RunAcc) -> bool ! {closed
     true
 }
 
-/// The upstream descriptor's note to the loop (ws67): `u <fd>` when it
+/// The upstream descriptor's note to the loop: `u <fd>` when it
 /// opens and `x <fd>` just before it closes, on the job socket
 /// `notes` (-1: none). A loop that KILLS an exchange (its generation's
 /// `worker_shutdown_timeout`) reads them to close what the proc left
@@ -3070,7 +3070,7 @@ fn r_str(mut c: JobCur) -> str {
     v
 }
 
-/// The job as text, for the job socket (ws67). Total.
+/// The job as text, for the job socket. Total.
 pub fn job_text(j: Job) -> str {
     let k = if j.keep { 1 } else { 0 }
     var out = "{w_int(j.fail)}{w_str(j.addr)}{w_str(j.scheme)}{w_str(j.sni)}{w_int(j.read_ms)}{w_str(j.token)}{w_str(j.date)}{w_int(k)}{w_str(hex_of(j.anchors))}{w_int(j.hosts.len)}"
@@ -3164,16 +3164,16 @@ pub fn job_parse(s: str) -> Job ! {bad} {
     }
 }
 
-/// THE POOL'S PROC (ws69, lobo#100; ws67's one-proc-per-exchange
+/// THE POOL'S PROC (lobo#107, lobo#100; lobo#98's one-proc-per-exchange
 /// shape, kept): one proc of the loop's EXCHANGE POOL. It lives across
 /// exchanges, on one job socket (`jr` its end, made once with it), and
-/// reports down the loop's stream pipe `out`. ws67 spawned a proc and
+/// reports down the loop's stream pipe `out`. lobo#98 spawned a proc and
 /// made a job socket for every proxied request, and that was half the
 /// proxied throughput with one client in turn (lobo#100: a socket, a
 /// connect, an accept, two closes, a task and its scope, and a worker's
 /// steal scan when it ended — 44.6 syscalls a request against the
 /// inline exchange's 9.25, and 2.5 times its user instructions,
-/// notes/ws69-contract.md §2).
+/// lobo#107).
 ///
 /// What the loop writes on the job socket, and what each means here:
 ///   * `j <client> <id> <joblen> <taillen>\n` then the job's text and
@@ -3215,7 +3215,7 @@ pub fn job_loop(jr: int, out: int) -> int {
     while going {
         // everything one exchange makes lives in this block and dies at
         // its brace — the frame's bytes, the upstream reads, the relayed
-        // reply, the account (ws67: without a block each exchange left
+        // reply, the account (lobo#98: without a block each exchange left
         // about 27 kB behind)
         region job {
             let ready = net_wait([jr], -1) else |_| { List[int]() }
@@ -3372,7 +3372,7 @@ pub fn job_refused(client: int, job_s: str, tail: str, code: int) -> (str, int) 
     ("r {det.len} {tail.len}\n{det}{tail}", 0)
 }
 
-/// The exchange a job's text asks for, answered on `client` (ws67):
+/// The exchange a job's text asks for, answered on `client`:
 /// the account `job_loop` writes back — `r <dlen> <taillen>\n`, then
 /// `<status> <body_bytes> <up_ms> <close 0|1> <end_ms> <addrlen>:<addr><carrylen>:<carry>`, then
 /// `tail` as it came — and the stream line's `wcode` (0 clean, 1 the
@@ -3401,7 +3401,7 @@ pub fn job_serve(client: int, job_s: str, tail: str, notes: int) -> (str, int) {
             },
         }
     }
-    // ws69 (lobo#105): the clock is read where the exchange ended — the
+    // lobo#107 (lobo#105): the clock is read where the exchange ended — the
     // reply written, or the client's close seen — and the loop logs
     // `$request_time` to it, not to the pass that hears the report
     acc.end_ms = time_unix_ms()

@@ -2,29 +2,29 @@
 //! shell — the operator contract: nginx's CLI grammar, the pid-file
 //! lifecycle, the lifecycle verbs (stop/quit/reload/reopen), and the
 //! platform-independent reload path — a loopback CONTROL CHANNEL the
-//! running server listens on. ws04's territory.
+//! running server listens on. `327130e`'s territory.
 //!
-//! The split (ws04 contract §3, settled at wsm01/ws15, closed at
-//! ws63). Signal RECEPTION landed first (s114, wolf-lang#126's first
+//! The split (`327130e` contract §3, settled at `cd8f865`, closed at
+//! lobo#83). Signal RECEPTION landed first (wolf-lang#126's first
 //! half), so a real SIGHUP/SIGTERM/SIGQUIT reaches the same verb
 //! dispatch the control channel drives. The SEND side landed with
-//! wolf 0.2.29 (s232: `os_pid`, `os_signal_send`): the pid file holds
+//! wolf 0.2.29 (wolf-lang#715: `os_pid`, `os_signal_send`): the pid file holds
 //! the master's pid, and `-s` with no `control` directive signals it,
-//! as nginx's does. Through ws62 the pin exposed neither, so `-s`
+//! as nginx's does. Through lobo#80 the pin exposed neither, so `-s`
 //! drove the control channel only and (through 0.1.3) the pid file
 //! recorded the control ENDPOINT. The control channel stays the door
-//! that ANSWERS and the Windows reload story, and ws15 makes it the
+//! that ANSWERS and the Windows reload story, and `e1c9d31` makes it the
 //! SERVER'S ORDER
 //! DESK rather than a reload pipe: the whole verb set
 //! (`reload`/`quit`/`stop`/`reopen`/`status`/`upgrade`/`ping`) is
 //! reachable over it, `lobo control <verb>` is its CLI door, and an
 //! optional shared secret read from an operator-owned token file is
 //! its second auth arm beside the loopback bind. docs/CONTROL.md is
-//! the page. ws29 (lobo#4): this paragraph was written at ws15, when
+//! the page. lobo#11 (lobo#4): this paragraph was written at `e1c9d31`, when
 //! wolf had no unix-domain socket on any host and every spelling
 //! answered a bare `io` (wolf-lang#227) — which is why it said the
 //! listener is loopback TCP everywhere. `[os.net.unix]` landed at the
-//! ws17 pin (s136) and there are TWO transports now: `unix:<path>`,
+//! `c893226` pin and there are TWO transports now: `unix:<path>`,
 //! nginx's own spelling and the RECOMMENDED default where the host
 //! has the family, because file permissions are a uid boundary and a
 //! loopback port is not; and loopback TCP, which keeps the token arm
@@ -35,16 +35,16 @@
 //! today, a real signal when #126 lands — flows through the SAME verb
 //! dispatch (in the entry's poll loop), so the paths are
 //! interchangeable and join the same tests. The config model is FROZEN
-//! after parse (ws01): a reload builds a NEW model and SWAPS the
+//! after parse: a reload builds a NEW model and SWAPS the
 //! reference; serving code never mutates config state, so an in-flight
 //! request finishing on the old generation and a new request routing
 //! the new one is data, not a race (contract pitfall — the
 //! frozen-model discipline).
 //!
-//! ws08 lives here as the PURE reporting surface for the drain the
+//! `cbf52e7` lives here as the PURE reporting surface for the drain the
 //! entry's loop counts: the generation-id content hash, the
 //! worker_shutdown_timeout parse, the FROZEN log-event vocabulary
-//! (ws09/ws12 reuse the names), and the status stanza builders (human
+//! (later surfaces reuse the names), and the status stanza builders (human
 //! text + versioned JSON), plus `control_fetch` for the multi-line
 //! status reply. The counter itself is the loop's; the words are here.
 //!
@@ -57,22 +57,22 @@
 use config
 use std.signal
 
-/// This module's interface version. Bumped from the ws00 stub's
-/// "0.0.1" as ws04 lands its real surface. Total; never traps.
+/// This module's interface version. Bumped from the `830eb55` stub's
+/// "0.0.1" as `327130e` lands its real surface. Total; never traps.
 pub fn version() -> str {
     "0.1.0"
 }
 
 // ------------------------------------------------------------------
-// the release stamp — lobo's own provenance (ws19). FIVE constants,
+// the release stamp — lobo's own provenance. FIVE constants,
 // and with wolf.pkg and the wire token in serve.default_opts the ONLY
 // version sites in the tree: tools/lobo-stamp --check (a gauntlet
 // step) holds them all equal, holds toolchain_version/toolchain_pin/
 // std_rev equal to wolf-toolchain.toml, and holds the channel against
-// git's tags. wolf's own `--version` is the model (D57: the bare
+// git's tags. wolf's own `--version` is the model (the bare
 // version exactly at the release tag, a dev suffix anywhere else) —
 // but a wolf PROGRAM cannot read a compile-time env, `wolf build`
-// takes no define, and D33 forbids the build script that would write
+// takes no define, and the package rules forbid the build script that would write
 // one, so the stamp is SOURCE and the gate is what keeps it true.
 // The upstream answer is wolf-lang#247 (a builtin naming the
 // compiling toolchain); toolchain_version/toolchain_pin become that
@@ -131,7 +131,7 @@ pub fn toolchain_line() -> str {
 /// serve | signal | status | control | error. `signal` carries the
 /// validated verb when `mode == "signal"` — and, when `mode ==
 /// "control"`, the control-endpoint verb `lobo control <verb>` names
-/// (ws15: the whole verb set, `status`/`upgrade`/`ping` included,
+/// (`e1c9d31`: the whole verb set, `status`/`upgrade`/`ping` included,
 /// reachable from the CLI without widening nginx's `-s`, whose four
 /// words stay exactly four — the parity the shell differential
 /// probes). `format` is the `--format` value
@@ -140,7 +140,7 @@ pub fn toolchain_line() -> str {
 /// "nginx: …") and `exit_code` the code to return when `mode ==
 /// "error"` (or a terminal mode's code). The path knobs (`prefix`,
 /// `conf`, `errlog`, `globals`) and `quiet` carry through to the acting
-/// modes. The ws07 dry-run knobs ride `-t`: `requests` is the
+/// modes. The `6ec1806` dry-run knobs ride `-t`: `requests` is the
 /// repeatable `--request` probe batch, `sni`/`client` feed the
 /// TLS-selection and client-address decision inputs, `stat` the fs
 /// opt-in — each REQUIRES `-t` (spelled anywhere else they are the
@@ -254,7 +254,7 @@ pub fn parse_cli(args: List[str]) -> Cli {
             } else if want == "client" {
                 client = a
             } else if want == "worker" {
-                // ws16: the master's internal flags — a hand's ordinal
+                // The master's internal flags — a hand's ordinal
                 // (digits, >= 1) and the endpoint it must listen on.
                 // Not on the usage page: an operator never types them
                 worker = digits_val(a)
@@ -265,14 +265,14 @@ pub fn parse_cli(args: List[str]) -> Cli {
             } else if want == "worker-control" {
                 worker_control = a
             } else if want == "inherit" {
-                // ws17: how many LISTENERS the master handed this hand
+                // How many LISTENERS the master handed this hand
                 // through `os_spawn_with` — 0, 1 (plaintext or TLS
                 // alone) or 2 (both). The hand adopts descriptors 3,
                 // 4, … in the config's own order; the numbering is
                 // `[os.proc.inherit]`'s contract, so the count is all
                 // that has to cross the argv. A third internal flag,
                 // never on the usage page.
-                // ws62 (px25's finding (a)): every listener of every
+                // lobo#80 (finding (a)): every listener of every
                 // server rides down, so the count is any number of them
                 inherit = digits_val(a)
                 if inherit < 0 || inherit > 64 {
@@ -280,7 +280,7 @@ pub fn parse_cli(args: List[str]) -> Cli {
                     err_msg = "option \"--inherit\" takes 0 to 64 (internal: the master's flag)"
                 }
             } else if want == "generation" {
-                // ws62 (px25's finding (b)): the generation the master
+                // lobo#80 (finding (b)): the generation the master
                 // is at when it starts this hand, and that
                 // generation's config id — a replacement joins its
                 // siblings' generation instead of starting at 1. Two
@@ -293,7 +293,7 @@ pub fn parse_cli(args: List[str]) -> Cli {
             } else if want == "generation-id" {
                 generation_id = a
             } else if want == "listeners" {
-                // ws62 (px25's finding (a)): the addresses of the
+                // lobo#80 (finding (a)): the addresses of the
                 // listeners the master handed down, in descriptor order
                 // — `P1,P2|T1,T2`, plaintext then TLS (`listen_set`) —
                 // so a hand adopts each as what it is, whatever the
@@ -416,7 +416,7 @@ pub fn parse_cli(args: List[str]) -> Cli {
             err_msg = "option \"-{want}\" requires {want_kind}"
         }
     }
-    // the dry-run knobs require -t (ws07): anywhere else they would
+    // the dry-run knobs require -t: anywhere else they would
     // silently mean nothing, and this surface never means nothing
     if !errored && mode != "check" {
         if requests.len > 0 {
@@ -440,8 +440,8 @@ pub fn parse_cli(args: List[str]) -> Cli {
         }
     }
     // the worker flags come as a PAIR, and only with `serve`;
-    // `--inherit` (ws17) rides with them and never alone. `--hands`
-    // rode here too until ws18 deleted the accept turn that read it —
+    // `--inherit` rides with them and never alone. `--hands`
+    // rode here too until `04e0840` deleted the accept turn that read it —
     // it is not a retired flag with a kind refusal, it is GONE, and an
     // argv carrying it takes the ordinary `invalid option` road.
     if !errored && shared_admission && (inherit == 0 || worker == 0 || mode != "serve") {
@@ -514,7 +514,7 @@ pub fn version_token() -> str {
 
 /// The one-line version report (`-v`): the version, the channel, and
 /// the toolchain pin the binary was built with — W7's acceptance
-/// criterion (D57: a binary that cannot name its own provenance is
+/// criterion (a binary that cannot name its own provenance is
 /// one nobody can debug). nginx's prefix (`nginx version:
 /// nginx/1.30.4`) with wolf's parenthetical: "lobo version: lobo/0.1.5
 /// (built with wolf 0.2.42, pin 95e4053)". Total.
@@ -544,7 +544,7 @@ pub fn usage_text() -> str {
     s = "{s}           [-e filename] [-c filename] [-g directives]\n"
     s = "{s}       lobo -t --request '<method> <scheme>://<host>/<path>' ...\n"
     s = "{s}           [--sni name] [--client addr] [--stat] [--format json]\n"
-    s = "{s}           (the config dry-run: what would this config DO — ws07)\n"
+    s = "{s}           (the config dry-run: what would this config DO)\n"
     s = "{s}       lobo [serve | directives-md | logvars-md | metrics-md]\n"
     s = "{s}           (lobo-native verbs)\n"
     s = "{s}       lobo status [--format json] | cert status\n"
@@ -556,16 +556,16 @@ pub fn usage_text() -> str {
 // ------------------------------------------------------------------
 // the pid file — the running master's rendezvous. Through 0.1.3 the
 // content was the CONTROL ENDPOINT, not an os pid (no getpid;
-// wolf-lang#126). ws62 (px25's finding (d)): it holds the master's
+// wolf-lang#126). lobo#80 (finding (d)): it holds the master's
 // pid, `<pid>\n`, nginx's format, so `kill -HUP "$(cat lobo.pid)"`
-// reaches it. ws63: the pid is `os_pid()` (wolf 0.2.29, s232), which
-// the entry calls; at ws62's pin there was no such builtin and lobo
+// reaches it. lobo#83: the pid is `os_pid()` (wolf 0.2.29, wolf-lang#715), which
+// the entry calls; at lobo#80's pin there was no such builtin and lobo
 // read `Tgid:` from `/proc/self/status`, or a child shell's `$PPID`
 // where there is no `/proc`. `status` and stale-detection still reach
 // the master by CONNECTING to its endpoint, which they derive from the
 // configuration they already read; only an endpoint the config cannot
 // name (a TCP control on port 0) rides a second line. `-s` with no
-// `control` directive signals the pid (ws63, `send_meaning`).
+// `control` directive signals the pid (lobo#83, `send_meaning`).
 // Write-rename so a reader never sees a torn file (contract pitfall).
 // ------------------------------------------------------------------
 
@@ -583,7 +583,7 @@ fn all_digits(s: str) -> bool {
     true
 }
 
-/// The pid file's text (ws62): `<pid>\n` when the pid is known and a
+/// The pid file's text: `<pid>\n` when the pid is known and a
 /// reader can derive the endpoint from the configuration (`recorded`
 /// equals `derived`); `<pid>\n<recorded>\n` when it cannot (a TCP
 /// control on port 0: the bound port is the OS's answer); 0.1.3's
@@ -622,7 +622,7 @@ pub fn first_line(text: str) -> str {
 
 /// The endpoint a pid file's text records — its first line that is not
 /// a pid — or `derived` (the configuration's) when it records none.
-/// Reads 0.1.3's endpoint-only file and ws62's pid file alike. Pure
+/// Reads 0.1.3's endpoint-only file and lobo#80's pid file alike. Pure
 /// and total.
 pub fn endpoint_of(text: str, derived: str) -> str {
     for line in text.lines() {
@@ -676,7 +676,7 @@ pub fn pid_write(path: str, text: str) -> () ! {io} {
 }
 
 /// Read the pid file's text, trimmed (`pid_of` and `endpoint_of` read
-/// it; ws62 — through 0.1.3 the whole of it was the endpoint). Rows:
+/// it; lobo#80 — through 0.1.3 the whole of it was the endpoint). Rows:
 /// `none` when the file does not exist (nginx's "No such file or
 /// directory" on `-s` with no master), `io` on a read failure — two
 /// tags a caller acts on differently (allow w0602: the row is
@@ -707,13 +707,13 @@ pub fn pid_remove(path: str) -> () ! {io} {
 // the control channel — a loopback command listener the running
 // server owns. One-line commands, one-line replies. Off by default
 // (no `control` directive → no listener), loopback-bound, linted as
-// non-nginx surface (ws14's security pass audits it — kept minimal).
+// non-nginx surface (`c2b9655`'s security pass audits it — kept minimal).
 // ------------------------------------------------------------------
 
 /// The control address: the `control` directive's argument, or "" when
 /// the directive is absent (the channel is OFF by default). A bare
 /// port becomes a loopback bind (loopback-only, forever); a `unix:`
-/// address is kept whole and dialled by `control_dial` (ws17). Total.
+/// address is kept whole and dialled by `control_dial`. Total.
 pub fn control_addr(c: config.Conf) -> str {
     var i: int = 0
     let total = c.names.len
@@ -734,15 +734,15 @@ pub fn control_addr(c: config.Conf) -> str {
 }
 
 // ------------------------------------------------------------------
-// ws17: the endpoint's UNIX TRANSPORT (wolf-lang#227, landed at this
-// pin as `[os.net.unix]`; std wraps it as `std.net.unix`, sc36). ws15
+// The endpoint's UNIX TRANSPORT (wolf-lang#227, landed at this
+// pin as `[os.net.unix]`; std wraps it as `std.net.unix`). `e1c9d31`
 // filed the issue after measuring that wolf had no unix-domain socket
-// on ANY host and shipping loopback TCP everywhere; ws16 deferred the
+// on ANY host and shipping loopback TCP everywhere; `3a9462d` deferred the
 // consumption; this is it.
 //
 // What it buys is the thing a loopback port cannot be: a UID
 // BOUNDARY. A control port on 127.0.0.1 is reachable by every local
-// user, which is why ws15 grew the token-file arm at all. A socket in
+// user, which is why `e1c9d31` grew the token-file arm at all. A socket in
 // a directory the operator owns is permissioned by the filesystem, so
 // `control unix:/run/lobo/control.sock;` needs no shared secret to
 // keep another user off it — the token arm stays for the TCP form and
@@ -751,16 +751,16 @@ pub fn control_addr(c: config.Conf) -> str {
 // The spelling is `unix:<path>` — nginx's own `listen unix:/path`
 // spelling, so an operator who knows nginx already knows it. Note
 // lobo calls the BUILTINS (`net_listen_unix`, `net_connect_unix`)
-// rather than `std.net.unix`: std has no wrap for the ws17 listener
-// surfaces either (wolf-std#6 stands, sc37's), and using std for one
+// rather than `std.net.unix`: std has no wrap for the `c893226` listener
+// surfaces either (wolf-std#6 stands), and using std for one
 // half of the control channel and a builtin for the other would be
 // two seams where the repo has always had one.
 // ------------------------------------------------------------------
 
-/// ws49 (lobo#54): a control endpoint with its relative path resolved
+/// lobo#56 (lobo#54): a control endpoint with its relative path resolved
 /// under `prefix`, as nginx resolves every relative path (`pid`, logs,
 /// `-c`) and as lobo already resolved `pid` and the token file. Until
-/// ws49 a `unix:logs/control.sock` was bound and dialled against the
+/// lobo#56 a `unix:logs/control.sock` was bound and dialled against the
 /// CURRENT folder, so `lobo -p P -c P/conf/nginx.conf status` from
 /// anywhere but P answered "not responding". A TCP endpoint, an
 /// absolute `unix:` path and an empty endpoint are unchanged; under
@@ -800,7 +800,7 @@ pub fn control_endpoint(c: config.Conf, prefix: str) -> str {
 /// `bound`: a TCP endpoint as bound (the port is the OS's answer), a
 /// `unix:` one as CONFIGURED — its relative path is the prefix's, and
 /// every reader resolves it under its own `-p` (`endpoint_under`), as
-/// the master did to bind it (ws49, lobo#54). Total.
+/// the master did to bind it (lobo#54). Total.
 pub fn pid_endpoint(bound: str, c: config.Conf) -> str {
     if is_unix_addr(bound) {
         return control_addr(c)
@@ -827,7 +827,7 @@ pub fn unix_path_of(addr: str) -> str {
 /// `unix:/run/lobo/control.sock` gives `unix:/run/lobo/control.sock.w2`.
 /// The hands' endpoints then live in the master's own directory and
 /// inherit its permissions, which makes a HAND's order desk a uid
-/// boundary too (ws16 could only offer a loopback port there). Pure
+/// boundary too (`3a9462d` could only offer a loopback port there). Pure
 /// and total.
 pub fn unix_worker_addr(master: str, w: int) -> str {
     if !is_unix_addr(master) {
@@ -923,7 +923,7 @@ pub fn hand_dial_ms() -> int {
 /// The control endpoint's TOKEN FILE: the `control` directive's
 /// `token <file>` argument, resolved against the prefix like every
 /// other configured path, or "" when the directive names none (the
-/// channel is then loopback-only, ws04's posture). Total.
+/// channel is then loopback-only, `327130e`'s posture). Total.
 pub fn control_token_path(c: config.Conf, prefix: str) -> str {
     var i: int = 0
     let total = c.names.len
@@ -979,7 +979,7 @@ pub fn control_line(token: str, verb: str) -> str {
 
 /// Whether a received command line carries the configured secret.
 /// With no token configured every line is authorized — loopback is
-/// the boundary, ws04's posture, kept. `ping` is ALWAYS authorized:
+/// the boundary, `327130e`'s posture, kept. `ping` is ALWAYS authorized:
 /// it is the liveness probe `-s` and the startup stale-pid check
 /// use, it reveals nothing but existence, and gating it would let a
 /// rotated token make a LIVE master look dead — which would replace
@@ -1014,7 +1014,7 @@ pub fn control_verb_of(line: str, token: str) -> str {
 
 /// The control endpoint's VERB SET: nginx's four signal words
 /// (`stop`, `quit`, `reload`, `reopen`) plus lobo's own three —
-/// `status` (the ws08 drain surface, which also takes the `json`
+/// `status` (the `cbf52e7` drain surface, which also takes the `json`
 /// argument), `upgrade` (the binary-swap verb, unclaimed at this pin
 /// and answering a named refusal) and `ping` (the liveness probe).
 /// Reads the FIRST word, so `status json` passes. Total.
@@ -1031,7 +1031,7 @@ pub fn control_verb_ok(verb: str) -> bool {
 /// reply. Dials, arms a short deadline, writes "`line`\n", reads the
 /// reply to a newline, closes. Rows: `refused` (nobody listening — a
 /// dead/absent master, which `-s` and stale-detection read as "not
-/// alive"), `timeout` (ws49, lobo#47: the endpoint took the line and
+/// alive"), `timeout` (lobo#56, lobo#47: the endpoint took the line and
 /// answered no whole line within the deadline — a stalled or busy
 /// master, never an empty answer), `io` for every other net trouble,
 /// including a peer that closed without answering. The reply is
@@ -1167,7 +1167,7 @@ pub fn control_alive_within(addr: str, within_ms: int) -> bool {
 // ------------------------------------------------------------------
 
 /// A server generation: the frozen config model, the generation
-/// number (ws08 surfaces old-generation connection counts against it —
+/// number (`cbf52e7` surfaces old-generation connection counts against it —
 /// the counter lands here, the reporting there), whether the last
 /// reload succeeded, and the human note the control reply carries.
 pub struct Gen {
@@ -1184,7 +1184,7 @@ pub fn gen_new(take c: config.Conf) -> Gen {
     Gen { conf: c, gen: 1, ok: true, note: "started (generation 1)" }
 }
 
-/// Reload: parse the config FRESH through the full ws01 pipeline. On
+/// Reload: parse the config FRESH through the full `874a1f6` pipeline. On
 /// ANY error keep the OLD generation serving and answer a non-zero
 /// notice (the nginx contract — the reason `-t` exists); on success
 /// freeze the new model, bump the generation, and hand it back for the
@@ -1193,10 +1193,10 @@ pub fn gen_new(take c: config.Conf) -> Gen {
 /// listener, a removed one drains, a new one opens. Total.
 pub fn reload(prefix: str, conf_rel: str, take prev: Gen) -> Gen {
     let c = config.load(prefix, conf_rel)
-    // ws41: a reload refuses what a start refuses — a `named_error`
+    // A reload refuses what a start refuses — a `named_error`
     // row (the -t refusal) and a `user` lobo cannot honour as root
-    // ws64: and a `worker_connections` the oracle refuses
-    // ws67 (lobo#96): and, as root, a `user` naming no account
+    // And a `worker_connections` the oracle refuses
+    // lobo#98 (lobo#96): and, as root, a `user` naming no account
     let euid = config.self_euid()
     let refused = !config.delta_refusal(c).is_empty() ||
         config.user_verdict(c, euid).starts_with("emerg:") ||
@@ -1289,9 +1289,9 @@ pub fn listen_removed(old: List[str], new: List[str]) -> List[str] {
 }
 
 // ------------------------------------------------------------------
-// ws08 — the drain you can watch. The generation id (a content hash of
+// The drain you can watch. The generation id (a content hash of
 // the frozen model), the worker_shutdown_timeout knob, the log-event
-// vocabulary (FROZEN — ws09's JSON logs and ws12's metrics reuse these
+// vocabulary (FROZEN — `f283537`'s JSON logs and `e6c3920`'s metrics reuse these
 // names), and the status surface (text + versioned JSON). All PURE and
 // total — they run on all three lanes; the counting itself lives in the
 // entry's poll loop (a per-generation live counter, spawn-free).
@@ -1317,7 +1317,7 @@ fn hex8(n: int) -> str {
 /// (`render_conf`'s canonical text), rendered as 16 hex chars. Two
 /// checked-arithmetic polynomial rolls (no bit ops — the checked tier
 /// refuses `&`/`^`/`>>` on plain int, and `wrapping[u64]` is refused at
-/// this pin, F-WS08-clock's sibling) folded to 8 hex each. A reload to
+/// this pin, the clock finding's sibling) folded to 8 hex each. A reload to
 /// an IDENTICAL config yields the SAME id — an operator can see a reload
 /// changed nothing — and any content change changes it. Total.
 pub fn conf_hash(c: config.Conf) -> str {
@@ -1382,14 +1382,14 @@ pub fn shutdown_timeout_ms(c: config.Conf) -> int {
     0
 }
 
-// ---- the signal surface (wsm01; named at ws63) ----------------------
+// ---- the signal surface (`cd8f865`; named at lobo#83) ----------------------
 // The runtime delivers OS signals as events by MEANING
 // ([os.signal.set] — a set is the OR of meanings, mapped to a host
 // signal number only at the runtime boundary). A meaning's bit is
 // permanent ([os.signal.set.stable], wolf 0.2.29) and a program never
 // writes one: every meaning below is `std.signal`'s function, and no
 // bit and no host signal number is spelled anywhere in lobo. (Through
-// ws62 this section wrote 1, 2, 4, 7 and 8, because no library named
+// lobo#80 this section wrote 1, 2, 4, 7 and 8, because no library named
 // them.) These helpers are the pure half: lobo's own names for the
 // meanings it uses and the meaning↔verb maps. The entry owns the
 // listen/wait/forward wiring; BOTH triggers — a real signal and a
@@ -1412,8 +1412,8 @@ pub fn sig_quit() -> int {
 }
 
 /// The meaning that cycles the log outputs: USER (`SIGUSR1` on unix,
-/// nginx's reopen signal). ws63: the meaning exists since wolf 0.2.29
-/// (s232); before it `reopen` had no signal twin. Total.
+/// nginx's reopen signal). lobo#83: the meaning exists since wolf 0.2.29
+///; before it `reopen` had no signal twin. Total.
 pub fn sig_reopen() -> int {
     signal.user()
 }
@@ -1432,8 +1432,8 @@ pub fn sig_mask_core() -> int {
 }
 
 /// The probe meaning: UPGRADE (`SIGUSR2` on unix, the signal nginx
-/// starts a new binary generation on). Through ws28 the serve loop
-/// self-raised it on a cadence and waited once; ws29 (lobo#8) retired
+/// starts a new binary generation on). Through lobo#10 the serve loop
+/// self-raised it on a cadence and waited once; lobo#11 (lobo#8) retired
 /// that poll for a parked forwarder, and the meaning's remaining job is
 /// the forwarder's TEARDOWN: the loop raises it exactly once on its
 /// way out and the forwarder, seeing it, retires. NAMED residue,
@@ -1467,7 +1467,7 @@ pub fn signal_name(m: int) -> str {
 
 /// The operator verb a received signal meaning drives: SIGHUP→reload,
 /// SIGTERM→stop (nginx's fast shutdown), SIGQUIT→quit (graceful),
-/// SIGUSR1→reopen (ws63). The SAME verbs the control channel accepts —
+/// SIGUSR1→reopen. The SAME verbs the control channel accepts —
 /// one dispatch layer. An unknown meaning, the probe among them, maps
 /// to "" (the entry ignores it). Total.
 pub fn signal_verb(m: int) -> str {
@@ -1489,9 +1489,9 @@ pub fn signal_verb(m: int) -> str {
 /// The meaning whose `signal-received` event a control verb stamps —
 /// so ONE emission site writes the same event whichever trigger
 /// arrived and a verb and a signal are indistinguishable in the log
-/// but for their `source` field (ws15). 0 for a verb that stamps none:
+/// but for their `source` field. 0 for a verb that stamps none:
 /// `status`, `ping` and `upgrade` have no signal twin, and `reopen`
-/// (whose twin is USER since ws63) keeps the frozen vocabulary — the
+/// (whose twin is USER since lobo#83) keeps the frozen vocabulary — the
 /// event's `sig` set stays reload|terminate|quit, and a reopen writes
 /// its own lines on either door. `send_meaning` is the map `-s` sends
 /// by. Total.
@@ -1508,7 +1508,7 @@ pub fn signal_meaning(verb: str) -> int {
     0
 }
 
-/// The meaning `-s <verb>` sends to a running master (ws63): nginx's
+/// The meaning `-s <verb>` sends to a running master: nginx's
 /// four words — stop=TERMINATE, quit=QUIT, reload=RELOAD, reopen=USER.
 /// 0 for any other word. `signal_verb` is its inverse. Pure and total.
 pub fn send_meaning(verb: str) -> int {
@@ -1519,7 +1519,7 @@ pub fn send_meaning(verb: str) -> int {
 }
 
 /// The one byte the signal forwarder writes for a meaning, and the
-/// loop reads back (ws29's self-pipe; ws63: a letter, since a meaning
+/// loop reads back (lobo#11's self-pipe; lobo#83: a letter, since a meaning
 /// is no longer one decimal digit): "r" reload, "t" terminate, "q"
 /// quit, "u" user. "" for a meaning the forwarder never forwards (the
 /// probe, anything unknown). Pure and total.
@@ -1560,8 +1560,8 @@ pub fn sig_unwire(b: str) -> int {
 // ---- the log-event vocabulary (FROZEN; documented in docs/) ---------
 // Each builder returns the event BODY: a stable name then space-
 // separated key=value fields. The entry prefixes "lobo: [notice] " and
-// emits through the logging seam (eprint, ws02); ws09 reformats these
-// names into JSON and ws12 into metrics, so the NAMES and FIELD KEYS
+// emits through the logging seam (eprint, `003f3cc`); `f283537` reformats these
+// names into JSON and `e6c3920` into metrics, so the NAMES and FIELD KEYS
 // are a contract, not decoration.
 
 /// A new config generation was parsed and frozen (a reload succeeded).
@@ -1593,8 +1593,8 @@ pub fn ev_generation_retired(gen: int, drained: int, aborted: int, age_ms: int) 
     "generation-retired gen={gen} drained={drained} aborted={aborted} age-ms={age_ms}"
 }
 
-/// An operator TRIGGER was received and mapped to a verb (the wsm01
-/// vocabulary extension; ws15 appends `source`, nothing renamed):
+/// An operator TRIGGER was received and mapped to a verb (the `cd8f865`
+/// vocabulary extension; `e1c9d31` appends `source`, nothing renamed):
 /// `sig` is the meaning's name (reload|terminate|quit), `verb` the
 /// dispatched verb, `source` which door it came through — `signal`
 /// for a real OS signal, `control` for a verb on the control
@@ -1607,10 +1607,10 @@ pub fn ev_signal_received(m: int, source: str) -> str {
     "signal-received sig={signal_name(m)} verb={signal_verb(m)} source={source}"
 }
 
-/// A request was refused by its vhost's `memory_budget` (ws10 — the
+/// A request was refused by its vhost's `memory_budget` (the
 /// vocabulary's seventh event, appended, nothing renamed): `gen` the
 /// generation that served it, `site` the deterministic exceed-site
-/// (head|body|body-chunked|file|admin; `region` rides the ws13/ws14
+/// (head|body|body-chunked|file|admin; `region` rides the
 /// twin below with its `cap`), `budget` the configured bytes,
 /// `would` what admitting the request would have charged. Level
 /// `error` (a shed request is an operator's signal, not a notice).
@@ -1619,7 +1619,7 @@ pub fn ev_budget_exceeded(gen: int, site: str, budget: int, would: int) -> str {
     "budget-exceeded gen={gen} site={site} budget={budget} would={would}"
 }
 
-/// The same event for the ws13 `region` site — the RUNTIME refused
+/// The same event for the `region` site — the RUNTIME refused
 /// the body (the region cap, s132/D68) — with one more trailing
 /// field, `cap`: the cap in LEDGER units the breach crossed
 /// (docs/BUDGET.md's arithmetic: 16× the directive). Appended,
@@ -1631,7 +1631,7 @@ pub fn ev_budget_exceeded_cap(gen: int, site: str, budget: int, would: int, cap:
     "budget-exceeded gen={gen} site={site} budget={budget} would={would} cap={cap}"
 }
 
-/// The ws11 sequence stamp: every vocabulary event the server emits
+/// The `783dda7` sequence stamp: every vocabulary event the server emits
 /// carries a trailing `seq=N` — the event's ordinal in the ONE poll
 /// loop's emission order (1-based, monotone, never reset while the
 /// process lives). Appended by the EMISSION SEAM, not the builders, so
@@ -1653,21 +1653,21 @@ pub fn ev_seq(body: str, seq: int) -> str {
 // builder is pure and total, so the shape is unit-tested off the socket
 // on all three lanes.
 
-/// The JSON status schema version (the ws07 convention — a versioned,
-/// machine-readable surface ws12's metrics endpoint serves too). Bumped
+/// The JSON status schema version (the `6ec1806` convention — a versioned,
+/// machine-readable surface `e6c3920`'s metrics endpoint serves too). Bumped
 /// only on a breaking shape change. Total.
 pub fn status_schema() -> int {
     1
 }
 
 /// The human status stanza's header (`lobo status`): the identity line,
-/// the current generation, the quit posture, and (ws11, appended —
+/// the current generation, the quit posture, and (`783dda7`, appended —
 /// every earlier fact keeps its place) `events:` — the count of
 /// vocabulary events emitted so far, i.e. the highest `seq` stamped.
 /// The completeness anchor for a bug report's attached log: a stream
-/// whose top seq matches `events` has no trailing hole. ws12 appends
+/// whose top seq matches `events` has no trailing hole. `e6c3920` appends
 /// `live-region-bytes:` — `live_region_bytes()` at the moment the
-/// stanza was built ([mem.region.account.2], wolf-lang s131): the
+/// stanza was built ([mem.region.account.2], wolf-lang#202): the
 /// process-wide total the RUNTIME holds for live regions. It is not
 /// an RSS figure and must not be read as one — the process-root arena
 /// (where every str materialization still lands, wolf-lang#191) is
@@ -1686,12 +1686,12 @@ pub fn status_head_text(current: int, quitting: bool, events: int, live_bytes: i
 
 /// One generation's line in the human status table. `remaining_ms` is
 /// the worker_shutdown_timeout remaining for a draining generation, or
-/// -1 when none applies (a current generation, or no timeout). ws10
+/// -1 when none applies (a current generation, or no timeout). `206f5ab`
 /// appends the budget aggregates (additive — every earlier fact keeps
 /// its place): `mem-hw` is the high-water admitted bytes of any single
 /// request served under the generation, `budget-503s` its refusal
 /// count (0 0 when no budget is armed — the facts stay printed so a
-/// parser never branches). ws12 appends `mem-rt-hw` — the high-water
+/// parser never branches). `e6c3920` appends `mem-rt-hw` — the high-water
 /// MEASURED region bytes of any single request the generation served
 /// ([mem.region.account.1]). `mem-hw` is what lobo's admission meter
 /// counted; `mem-rt-hw` is what the runtime charged. They are
@@ -1718,10 +1718,10 @@ pub fn status_line_text(
 
 /// The JSON status stanza's open: `{"schema":1,"current":N,
 /// "quitting":b,"events":N,"generations":[` (no newlines). `events`
-/// is ws11's ADDITIVE member (the vocabulary-event count — the highest
-/// `seq` emitted; schema stays 1, nothing renamed or moved, the ws07
+/// is `783dda7`'s ADDITIVE member (the vocabulary-event count — the highest
+/// `seq` emitted; schema stays 1, nothing renamed or moved, the `6ec1806`
 /// convention for a widening). The entry appends comma-separated
-/// `status_json_obj`s then `status_json_close`. ws12's metrics
+/// `status_json_obj`s then `status_json_close`. `e6c3920`'s metrics
 /// endpoint serves this same object at `/status.json` and adds
 /// `live_region_bytes` (additive; schema stays 1). Total.
 pub fn status_json_open(current: int, quitting: bool, events: int, live_bytes: int) -> str {
@@ -1729,10 +1729,10 @@ pub fn status_json_open(current: int, quitting: bool, events: int, live_bytes: i
 }
 
 /// One generation as a JSON object (no leading comma, no newline) — the
-/// entry joins these with commas. ws10 adds `mem_high_water` and
-/// `budget_503s`; ws12 adds `mem_rt_high_water`, the measured region
+/// entry joins these with commas. `206f5ab` adds `mem_high_water` and
+/// `budget_503s`; `e6c3920` adds `mem_rt_high_water`, the measured region
 /// figure (additive members; schema stays 1 — nothing renamed or
-/// moved, the ws07 convention for a widening). Total.
+/// moved, the `6ec1806` convention for a widening). Total.
 pub fn status_json_obj(
     gen: int,
     state: str,
@@ -1770,7 +1770,7 @@ fn bool_word(b: bool) -> str {
 
 /// Send one command line and read the reply until the peer closes
 /// (ignoring interior newlines — the status stanza is multi-line). Rows
-/// mirror control_send: `refused` (no master), `timeout` (ws49,
+/// mirror control_send: `refused` (no master), `timeout` (lobo#56,
 /// lobo#47: the peer did not finish its reply — close the connection —
 /// within the deadline; a stanza cut short is not a stanza), `io`
 /// otherwise, a peer that closed without a byte included. The reply
@@ -1840,11 +1840,11 @@ pub fn control_fetch_within(addr: str, line: str, within_ms: int) -> str ! {refu
 }
 
 // ------------------------------------------------------------------
-// ws16: many hands — the prefork surface (D73, D7 kept). A running
+// Many hands — the prefork surface (D7 kept). A running
 // lobo with `worker_processes N` (N >= 2) is a MASTER that starts N
 // workers through `os.process` — each worker is today's one poll
 // loop in its own os process, spawn-free inside — and supervises
-// them over per-worker loopback control endpoints (the ws15 order
+// them over per-worker loopback control endpoints (the `e1c9d31` order
 // desk, one per hand). The pure half lives here: the directive's
 // value, the cpu count `auto` resolves through, the worker argv, the
 // worker events (appended to the frozen vocabulary, nothing
@@ -1879,15 +1879,15 @@ pub fn worker_processes(c: config.Conf) -> int {
     1
 }
 
-// ws17: the cpu count RETIRES from this module. ws16 resolved
+// The cpu count RETIRES from this module. `3a9462d` resolved
 // `worker_processes auto` by counting `processor` rows in
 // `/proc/cpuinfo` (linux) with `NUMBER_OF_PROCESSORS` behind it and
 // nothing at all on macOS — a startup notice and one worker, filed as
-// wolf-lang#233. s137 landed `os_cpus()` (`[os.cpus]`), so the reader
+// wolf-lang#233. wolf-lang#240 landed `os_cpus()` (`[os.cpus]`), so the reader
 // and its pure twin are GONE rather than kept beside the builtin, and
 // `auto` resolves in main's `serve` arm through the call itself. Two
 // reasons the call does not live here: this module is on the lupin
-// lane in six corpus tests and lupin 0.1.25 predates s137 (the pin
+// lane in six corpus tests and lupin 0.1.25 predates wolf-lang#240 (the pin
 // file's lane-gap note), and `os_cpus`'s `io` row is a decision the
 // ENTRY takes — the issue's own instruction is not to swallow it into
 // a default. The row-count reader is not merely shorter to replace:
@@ -1897,9 +1897,9 @@ pub fn worker_processes(c: config.Conf) -> int {
 /// The ARGUMENTS a master starts a hand with, the program named
 /// apart: `serve`, the same prefix and config, and the three internal
 /// flags that make the child a hand rather than a master — its
-/// ordinal, the control endpoint the master will reach it on (ws16),
-/// and how many listeners rode down with it (ws17). A fourth,
-/// `--hands N`, rode here from ws17 until ws18: it existed only so a
+/// ordinal, the control endpoint the master will reach it on,
+/// and how many listeners rode down with it. A fourth,
+/// `--hands N`, rode here from `c893226` until `04e0840`: it existed only so a
 /// hand could compute its accept TURN, and the turn retired with
 /// wolf-lang#242. A free-for-all hand has no reason to know how many
 /// siblings it has. One value
@@ -1930,19 +1930,19 @@ pub fn worker_args(
     (mut a).push(ctrl)
     (mut a).push("--inherit")
     (mut a).push("{inherit}")
-    // ws62 (px25 (b)): the master's generation and its config id, so a
+    // lobo#80 (finding (b)): the master's generation and its config id, so a
     // replacement starts where its siblings are
     (mut a).push("--generation")
     (mut a).push("{gen}")
     (mut a).push("--generation-id")
     (mut a).push(gid)
-    // ws62 (px25 (a)): the listener set, in descriptor order
+    // lobo#80 (finding (a)): the listener set, in descriptor order
     (mut a).push("--listeners")
     (mut a).push(lset)
     a
 }
 
-/// ws62 (px25's finding (a)): the listener set a master hands its
+/// lobo#80 (finding (a)): the listener set a master hands its
 /// hands, `P1,P2|T1,T2` — the plaintext addresses, then the TLS ones,
 /// in the descriptor order of the inherit set. Pure and total.
 pub fn listen_set(plain: List[str], tls: List[str]) -> str {
@@ -2003,7 +2003,7 @@ pub fn worker_argv(
 
 /// `worker-started worker=N restarts=R` — the master started (or
 /// restarted: `restarts` counts the replacements of this slot) a
-/// worker. The tenth vocabulary event (ws16, appended). Total.
+/// worker. The tenth vocabulary event (`3a9462d`, appended). Total.
 pub fn ev_worker_started(worker: int, restarts: int) -> str {
     "worker-started worker={worker} restarts={restarts}"
 }
@@ -2014,7 +2014,7 @@ pub fn ev_worker_started(worker: int, restarts: int) -> str {
 /// or `unreachable` (its control endpoint refused for longer than the
 /// supervision grace and the master killed it; `code` is what the
 /// reap then answered, -1 for a signal). The eleventh vocabulary
-/// event (ws16, appended). Total.
+/// event (`3a9462d`, appended). Total.
 pub fn ev_worker_exited(worker: int, reason: str, code: int) -> str {
     "worker-exited worker={worker} reason={reason} code={code}"
 }
@@ -2038,11 +2038,11 @@ pub fn ev_worker_continued(worker: int) -> str {
 /// The `worker=N` trailing field a WORKER stamps on every line it
 /// emits — vocabulary events after their `seq`, prose notices at
 /// their end — so N processes appending to one error log stay
-/// separable. Appended, nothing renamed: every prefix pin ws02
-/// through ws15 wrote still matches, and the JSON door types it as a
+/// separable. Appended, nothing renamed: every prefix pin `003f3cc`
+/// through `e1c9d31` wrote still matches, and the JSON door types it as a
 /// number member through the same k=v decode. A single-process lobo
 /// (the default) stamps nothing — its lines are byte-identical to
-/// ws15's. Total.
+/// `e1c9d31`'s. Total.
 pub fn ev_worker_field(body: str, worker: int) -> str {
     "{body} worker={worker}"
 }
@@ -2121,14 +2121,14 @@ pub fn status_json_master_open(
 }
 
 /// A WORKER's three extra head lines — `worker: N`, `listening:
-/// true|false` and (ws17) `accepted: N` — appended after
+/// true|false` and `accepted: N` — appended after
 /// `status_head_text`'s facts, so the master (and an operator dialling
 /// one hand) can read which process answered, whether it holds the
 /// listeners, and HOW MANY CONNECTIONS IT HAS TAKEN. The third line is
 /// the sprint's own instrument: with every hand accepting on one
 /// inherited socket, the only way to see the kernel distributing the
 /// work is to ask each hand what it did. Appended, nothing renamed:
-/// the ws16 head is a prefix of this one. Only a worker prints them;
+/// the `3a9462d` head is a prefix of this one. Only a worker prints them;
 /// the single-process stanza is unchanged. Total.
 pub fn status_worker_head(worker: int, listening: bool, accepted: int) -> str {
     "worker: {worker}\nlistening: {bool_word(listening)}\naccepted: {accepted}\n"
@@ -2404,10 +2404,10 @@ pub fn endpoint_free_of(port: int, taken: List[int]) -> bool {
 }
 
 // ------------------------------------------------------------------
-// ws64 (lobo#84): the connection limit and the descriptor limit.
+// lobo#86 (lobo#84): the connection limit and the descriptor limit.
 // `worker_connections` is applied per process, and what a process does
 // at it — and when the host refuses it another descriptor — is
-// nginx's, measured on the pinned oracle (notes/ws64-contract.md §2;
+// nginx's, measured on the pinned oracle (lobo#86;
 // the source was not read). The PURE half lives here: how many
 // connections a process may hold, when and how many idle ones it
 // closes to make room, and the bodies of the four log lines. The loop

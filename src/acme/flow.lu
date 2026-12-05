@@ -1,14 +1,14 @@
 //! member: true
-//! acme/flow — the RFC 8555 conversation (ws06 §2/§4): the loopback
-//! HTTP client, the JOSE envelope calls (std.x.jose, the sc19 seam
+//! acme/flow — the RFC 8555 conversation (`8fa6be6` §2/§4): the loopback
+//! HTTP client, the JOSE envelope calls (std.x.jose, the jose seam
 //! frozen for exactly this consumer), and the issuance state machine.
 //! Every step is a handful of loopback round trips, and each of them
 //! BLOCKS its caller until the CA answers or the transaction's
-//! deadline fires (5 s plain, 15 s TLS). Until ws56 the serve loop was
+//! deadline fires (5 s plain, 15 s TLS). Until lobo#70 the serve loop was
 //! that caller: a CA that took a dial and never answered held every
 //! request and every control verb for 5006 ms, once per transaction
 //! (lobo#65), and the CA's own challenge dial-back could only be
-//! served between ticks. Since ws56 the caller is `daemon`, ONE proc
+//! served between ticks. Since lobo#70 the caller is `daemon`, ONE proc
 //! beside the loop that owns the `Flow`; the loop never waits on a
 //! CA, and it serves the dial-back while a poll is in flight.
 //! The nonce lifecycle (contract pitfall): every response's
@@ -25,7 +25,7 @@
 //! LOOPBACK LAW, enforced twice: config -t refuses a non-loopback
 //! cert_ca, and the dialer here refuses a non-loopback host AGAIN at
 //! run time (defense in depth; the refusal is a named error, never a
-//! quiet dial). The TRANSPORT may be https since wsm04 (the D25
+//! quiet dial). The TRANSPORT may be https since `f3dc03a` (the https
 //! retirement): an https:// cert_ca dials through std.x.tls.client —
 //! chain + hostname VERIFIED against the cert_ca_root anchors, SNI
 //! from the URL host, the whole handshake under the txn deadline —
@@ -36,7 +36,7 @@
 //! only CA this pin can reach). std.x.json stays out: its enum/Map
 //! surface costs compiler lanes (F-0012/F-0029, the jose header's own
 //! reasoning). When the client-TLS rung opens the real-CA door, the
-//! scanner's replacement rode partway at wsm04: the TRANSPORT can
+//! scanner's replacement rode partway at `f3dc03a`: the TRANSPORT can
 //! now reach an https directory, but the only CA lobo may dial is
 //! still the loopback harness CA (whose JSON this scanner is pinned
 //! against) — a production CA is post-v1 POLICY, not a client gap.
@@ -137,7 +137,7 @@ fn http_txn(hostport: str, req: str) -> str ! {io} {
 }
 
 // ------------------------------------------------------------------
-// the https transport (wsm04, the D25 retirement) — the same one
+// the https transport (`f3dc03a`, the https retirement) — the same one
 // transaction shape over std.x.tls.client. The client verifies
 // chain + hostname + CertificateVerify against the cert_ca_root
 // anchors before a byte of the request leaves; the deadline armed
@@ -182,7 +182,7 @@ fn tls_txn(hostport: str, req: str, ca_root: str) -> str ! {io} {
         return io
     }
     // 15s, not the http transport's 5s: the measured std-client
-    // handshake costs ~3.6s on the wsm04 rig (four X25519 ladders +
+    // handshake costs ~3.6s on the `f3dc03a` rig (four X25519 ladders +
     // Ed25519 verifies, native tier with WOLF_MIDEND=0 — #146), and
     // the harness CA's server half adds its own wolf-side compute; a
     // 5s ceiling sat inside the knife-edge margin. Still bounded: a
@@ -200,7 +200,7 @@ fn tls_txn(hostport: str, req: str, ca_root: str) -> str ! {io} {
         net_close(fd) else |_| {}
         return io
     }
-    // ws12 (wolf-std#3/sc31): the row names itself — the twenty-arm
+    // `e6c3920` (wolf-std#3): the row names itself — the twenty-arm
     // match that re-listed std.x.tls.client's refusal vocabulary is
     // gone (see the proxy's twin site for the argument). Bind first,
     // then name; the message is byte-identical to the old shape.
@@ -269,7 +269,7 @@ fn tls_txn(hostport: str, req: str, ca_root: str) -> str ! {io} {
 
 /// The operator hint that follows a NAMED ACME-directory TLS refusal —
 /// lobo's own prose, keyed by `std.x.tls.client`'s stable row name
-/// (ws12, wolf-std#3). Empty for rows whose name is the whole story
+/// (wolf-std#3). Empty for rows whose name is the whole story
 /// and for any row std grows later. Leading space included. Total.
 fn tls_hint(name: str, host: str) -> str {
     if name == "timeout" {
@@ -853,7 +853,7 @@ fn fail(mut fl: Flow, why: str) -> str {
 /// own schedule (a comparison otherwise). Returns "" / "issued" /
 /// "failed" (fl.err names why — the entry logs it LOUD every
 /// attempt). It BLOCKS for as long as its CA transactions do, which is
-/// why `daemon` calls it from a proc beside the serve loop (ws56,
+/// why `daemon` calls it from a proc beside the serve loop (lobo#70,
 /// lobo#65); the loop itself ticks only on a host with no stream pipe.
 /// fs+net; native/checked.
 pub fn tick(mut fl: Flow, now_ms: int) -> str {
@@ -870,7 +870,7 @@ pub fn tick(mut fl: Flow, now_ms: int) -> str {
         fl.state = "start"
     }
     let ev = step(mut fl, now_ms)
-    // ws55: every schedule below is measured from the clock AFTER the
+    // Every schedule below is measured from the clock AFTER the
     // step, never from the pass's `now_ms`. A step blocks in its CA
     // transactions (each up to its deadline, 5 s plain and 15 s TLS),
     // so a schedule taken from `now_ms` could land in the past: the
@@ -934,7 +934,7 @@ fn one_line(s: str) -> str {
     out
 }
 
-/// The renewal daemon as ONE proc beside the serve loop (ws56,
+/// The renewal daemon as ONE proc beside the serve loop (lobo#70,
 /// lobo#65). It owns the `Flow` for the life of the process: sleep
 /// until the flow's next due time, `tick`, and report each event as
 /// one line on `out`, the write end of the loop's stream pipe (whose

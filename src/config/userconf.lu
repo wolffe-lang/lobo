@@ -1,9 +1,9 @@
 //! member: true
-//! config/userconf — the `user` directive (ws41; the drop since ws67,
+//! config/userconf — the `user` directive (lobo#40; the drop since lobo#98,
 //! lobo#96). nginx's master, started as root, keeps root and runs its
 //! workers as the configured user and group, supplementary groups too;
 //! not root, it cannot, so it warns and goes on. Measured against the
-//! pinned nginx/1.30.4 as root in a container (notes/ws67-contract.md
+//! pinned nginx/1.30.4 as root in a container (lobo#98
 //! §2): under `user lw lwx;` each worker reads `Uid: 1500 ×4`, `Gid:
 //! 1600 ×4`, `Groups: 1600`; under `user lw;` the group is the one
 //! NAMED like the user (`Gid: 1500`) and `Groups: 1500 1600` — the
@@ -13,8 +13,8 @@
 //! `[warn] the "user" directive makes sense only if the master process
 //! runs with super-user privileges, ignored in <file>:<line>`.
 //!
-//! Through ws66 lobo had no way to change its ids (wolf had no setuid),
-//! so root with `user` was refused by name. From wolf 0.2.30 (s236,
+//! Through lobo#93 lobo had no way to change its ids (wolf had no setuid),
+//! so root with `user` was refused by name. From wolf 0.2.30 (wolf-lang#747,
 //! `[os.proc.ids]`) it has `os_euid` and `os_set_ids`, and wolf-std
 //! `d37c911` wraps them (`std.env.euid`, `std.process.set_ids`, ruling
 //! #78) beside `std.os.users`, which reads `passwd(5)` and `group(5)`.
@@ -27,13 +27,13 @@
 //!   - root where the drop cannot be made, or a `user` naming no
 //!     account: refused by name;
 //!   - no user ids at all (`os_euid` unsupported): refused by name;
-//!   - root with NO `user` line (ws68; the default, ruled at audit as
+//!   - root with NO `user` line (lobo#103; the default, ruled at audit as
 //!     "match nginx"): nginx's `user nobody nobody`, resolved as the
 //!     pinned nginx resolves it on each distribution (`default_ids`), so
 //!     the master keeps root and the hands drop — except where no
 //!     account named `nobody` exists (nginx refuses to start there), on
 //!     a host that cannot drop, and with `cert auto` (lobo#102), which
-//!     keep root and say so (`root_note`). Through ws67 root with no
+//!     keep root and say so (`root_note`). Through lobo#98 root with no
 //!     `user` line kept one root process (a named delta).
 //! The verdict and the id resolution are pure (`user_verdict`,
 //! `user_ids`, the uid and the account texts passed in) so they run on
@@ -45,7 +45,7 @@ use std.os.users
 
 /// The effective uid in a `/proc/<pid>/status` text: the second
 /// number on the `Uid:` line (real, effective, saved, fs), or -1 when
-/// the line is missing or malformed. ws41's reader; since ws67
+/// the line is missing or malformed. lobo#40's reader; since lobo#98
 /// `self_euid` asks `os_euid` and nothing in lobo calls this — kept,
 /// with its rows in tests/config/user_directive.lu, because it is the
 /// interface's and the rows still hold. Pure. Total.
@@ -78,9 +78,9 @@ pub fn status_euid(text: str) -> int {
     -1
 }
 
-/// This process's effective uid (`std.env.euid`, `os_euid`; ws67).
-/// Through ws66 it was read off `/proc/self/status`, and where that
-/// file is absent (macOS) the host was asked through `id -u` (ws54,
+/// This process's effective uid (`std.env.euid`, `os_euid`; lobo#98).
+/// Through lobo#93 it was read off `/proc/self/status`, and where that
+/// file is absent (macOS) the host was asked through `id -u` (lobo#63,
 /// lobo#52). -1 where the host answers no user ids (windows). env
 /// tier. Total.
 pub fn self_euid() -> int {
@@ -104,7 +104,7 @@ fn user_row(c: Conf) -> int {
 /// `euid` (-1 = unknown): "" when the config has no `user`;
 /// `warn:<line>` when the process is not root (nginx's warning, the
 /// config loads); `drop:<file>:<line>` when it is root — the drop is
-/// asked for, `user_ids` resolves it and the hands make it (ws67);
+/// asked for, `user_ids` resolves it and the hands make it;
 /// `emerg:<line>` when the host answers no uid. Pure. Total.
 pub fn user_verdict(c: Conf, euid: int) -> str {
     let r = user_row(c)
@@ -121,7 +121,7 @@ pub fn user_verdict(c: Conf, euid: int) -> str {
     "emerg:the \"user\" directive cannot be checked on this host: it answers no user ids (os_euid is unsupported), so lobo cannot drop privileges here — remove the directive and run lobo as the target user, in {at}"
 }
 
-/// The ids a `user` row asks for (ws67, lobo#96): `ok` false with the
+/// The ids a `user` row asks for (lobo#96): `ok` false with the
 /// refusal in `err` (nginx's words) when an account is missing.
 /// `name` and `group` are the names as configured (the group defaults
 /// to the user's NAME, nginx's rule), `uid` and `gid` their ids, and
@@ -220,10 +220,10 @@ pub fn user_drops(c: Conf, euid: int) -> bool {
     user_verdict(c, euid).starts_with("drop:")
 }
 
-/// The ids nginx's workers take when no `user` line names any (ws68):
+/// The ids nginx's workers take when no `user` line names any:
 /// its default `user nobody nobody` (the documented default), measured
 /// on the pinned nginx/1.30.4 as root in containers
-/// (notes/ws68-contract.md §3): the names are resolved when it starts,
+/// (lobo#103): the names are resolved when it starts,
 /// through the host's name service — the account `nobody` renumbered to
 /// 99:99 gives `Uid: 99`, `Gid: 99` — and with no such account, or no
 /// such group, it refuses to start (`[emerg] getpwnam("nobody")
@@ -288,7 +288,7 @@ pub fn default_ids_host() -> UserIds {
     default_ids(p, g)
 }
 
-/// Whether the hands drop to nginx's DEFAULT (ws68, the `user` default
+/// Whether the hands drop to nginx's DEFAULT (lobo#103, the `user` default
 /// ruled at audit; the recommendation, "match nginx", with the warning
 /// kept where `nobody` does not exist): a root process (`euid` 0) with
 /// no `user` line, on a host that can drop (`can_drop`: `drop_host`),
@@ -326,7 +326,7 @@ pub fn hand_ids_host(c: Conf) -> UserIds {
 }
 
 /// The one line a root process with NO `user` row prints at start, or
-/// "" (ws67's named delta, ws68's default). nginx prints nothing and
+/// "" (lobo#98's named delta, lobo#103's default). nginx prints nothing and
 /// drops, or refuses to start; lobo drops as nginx does and stays as
 /// silent, and keeps root with one line where it cannot follow: no
 /// account named `nobody` (or no group for it) — nginx refuses to start
