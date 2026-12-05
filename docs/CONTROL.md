@@ -1,16 +1,16 @@
-# The server takes orders (ws15)
+# The server takes orders
 
 A running nginx takes orders from `kill(2)`: `nginx -s reload` looks up
 the pid in the pid file and sends `SIGHUP`, and the KERNEL does the
-authorizing: you may signal that process if you own it. Since ws63
+authorizing: you may signal that process if you own it. Since lobo#83
 (wolf 0.2.29: `os_pid`, `os_signal_send`) lobo takes orders that way
 too: with no `control` directive, `lobo -s stop|quit|reload|reopen`
 signals the pid in the pid file. A signal cannot answer, and on windows
 `RELOAD` and `UPGRADE` have no analog at all ([os.signal.platform]):
 nothing outside the process can raise them. So lobo also has a control
 endpoint, a loopback listener a running server takes verbs on, which
-ws15 widened from a reload pipe into the server's order desk. Through
-ws62 the endpoint was the only door: the pin had no getpid and no
+`e1c9d31` widened from a reload pipe into the server's order desk. Through
+lobo#80 the endpoint was the only door: the pin had no getpid and no
 signal send (wolf-lang#126).
 
 This page is the CONTRACT for that surface. docs/DRAIN.md owns what a
@@ -20,7 +20,7 @@ vocabulary); this page owns how an operator asks for it.
 ## The directive
 
 ```nginx
-control unix:/run/lobo/control.sock;           # a uid boundary (ws17)
+control unix:/run/lobo/control.sock;           # a uid boundary
 control 127.0.0.1:9001;                        # loopback, no secret
 control 127.0.0.1:9001 token /etc/lobo/ctl;    # loopback + a shared secret
 control 9001;                                  # a bare port is a LOOPBACK bind
@@ -34,9 +34,9 @@ named `-t` error (`config.control_check`), never a silently ignored
 one.
 
 The pid file holds the master's pid, `<pid>\n`, nginx's own format
-(ws62, px25's finding (d)), so `kill -HUP "$(cat logs/lobo.pid)"`
+(lobo#80, found running lobo on PAX), so `kill -HUP "$(cat logs/lobo.pid)"`
 reaches a running lobo as it reaches nginx. The pid is `os_pid()`
-(ws63, wolf 0.2.29; at ws62's pin there was no such builtin and lobo
+(lobo#83, wolf 0.2.29; at lobo#80's pin there was no such builtin and lobo
 read `Tgid:` from `/proc/self/status`, or asked a child shell for
 `$PPID` where there is no `/proc`). The start notice names the pid.
 With a `control` directive, `lobo -s`, `lobo status`, `lobo control`
@@ -53,18 +53,18 @@ The master's `status` rows carry each worker's pid (`pid=`, from the
 spawn handle: `os_proc_pid`, wolf 0.2.27), for an operator who signals
 one worker.
 
-**A relative `unix:` path lives under the prefix** (ws49, lobo#54), as
+**A relative `unix:` path lives under the prefix** (lobo#54), as
 every relative path nginx reads does (`pid`, the logs, `-c`; the
 pinned oracle's `pid` is measured doing so in the differential's row
 5) and as lobo's `pid` and token file always did. `control
 unix:logs/control.sock;` under `-p /srv/site` binds
 `/srv/site/logs/control.sock`, whatever folder lobo was started from.
 Every client reads the address as CONFIGURED (`unix:logs/control.sock`,
-from the configuration since ws62; from the pid file before)
+from the configuration since lobo#80; from the pid file before)
 and resolves it under its own `-p`, exactly as the server
 did to bind it, so `lobo -p /srv/site -c /srv/site/conf/nginx.conf
 status` answers from any folder — including against a server started
-in its prefix with the default `-p .`. Until ws49 the path was bound
+in its prefix with the default `-p .`. Until lobo#56 the path was bound
 and dialled against the current folder: from anywhere but the prefix
 every verb answered "not responding", and a server started elsewhere
 could not bind at all. The socket path is the prefix's spelling plus
@@ -74,15 +74,15 @@ startup names the length when it does not fit.
 
 ## The listener, per host — measured, not assumed
 
-Two transports since ws17, and the `unix:` one is the recommended
+Two transports since `c893226`, and the `unix:` one is the recommended
 default where the host has it.
 
-At ws15 wolf had NO unix-domain socket on any host: every spelling
+At `e1c9d31` wolf had NO unix-domain socket on any host: every spelling
 answered a bare `io`, so a program could not even tell "this host has
 no unix sockets" from "that path is wrong". That sprint shipped
 loopback TCP everywhere and filed wolf-lang#227. The surface landed
-at the ws17 pin (`[os.net.unix]`, s136; `std.net.unix` wraps it at
-wolf-std sc36) and the `control` directive gains the address form the
+at the `c893226` pin (`[os.net.unix]`, wolf-lang#236; `std.net.unix` wraps it in
+wolf-std) and the `control` directive gains the address form the
 filing asked for:
 
 ```nginx
@@ -96,7 +96,7 @@ Why it is the recommended form: a socket in the filesystem
 namespace is how haproxy's `stats socket`, systemd and nginx-plus's
 api authorize an operator, with file permissions as the boundary. A
 loopback port is not a uid boundary: every local user on the host can
-dial 127.0.0.1, which is why ws15 grew the token arm.
+dial 127.0.0.1, which is why `e1c9d31` grew the token arm.
 With a unix endpoint in a directory the operator owns, the token is
 optional; it stays for the TCP form and for a host with no unix
 family.
@@ -108,16 +108,16 @@ which is what the filing asked for):
 | row at bind | lobo |
 |---|---|
 | `unsupported` | **refuses at startup, by name**: "this host has no unix-domain sockets, so `control unix:…` cannot be served … use a loopback address with the token arm instead". windows at this pin |
-| `exists` | **takes over a stale socket; refuses everything else, and does not clobber it** (ws67, lobo#94). A SOCKET at the path that refuses a dial (nobody listens on it), whose pid file names no live process (`kill(pid, 0)` answers no such process; no pid file, or this process's own pid, names none), is removed with one line, `[warn] removing stale control socket "<path>" (no lobo answers on it)`, and bound — the rule lobo and nginx both apply to a stale pid file. A live lobo answers its own socket, so its path is never taken; an ordinary file, a directory, a link, or a socket whose pid file names a live process is refused: "something already exists at …". Remove it yourself if you know which. The pinned nginx refuses every existing path at `listen unix:` (`bind() … failed (98: Address already in use)`, measured at ws67) — it has no control socket to compare |
+| `exists` | **takes over a stale socket; refuses everything else, and does not clobber it** (lobo#94). A SOCKET at the path that refuses a dial (nobody listens on it), whose pid file names no live process (`kill(pid, 0)` answers no such process; no pid file, or this process's own pid, names none), is removed with one line, `[warn] removing stale control socket "<path>" (no lobo answers on it)`, and bound — the rule lobo and nginx both apply to a stale pid file. A live lobo answers its own socket, so its path is never taken; an ordinary file, a directory, a link, or a socket whose pid file names a live process is refused: "something already exists at …". Remove it yourself if you know which. The pinned nginx refuses every existing path at `listen unix:` (`bind() … failed (98: Address already in use)`, measured at lobo#98) — it has no control socket to compare |
 | `not_found` | the directory on the way to the path does not exist |
 | `denied` | the caller may not create it there |
 
 Cleanup is the binder's. `net_close` of a unix LISTENER unlinks
 its path, so an orderly `stop`/`quit` leaves nothing behind, and
-since ws67 (lobo#94) so does a start that fails after its bind: it
+since lobo#98 (lobo#94) so does a start that fails after its bind: it
 takes back what it made in reverse (the pid file, the control socket,
 the listeners) before it exits 1 — through 0.1.4 a start whose pid
-file write failed (ws66: at `ulimit -n 11`) left the socket, and every
+file write failed (lobo#93: at `ulimit -n 11`) left the socket, and every
 later start refused on it. A SIGKILLed master still leaves the socket
 file; the next start's stale-pid check and the stale-socket rule above
 take it over when nobody answers on it. A hand's endpoint is the master's to clean: the master NAMES
@@ -129,14 +129,14 @@ Under `worker_processes N`, the hands' endpoints follow the
 master's. A unix master gives hand *i* the sibling path
 `<master>.w<i>` (`/run/lobo/control.sock.w2`), so every hand's order
 desk inherits the directory's permissions and a hand's endpoint is a
-uid boundary too. That was ws16's residue and it closes here: under
+uid boundary too. That was `3a9462d`'s residue and it closes here: under
 a TCP master the hands still get loopback ports, the same
 non-boundary the master has.
 
 std is not in this path. lobo calls the builtins (`net_listen_unix`,
 `net_connect_unix`) directly. `std.net.unix` exists and is good, but
 std wraps neither `net_listen_with` nor `net_adopt_listener`
-(wolf-std#6, still open, sc37's), so the many-hands listener path has
+(wolf-std#6, still open), so the many-hands listener path has
 no std tier at this pin, and using std for one half of the control
 channel and a builtin for the other would be two seams where this
 repo has always had one.
@@ -155,8 +155,8 @@ close). Every verb is reachable three ways: over the wire, through
 | `reload` | re-parse the config, freeze a new generation, drain the old one | `SIGHUP` (RELOAD) | `reload complete (generation N)` / `reload rejected: …; keeping generation N` / `reload incomplete (generation N) workers=K/M: …` |
 | `quit` | graceful: stop accepting, drain, exit | `SIGQUIT` (QUIT) | `quit: draining then exiting (generation N)` |
 | `stop` | fast shutdown | `SIGTERM` (TERMINATE) | `stop: shutting down (generation N)` |
-| `reopen` | cycle the log outputs | `SIGUSR1` (USER; ws63, a meaning since wolf 0.2.29) | `reopen: log outputs cycled (generation N)` |
-| `status` (`status json`) | the ws08 drain stanza, human or schema-1 JSON | — | the stanza |
+| `reopen` | cycle the log outputs | `SIGUSR1` (USER; lobo#83, a meaning since wolf 0.2.29) | `reopen: log outputs cycled (generation N)` |
+| `status` (`status json`) | the `cbf52e7` drain stanza, human or schema-1 JSON | — | the stanza |
 | `upgrade` | the binary-swap verb — **unclaimed at this pin**, and dispatched so it can say so | — (see below) | `upgrade: not implemented at this pin — … when it lands it lands HERE` |
 | `ping` | liveness | — | `pong` |
 
@@ -168,7 +168,7 @@ A rejected or incomplete reload, an unknown verb, an `unauthorized`
 answer and `upgrade`'s named refusal are all exit 1. This verdict applies
 to the control endpoint, not the signal-only path described below.
 
-**A master that does not answer is exit 1 too** (ws49, lobo#47). The
+**A master that does not answer is exit 1 too** (lobo#47). The
 client waits 2000 ms for the reply; an endpoint that takes the line
 and answers nothing in that time gets
 
@@ -177,7 +177,7 @@ lobo: [error] the master at unix:/srv/site/logs/control.sock did not answer with
 ```
 
 on stderr, nothing on stdout, and exit 1, for `lobo status`, `lobo
-control <verb>` and `lobo -s <verb>` alike. Until ws49 that silence
+control <verb>` and `lobo -s <verb>` alike. Until lobo#56 that silence
 read as an empty reply: a blank line and exit 0, so `lobo status |
 grep …` could not tell "no answer" from "no match". A peer that closes
 without a byte is `control channel error`, exit 1.
@@ -196,15 +196,15 @@ own orders the same way. `tests/shell/control_drip_e2e.lu` and
 
 Why `upgrade` exists before it works: it is the one verb the
 endpoint reaches that no signal does. On unix, UPGRADE's bit is lobo's
-own probe — through ws28 the poll the serve loop self-raised to bound
-its signal wait, and since ws29 (lobo#8) the single raise that retires
+own probe — through lobo#10 the poll the serve loop self-raised to bound
+its signal wait, and since lobo#11 (lobo#8) the single raise that retires
 the parked signal forwarder at shutdown — so a real outside `SIGUSR2`
-is indistinguishable from the probe and is ignored (the wsm01
+is indistinguishable from the probe and is ignored (the `cd8f865`
 residue). On windows there is no external RELOAD or UPGRADE at all. Naming the verb
 here puts the binary swap at this endpoint when it lands, and the
 reply says so instead of answering `unknown verb`.
 
-## `-s` with no `control` directive: a signal to the pid (ws63)
+## `-s` with no `control` directive: a signal to the pid
 
 With no `control` directive, `lobo -s stop|quit|reload|reopen` does
 what nginx's does: it reads the pid from the pid file and sends the
@@ -241,12 +241,12 @@ signal to the pid in its pid file
 ```
 
 A master with `worker_processes` above 1 and no `control` directive
-hears the signal and fans the verb out to its workers. Through ws62 it
+hears the signal and fans the verb out to its workers. Through lobo#80 it
 did not: with no control listener its loop never waited on the signal
 forwarder, so it used a whole core and answered no signal (measured at
 `af0fa41`, built with wolf 0.2.28 and 0.2.29 alike).
 `tests/shell/signal_send_e2e.lu` holds all of this against the binary.
-Since ws75 (lobo#91) `tools/lobo-signal` also measures such a master
+Since lobo#123 (lobo#91) `tools/lobo-signal` also measures such a master
 directly, with two hands and no `control` directive. Over a 3 s idle
 window its own cpu time must stay at or under a tenth of a cpu. It
 reads user plus system time from `/proc/<pid>/stat` on linux and from
@@ -255,7 +255,7 @@ generation 2, and a real `kill -TERM` must end the tree within 8 s.
 Every step has a bound, so a deaf master fails the row rather than
 hanging it.
 
-## Out of descriptors: the reserve (ws64, lobo#84)
+## Out of descriptors: the reserve (lobo#84)
 
 A control connection needs a descriptor like any other, and through
 0.1.3 a lobo at its descriptor limit did not answer `lobo status`:
@@ -305,7 +305,7 @@ its hands hold and has no reserve of its own.
 
 Both triggers reach ONE dispatch in the serve loop, and ONE emission
 site stamps the vocabulary event, so the log a control reload writes is
-the log a `SIGHUP` writes. ws09's vocabulary gains no event and no new
+the log a `SIGHUP` writes. `f283537`'s vocabulary gains no event and no new
 key: `signal-received` grows a trailing `source` field
 (appended, nothing renamed, every earlier prefix pin still matches),
 and `source` is the only difference.
@@ -334,7 +334,7 @@ then it normalizes `source` too and requires the blocks to be
 byte-identical.
 
 `status`, `ping` and `upgrade` have no signal twin, and `reopen`
-(whose twin is `SIGUSR1` since ws63) stamps none on either door: these
+(whose twin is `SIGUSR1` since lobo#83) stamps none on either door: these
 four emit NO vocabulary event, so `sig`'s value set stays the frozen
 `reload|terminate|quit`, and a verb that changes no generation writes no
 generation event. An unauthorized line emits no event either; the
@@ -342,7 +342,7 @@ refusal is a prose notice at `warn`
 (`lobo: [warn] control: unauthorized command rejected`), so the seq
 stream stays the stream of decisions the loop took.
 
-## Under `worker_processes N`: the verbs fan out (ws16)
+## Under `worker_processes N`: the verbs fan out
 
 With N >= 2 hands (docs/WORKERS.md) the endpoint above is the
 MASTER's, and every verb it takes reaches each hand over that hand's
@@ -350,7 +350,7 @@ own loopback endpoint, in ordinal order: `reload` is parsed by the
 master first (D2 holds: a rejected config reaches no hand) and then
 rolled through the hands one at a time, each swapping and draining
 in place; `quit`/`stop`/`reopen` fan out; `status` folds a row per
-hand. The replies keep ws15's prefixes and gain a suffix naming the
+hand. The replies keep `e1c9d31`'s prefixes and gain a suffix naming the
 fan-out (`reload complete (generation 2) workers=3/3`), so every
 script and every control-differential row that reads the prefix
 still reads it. A hand's endpoint is an order desk too: it is
@@ -441,11 +441,11 @@ Five rows are NAMED DELTAS, printed with their reason:
 
 | delta | nginx | lobo | why |
 |---|---|---|---|
-| **D1 transport** | `kill(pid, SIGHUP)`; the kernel authorizes (same uid), the pid file is not a secret | with a `control` directive: a unix socket where the host has one, else a loopback TCP endpoint with an optional token. With none: `kill(pid, …)` as nginx (ws63) | the endpoint answers and a signal cannot (D2); there is no external RELOAD on windows; through ws62 the pin had no getpid/kill-by-pid (#126). The differential's rows are taken over the endpoint |
+| **D1 transport** | `kill(pid, SIGHUP)`; the kernel authorizes (same uid), the pid file is not a secret | with a `control` directive: a unix socket where the host has one, else a loopback TCP endpoint with an optional token. With none: `kill(pid, …)` as nginx | the endpoint answers and a signal cannot (D2); there is no external RELOAD on windows; through lobo#80 the pin had no getpid/kill-by-pid (#126). The differential's rows are taken over the endpoint |
 | **D2 who parses** | the CLIENT parses the config and exits 1 with the `[emerg]`; the master is never signalled | the MASTER parses and answers the verdict on the wire, naming the generation that kept serving | lobo's trigger carries a reply socket; nginx's is a signal, which cannot answer |
 | **D3 narration** | the old workers drain in the dark (zero drain events in the error log) | six events per reload — `generation-draining`/`-loaded`/`-activated`/`-retired` — plus `lobo status` | docs/DRAIN.md's whole subject |
 | **D4 idle keepalive at reload** | the old worker closes its IDLE keepalive connections once it finishes shutting down | the draining generation HOLDS them until they close, or `worker_shutdown_timeout` aborts them | lobo is the more forgiving of the two: a client written against nginx keeps working, a client written against lobo may not survive nginx |
-| **D5 binary identity (ws72, 0.1.6)** | after the executable path is replaced, forks a dead worker's replacement from the master's old image | refuses the replacement once at `[emerg]`, retires the vacant slot and keeps survivors serving; restart to restore the count | lobo execs its path, not a fork of the master. Strict startup identity prevents mixed-version workers; `upgrade` remains unimplemented. `tests/differential/binary_identity.py` measures nginx's row (a byte-appended copy), `tests/shell/binary_identity_e2e.lu` holds lobo's refusal and unchanged-path control |
+| **D5 binary identity (0.1.6)** | after the executable path is replaced, forks a dead worker's replacement from the master's old image | refuses the replacement once at `[emerg]`, retires the vacant slot and keeps survivors serving; restart to restore the count | lobo execs its path, not a fork of the master. Strict startup identity prevents mixed-version workers; `upgrade` remains unimplemented. `tests/differential/binary_identity.py` measures nginx's row (a byte-appended copy), `tests/shell/binary_identity_e2e.lu` holds lobo's refusal and unchanged-path control |
 
 Row 3 tolerates either behavior because D4 is real; it asserts the
 invariant a client depends on: an already-open connection is never
@@ -460,18 +460,18 @@ nginx's windows service control has no lobo side at all.
 
 lobo's CI is linux; the local gauntlet runs on linux and macOS. Nothing
 on this page about windows is MEASURED by lobo; it is CLAIMED from
-[os.signal.platform]'s normative table (s60b) and stated as such in
+[os.signal.platform]'s normative table and stated as such in
 docs/DRAIN.md, which holds the promise lobo makes there:
 
 > On windows, `lobo -s reload` reaches a running lobo over its `control`
 > endpoint or not at all.
 
 On unix a config with no `control` directive is reached by signal
-since ws63 (above); on windows the runtime answers `unsupported` to
+since lobo#83 (above); on windows the runtime answers `unsupported` to
 the send and `-s` says so. `upgrade` got its place
 at the same time. A windows-native lobo job is out of scope
 here (the release tier still refuses on windows by name at this pin,
-s60c's work) and is a ws16-class decision.
+pending upstream) and is an open decision.
 
 ## Witnesses
 
@@ -490,10 +490,10 @@ s60c's work) and is a ws16-class decision.
 - `tools/lobo-shell`: `-s` keeps four words; the no-`control`
   refusal names the directive; an invented `control` verb is refused
   before any socket is touched.
-- `tests/shell/control_silent_e2e.lu` (ws49, lobo#47): a desk that
+- `tests/shell/control_silent_e2e.lu` (lobo#47): a desk that
   takes the line and never answers — `status`, `control ping` and
   `-s reload` each exit 1 after the 2000 ms deadline and name it.
-- `tests/shell/control_prefix_e2e.lu` (ws49, lobo#54): `control
+- `tests/shell/control_prefix_e2e.lu` (lobo#54): `control
   unix:logs/c.sock;` under an absolute `-p`, the server started in its
   prefix and then from another folder; the socket lives under the
   prefix, the pid file records the configured address, and `status`,

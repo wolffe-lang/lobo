@@ -1,4 +1,4 @@
-# Replay the race (ws11)
+# Replay the race
 
 A concurrency bug is normally a war story: "it failed once under load,
 never on my laptop." In this repo it is an ARTIFACT: a schedule you
@@ -10,7 +10,7 @@ the line between what is replayable here and what is not.
 ## The honesty boundary (read this before trusting a replay)
 
 The deterministic scheduler is lupin's (`--seed`, `--schedule`,
-`conform-run --explore`; the book's ch17 is the reader's tour). It
+`conform-run --explore`; the book's chapter 17 is the reader's tour). It
 owns every scheduling decision of a program running under lupin:
 every channel send/receive, `select`, spawn and join is a decision it
 can pin with a seed, replay from that seed, and exhaustively permute
@@ -47,7 +47,7 @@ deliver. What lobo's own surfaces carry instead:
   the JSON stanza `"events":N`): the highest seq emitted. A report
   whose log tops out at `seq=N` with status saying `events: N` is a
   complete window.
-- No production flight recorder, which is the ch17 posture:
+- No production flight recorder, which is chapter 17's posture:
   recording a live service's real schedule for offline
   replay is a different mechanism with a different cost, and neither
   wolf nor lobo has it (the contract's Tier 2; deferral recorded,
@@ -56,7 +56,7 @@ deliver. What lobo's own surfaces carry instead:
   decisive order in the rig's model, which is what the
   workflow below automates for the drain shapes.
 
-The multi-process boundary (ws16). Under `worker_processes N`
+The multi-process boundary. Under `worker_processes N`
 (docs/WORKERS.md) there are N+1 processes and therefore N+1 seq
 streams: each hand stamps its own `seq` from 1 and ends every line
 in `worker=N`; the master stamps its own and ends its lines in
@@ -76,11 +76,11 @@ order, one reply at a time) and never from the hands' seqs. A
 cross-process schedule is a different mechanism this repo does not
 have, as a production flight recorder is.
 
-What ws17 changed about that boundary. Under
-ws16 the N+1 streams were N-1 quiet ones, one busy one and the
+What `c893226` changed about that boundary. Under
+`3a9462d` the N+1 streams were N-1 quiet ones, one busy one and the
 master: one hand held the listener, so every request in a run
 was in one stream and a reader who found the serving hand had found
-the whole story. Since ws17 every hand accepts on the same inherited
+the whole story. Since `c893226` every hand accepts on the same inherited
 socket, so the requests of a single run are SPLIT across N streams
 by the kernel, and which hand took which request is not reproducible:
 it is the accept queue's answer on the day, and re-running the same
@@ -98,8 +98,8 @@ respect:
   generation events share a `worker=` stamp and one `seq` order. That
   is what keeps a per-request story readable at all, and the split
   does not take it away.
-- there is NO reconstructible cross-stream order, and ws18 took the
-  last one away. At ws17 there was one: hands took 10 ms accept turns
+- there is NO reconstructible cross-stream order, and `04e0840` took the
+  last one away. At `c893226` there was one: hands took 10 ms accept turns
   off the wall clock, so a reader with two hands' timestamped lines
   could say which hand OUGHT to have taken a connection that arrived
   at time T. That instrument retired with the turn when wolf-lang#242
@@ -158,7 +158,7 @@ says which decisions differ before you read a line of code.
 
 ## The specimen pair (tests/replay/)
 
-`drain_finish_race.lu` keeps the ws08 drain-finish hazard alive as a
+`drain_finish_race.lu` keeps the `cbf52e7` drain-finish hazard alive as a
 model: generation 1 draining two held connections, and a collector
 that decides "retired" by RACING the shutdown-timeout message against
 the close events in one `select`. The composite "count every close,
@@ -219,14 +219,14 @@ completeness; the drain model in tests/replay/ is the template for
 driving that order deterministically under the rig and exploring its
 neighborhood for the counterexample the incident sampled.
 
-## Tier 2, re-read at ws13 (what the language must provide, stated against s132)
+## Tier 2, re-read (what the language must provide, stated against wolf-lang#204)
 
-The Tier-2 gate was filed at ws11 as wolf-lang#197 with three shapes:
+The Tier-2 gate was filed at `783dda7` as wolf-lang#197 with three shapes:
 (1) a runtime opt-in to the seeded scheduler for a NON-test binary,
 (2) schedule capture as a value mid-run, (3) the record/replay io
 boundary stated by the language. This page re-reads them against the
-pin that carries s132 (regions with caps, and D68's proc-boundary
-faults) because ws13 also put the first proc into lobo's request path
+pin that carries wolf-lang#204 (regions with caps, and the proc-boundary
+faults) because lobo also put the first proc into lobo's request path
 (the cap adoption: the regioned body work of a budgeted request runs
 inside a `spawn proc`, and its breach reaches the join as
 `fault(alloc-contract)`). Four things follow, each a shape, none
@@ -250,7 +250,7 @@ built:
    `exit(reason)` arm, so the join that already holds the reason can
    ask "the schedule so far" in the same select.
 3. The record boundary now has a natural place: the proc argument
-   record. s87's `[abi.native.procenv]` copies a proc's arguments at
+   record. The runtime's `[abi.native.procenv]` copies a proc's arguments at
    spawn. For lobo's body proc those are `(sock, path, head, cap,
    pipe)`: scalars and strings, no sockets read INSIDE the proc except
    the file and the write to the client. A Tier-2 recorder that
@@ -261,8 +261,8 @@ built:
    boundary and replay the proc, not the process.
 4. What a proc can say back is the limit on what a capture can
    carry. At this pin a proc's `normal(value)` is unreadable at the
-   join and a channel cannot be a proc argument on wolfc (filed from
-   ws13; the cap adoption carries its one number out through a
+   join and a channel cannot be a proc argument on wolfc (filed as
+   wolf-lang#219; the cap adoption carries its one number out through a
    loopback self-pipe). A capture token or a schedule handle produced
    INSIDE a proc could not leave it either. So shape (2)'s "capture
    as a value" must be a value the JOIN side obtains (from the
@@ -271,5 +271,5 @@ built:
 
 None of this changes lobo's honesty boundary above: a running lobo
 still prints no seed and promises no replay. It changes what the ask
-looks like, and the four points are posted to #197 as the ws13
+looks like, and the four points are posted to #197 as this
 re-read.

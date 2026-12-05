@@ -1,28 +1,27 @@
 # Capabilities — what lobo reaches, call by call
 
 `src/wolf.pkg` declares `capabilities: [env, exec, fs, net]`. Since wolf
-0.2.26 (s217, wolf-lang#615) a package's capabilities are **derived from
+0.2.26 (wolf-lang#615) a package's capabilities are **derived from
 its code**: every prelude host builtin its own files call, charged by the
 sandbox table (`fs_*` → fs, `net_*` → net, the environment and
 process-context reads → env, child processes and signals → exec), plus
 every std module it imports, closed over that module's own imports. A
 capability the code reaches and the manifest does not declare refuses
 the build on both tiers (E1504), and `wolf audit --ci` refuses it with a
-reason line. Stdio, the clock and randomness carry no capability
-(ruling #53).
+reason line. Stdio, the clock and randomness carry no capability.
 
-**Why the manifest is in `src/`** (ws55). `wolf build` reads the
+**Why the manifest is in `src/`**. `wolf build` reads the
 `wolf.pkg` beside the entry it is given. lobo builds `./src/main.lu`, so
-the manifest that sat at the repository root until ws55 governed no
-build: nothing was ever checked against it, and s217's `wolf audit --ci`
+the manifest that sat at the repository root until lobo#64 governed no
+build: nothing was ever checked against it, and `wolf audit --ci`
 refuses it ("the package root has no wolf source files"). Moved beside
 the entry, it governs both tiers and the audit reads the code.
 
 **How it is gated.** The gauntlet's manifest step runs
 `wolf audit --ci --dir src` (red before the build, with the reason
 line); the tiers step's two builds refuse the same thing with E1504.
-Measured at ws55 (wolf 0.2.26, lobo `92d860f`'s source,
-`kasumi:~/lanes/ws55/mf.log`): with no `capabilities` line both tiers
+Measured at lobo#64 (wolf 0.2.26, lobo `92d860f`'s source,
+`mf.log`): with no `capabilities` line both tiers
 are refused with one E1504 per capability; with any one of the four
 words dropped both tiers are refused naming that one; with all four the
 build is clean and the audit prints
@@ -36,7 +35,7 @@ effective: [net, fs, exec, env]
   env: local/lobo (root) — declared; calls `os_cpus` at src/main.lu:1633:16 (+3 more)
 ```
 
-(ws71, 2026-10-21, wolf 0.2.34, std `e036bec`: the audit reads net
+(lobo#111, 2026-10-21, wolf 0.2.34, std `e036bec`: the audit reads net
 +201, fs +128, exec +18, env +10, the same at trunk `06b079b` on 0.2.33,
 at the bare pin (0.2.34 with std `cceda63`) and at the std move. No
 capability moves: lobo calls none of 0.2.34's seven new builtins, and
@@ -44,7 +43,7 @@ the std's additions — `net.Addr`, `process`'s core reads and
 `exit_signal`, `signal.ignore_one` and `reset_one` — are not called, so
 they reach no site the audit counts.)
 
-(ws68, 2026-10-20, wolf 0.2.33, std `cceda63`: the audit reads net
+(lobo#103, 2026-10-20, wolf 0.2.33, std `cceda63`: the audit reads net
 +197, fs +128, exec +18, env +10 (trunk `9e4ce7f` at 0.2.32: net +194,
 fs +124, exec +18, env +9; the bare pin moves nothing; the std move
 alone reads net +195, env +10: `std.process` at `cceda63` reaches one
@@ -55,11 +54,11 @@ client when only it is ready); the four new fs calls read
 `/etc/passwd` and `/etc/group` for nginx's default user when there is
 no `user` line (`hand_ids_host`, `root_note_host`).)
 
-(ws67, 2026-10-19, wolf 0.2.32, std `d37c911`: the audit reads net
+(lobo#98, 2026-10-19, wolf 0.2.32, std `d37c911`: the audit reads net
 +194, fs +124, exec +18, env +9 (trunk `9a4723c`: net +179, fs +116,
 exec +18, env +6). No capability moves. `config/userconf.lu` imports
 `std.env` (`euid`, which replaces the `/proc/self/status` read and
-ws54's `id -u` probe, so the exec tier loses that spawn) and
+lobo#63's `id -u` probe, so the exec tier loses that spawn) and
 `std.os.users` (pure: `passwd(5)` and `group(5)` text), and `main.lu`
 imports `std.process` for `set_ids`, the hands' privilege drop
 (lobo#96); the audit now names `std.process` as the first fs and exec
@@ -70,28 +69,28 @@ control socket's dial (lobo#94); `os_signal_send(pid, 0)` asks whether
 a pid file's process is alive, and `fs_set_owner` gives the logs to the
 user.)
 
-(ws66, 2026-10-18, wolf 0.2.32, std `d37c911`: the audit reads net
+(lobo#93, 2026-10-18, wolf 0.2.32, std `d37c911`: the audit reads net
 +179, fs +116, exec +18, env +6 (trunk `d3f4a38` at 0.2.29: net +183,
 fs +115). No capability moves. net loses four calls, the parked read
 at start and its deadline on either pipe (lobo#92; the runtime makes
 the readiness set before `main` now). fs's first site is now
-`std.signal`, which at `d37c911` imports `std.fs` for `signal.wait_fd`
-(ruling #82); lobo calls nothing new.)
+`std.signal`, which at `d37c911` imports `std.fs` for `signal.wait_fd`;
+lobo calls nothing new.)
 
-(ws64, 2026-10-13, wolf 0.2.29: the audit reads net +182, fs +112,
+(lobo#86, 2026-10-13, wolf 0.2.29: the audit reads net +182, fs +112,
 exec +18, env +6. No capability moves. New calls, all for lobo#84:
 `fs_read_text("/proc/self/limits")` for the descriptor limit the
 start warning names, and where that file is absent a child shell's
 `ulimit -n` (`os_pipe`, `os_spawn_fds`, the pipe's `fs_read` and
-`fs_close`, `os_wait`: exec and fs, the shape ws62's `$PPID` shell had
-and ws63 retired); `fs_open` and `fs_close` for the two descriptors
+`fs_close`, `os_wait`: exec and fs, the shape lobo#80's `$PPID` shell had
+and lobo#83 retired); `fs_open` and `fs_close` for the two descriptors
 held in reserve and for the probe that reads why an accept failed;
 `os_error` and `os_error_text` (uncharged) for that reason and for a
 refused open's. The nine more net calls are beside the accepts (the
 retry on the reserve, the closes of evicted and refused connections,
 the one parked read at start); none is a new reach.)
 
-(ws63, 2026-10-13, wolf 0.2.29: the audit reads net +173, fs +101,
+(lobo#83, 2026-10-13, wolf 0.2.29: the audit reads net +173, fs +101,
 exec +15, env +6. No capability moves. `shell.lu` imports
 `std.signal` for the meanings' names, and an import is charged what
 the module reaches, so the audit's first exec and env lines now read
@@ -99,11 +98,11 @@ the module reaches, so the audit's first exec and env lines now read
 `os_signal_ignored`"; lobo calls only the module's name functions,
 which reach nothing. New calls of lobo's own: `os_pid` (env) for the
 pid file, twice, and `os_signal_send` (exec) with `os_signal_number`
-(uncharged) for `-s` with no `control` directive. Gone: ws62's
+(uncharged) for `-s` with no `control` directive. Gone: lobo#80's
 `fs_read_text("/proc/self/status")`, `os_pipe`, `os_spawn_fds`, the
 pipe's reads and closes and the `os_wait` behind the `$PPID` shell.)
 
-(ws62, 2026-10-12, wolf 0.2.28: the audit reads net +173, fs +106,
+(lobo#80, 2026-10-12, wolf 0.2.28: the audit reads net +173, fs +106,
 exec +14, env +3. No capability moves. The new exec calls are the pid
 file's: `os_pipe`, `os_spawn_fds` and `os_wait` for the child shell
 that reports `$PPID` where there is no `/proc`, and `os_proc_pid` for a
@@ -111,9 +110,9 @@ hand's pid in the master's status; the new fs calls are
 `fs_read_text("/proc/self/status")`, the pipe's `fs_read`/`fs_close`,
 and the net reads that went back from `sock_read` to `net_read`.)
 
-(ws58, 2026-10-11, wolf 0.2.27: the audit at this head reads net +160,
-fs +98, exec +10, env +3; at ws57's trunk it read fs +94. The census
-below is ws55's and was not re-taken by ws56 or ws57. Of ws58's four
+(lobo#73, 2026-10-11, wolf 0.2.27: the audit at this head reads net +160,
+fs +98, exec +10, env +3; at lobo#71's trunk it read fs +94. The census
+below is lobo#64's and was not re-taken by lobo#70 or lobo#71. Of lobo#73's four
 new fs call sites three are `fs_stat` in `serve/serve.lu` — the file
 memo's one stat a request by path, and the two stats around a fill,
 all on a path the router was about to open — and one is the fill's
@@ -126,7 +125,7 @@ calls; net 156 calls plus 6 import reaches (`acme/flow.lu` and
 `std.base64`, `std.hex`, `std.x.crypto.curve25519`, `std.x.jose`,
 `std.x.tls.cert`, `std.x.tls.handshake` and `std.x.tls.record` reach
 nothing (one throwaway package per module, `caps=[]`, `wolf audit --ci`
-exit 0; `kasumi:~/lanes/ws55/stdreach.log`). No std import reaches fs,
+exit 0; `stdreach.log`). No std import reaches fs,
 env or exec.
 
 ## Why each one
@@ -134,7 +133,7 @@ env or exec.
 **env (4 calls).** `env_args` is the command line (`main`). `os_exe` is
 the path the prefork master re-spawns as its hands (`master_main`).
 `os_cpus` sizes `worker_processes auto` (`main`) and the runtime-pool
-stream room (`serve_main`, ws51's `4·t - 2`). A server that reads no
+stream room (`serve_main`, lobo#59's `4·t - 2`). A server that reads no
 argv and spawns no copy of itself would not need it.
 
 **exec (11 calls).** The prefork master starts each hand with its
@@ -148,7 +147,7 @@ HUP/TERM/QUIT and the USR2 wake probe in the hand and the master,
 `sig_forwarder` waits on them (`os_signal_wait`), and `os_signal_raise`
 sends the probe to the process's own loop. `config/userconf.lu` runs
 `/bin/sh -c` for the `user` directive's privilege probe where
-`/proc/self/status` is absent (lobo#52, ws54).
+`/proc/self/status` is absent (lobo#52).
 
 **fs (87 calls).** What a web server is: the files it serves
 (`serve.lu`, `budget.lu`: open, chunked reads, `fs_fstat`, close), the
@@ -167,7 +166,7 @@ connections, the resolver's queries, the control socket
 (`net_connect_unix` from `-s`), the TLS record layer, and the ACME
 client.
 
-**Uncharged** (no manifest word exists for them, ruling #53): the clock
+**Uncharged** (no manifest word exists for them): the clock
 (`time_unix_ms` 21, `time_sleep_ms` 5) and the OS random source
 (`os_random` 4: the key-material draws of `tls.lu`, `acme/acme.lu` and
 `proxy/proxy.lu`'s upstream TLS, and the startup entropy probe in

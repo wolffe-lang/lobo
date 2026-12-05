@@ -1,4 +1,4 @@
-# The dry-run that means something (ws07)
+# The dry-run that means something
 
 `nginx -t` checks syntax. `lobo -t --request ...` checks MEANING: what
 would this config DO with this request. It reports the matched server,
@@ -19,12 +19,12 @@ lobo -t [-p prefix] [-c file] \
 
 - `--request` is REPEATABLE: a batch of probes answers in one run,
   one stanza (or one JSON object) per probe, in order. The URL is
-  absolute-form and is parsed by ws02's request parser (the one
+  absolute-form and is parsed by `003f3cc`'s request parser (the one
   target parser this codebase has, the same code path a wire request
   takes, including percent-decode → control gate → dot-segment
   normalize, in serve/'s order). A request those gates would refuse
   is answered with the PREDICTED refusal (400/414/501).
-- `--sni <name>` feeds the ws05 TLS selection logic (config.ssl_select)
+- `--sni <name>` feeds the `fa4f42d` TLS selection logic (config.ssl_select)
   for an `https://` probe: the stanza names the certificate entry the
   live handshake would present. No TLS runs; the selection is a pure
   function of the resolved cert table.
@@ -54,7 +54,7 @@ there):
 | code | meaning |
 |---|---|
 | `only-server` | the config's only server block |
-| `host-match` / `default-server` / `not-selected` | ws62 (px25's finding (a)): the server the live loop would pick — at the listener the probe URL's port names (80 or 443 when it names none; else the scheme's first listener), the server whose `server_name` matches the probe's host (exact, longest leading wildcard, longest trailing wildcard), else that listener's `default_server`, else the first server there |
+| `host-match` / `default-server` / `not-selected` | lobo#80 (found running lobo on PAX): the server the live loop would pick — at the listener the probe URL's port names (80 or 443 when it names none; else the scheme's first listener), the server whose `server_name` matches the probe's host (exact, longest leading wildcard, longest trailing wildcard), else that listener's `default_server`, else the first server there |
 | `first-server` / `not-first-server` | only from `http.route_traced`, the reader that names no listener or host (server 0); the dry-run no longer emits them |
 | `exact-match` / `exact-miss` | `location =` beats everything / the path is not exactly the argument |
 | `longest-prefix` / `shorter-prefix` | the longest matching prefix wins / matched but shorter |
@@ -73,14 +73,14 @@ this pin and never wins)`.
 - `serve`: the mapped fs path (root append / alias replace), with the
   index candidates on a directory request. Reported, `(not checked)`,
   unless `--stat`.
-- `proxy`: the outbound upstream URL through ws03's REAL rewrite
+- `proxy`: the outbound upstream URL through `2d71d0e`'s REAL rewrite
   arithmetic (`proxy.rewrite_target`), the pool and its peer set, and
   the proxy_set_header rows with variables resolved-or-UNRESOLVED
   (never guessed: `$proxy_add_x_forwarded_for` depends on the inbound
   request and is always UNRESOLVED offline).
 - `refuse`: a NAMED refusal with its predicted status: parse-stage
   400/414/501, routing 404, static-method 405, empty-pool 502,
-  proxy-over-TLS 502 (the ws05 residue, predicted as the live server
+  proxy-over-TLS 502 (the `fa4f42d` residue, predicted as the live server
   answers it).
 - `none`: no listener for the probe's scheme: no HTTP answer at all,
   with the reason (never a guessed status).
@@ -92,9 +92,9 @@ are called out in one aggregated `note:` line; `return 301` above a
 ## The JSON twin (schema 1)
 
 `--format json` is a public tooling surface from day one (the
-ws08/ws12 convention), so it is versioned before anyone depends on it,
+project's convention), so it is versioned before anyone depends on it,
 hand-built
-like the ws08 status surface and validated by an INDEPENDENT reader
+like the `cbf52e7` status surface and validated by an INDEPENDENT reader
 (std.x.json) in `tests/dryrun/json_valid.lu`.
 
 ```
