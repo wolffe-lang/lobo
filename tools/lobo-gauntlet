@@ -7,8 +7,8 @@
 #   0. toolchain — pin identity (lib-toolchain.sh refuses on drift)
 #   1. manifest  — src/wolf.pkg parses (`wolf fmt --check` validates it)
 #                  and declares every capability the code reaches
-#                  (`wolf audit --ci --dir src`, s217)
-#   1b. signal names — (ws63) no literal signal bit or host number
+#                  (`wolf audit --ci --dir src`)
+#   1b. signal names — no literal signal bit or host number
 #   2. fmt       — canonical formatting over src/ and tests/
 #   3. tiers     — the entry builds on BOTH tiers (debug owned + release)
 #   4. wolfi     — every module surface matches its checked-in .wolfi
@@ -19,7 +19,7 @@
 #                     docs/DIFFERENTIAL.md is part of entering this
 #                     repo — see CONTRIBUTING.md)
 #   …  the witnesses, one tool each (proxy, control, log, …, dist)
-#   Z. census    — (ws25/ws29, lobo#1 + lobo#2) nothing of this
+#   Z. census    — (lobo#1, lobo#2) nothing of this
 #                  checkout's is still RUNNING and nothing of the
 #                  rig's is still IN THE TREE; either leak is red BY
 #                  NAME before the exit trap reaps the processes
@@ -44,7 +44,7 @@ if ! "$WOLF" fmt --check src/wolf.pkg; then
     exit 1
 fi
 echo "src/wolf.pkg ok"
-# s217 (wolf 0.2.26): the capabilities are DERIVED from the code — the
+# Since wolf 0.2.26 the capabilities are DERIVED from the code — the
 # host builtins lobo calls and the std modules it imports — and the
 # audit refuses one the manifest does not declare, or a manifest it
 # cannot read code beside. The build's E1504 refuses the same, but only
@@ -55,20 +55,20 @@ if ! "$WOLF" audit --ci --dir src; then
     exit 1
 fi
 
-step "stamp (ws19: every version site equal, the channel honest against the tags, the toolchain the pin's)"
+step "stamp (every version site equal, the channel honest against the tags, the toolchain the pin's)"
 if ! tools/lobo-stamp --check; then
     echo "lobo-gauntlet: FAILED at stamp — see above for the ritual" >&2
     exit 1
 fi
 
-step "signal names (ws63: a meaning is std.signal's name — no literal bit, no host number)"
+step "signal names (a meaning is std.signal's name — no literal bit, no host number)"
 # [os.signal.set.stable] (wolf 0.2.29): a meaning's bit is permanent and
 # a program never writes one. Two shapes are refused, in src/ and
 # tests/: a signal builtin handed a number, and one of shell's meaning
 # helpers handed one (0, "no meaning", is not a bit and is let
 # through). Comment lines are not read. Seen red on a planted
 # `os_signal_raise(8)` and a planted `shell.signal_verb(1)` before it
-# was trusted (notes/ws63-contract.md).
+# was trusted (lobo#83).
 sig_lit=$(grep -rnE --include='*.lu' \
     '(os_signal_(listen|wait|poll|raise|ignore|default|send|number|wait_fd)|(signal_verb|signal_name|sig_wire|ev_signal_received))\(([^)]*[^A-Za-z0-9_."])?[1-9][0-9]*[),]' \
     src tests | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
@@ -98,11 +98,11 @@ if ! "$WOLF" build ./src/main.lu -o target/lobo-debug; then
     echo "lobo-gauntlet: FAILED at tiers — the owned debug tier does not build" >&2
     exit 1
 fi
-# The release tier with wolf's mid-end ON (ws52): `--release` runs the
-# s42 mid-end and the s43 whole-program phase, as wolf ships it.
-# wsm02 to ws51 passed WOLF_MIDEND=0 (the driver's MEASUREMENT hatch,
+# The release tier with wolf's mid-end ON: `--release` runs the
+# mid-end and the whole-program phase, as wolf ships it.
+# 2026-08-27 to lobo#59 passed WOLF_MIDEND=0 (the driver's MEASUREMENT hatch,
 # "never a supported build mode") while wolf-lang#146 ICEd on
-# std.x.crypto.curve25519.sc_muladd; #146 closed 2026-09-15 (s162) and
+# std.x.crypto.curve25519.sc_muladd; #146 closed 2026-09-15 and
 # the flip-back landed at the 0.2.24 pin. An inherited WOLF_MIDEND is
 # cleared so a caller's shell cannot pick the tier.
 if ! env -u WOLF_MIDEND "$WOLF" build --release ./src/main.lu -o target/lobo-release; then
@@ -117,13 +117,13 @@ if ! tools/lobo-directives --check; then
     exit 1
 fi
 
-step "log-variable docs (docs/log-variables.md, ws09)"
+step "log-variable docs (docs/log-variables.md)"
 if ! tools/lobo-logvars --check; then
     echo "lobo-gauntlet: FAILED at logvars — see above for the ritual" >&2
     exit 1
 fi
 
-step "metrics docs (docs/metrics.md, ws12)"
+step "metrics docs (docs/metrics.md)"
 if ! tools/lobo-metricsdoc --check; then
     echo "lobo-gauntlet: FAILED at metricsdoc — see above for the ritual" >&2
     exit 1
@@ -159,19 +159,19 @@ if ! tools/lobo-proxy-differential; then
     exit 1
 fi
 
-step "proxied throughput (ws73: head/reference >=0.9 on this machine, five alternating pairs)"
+step "proxied throughput (head/reference >=0.9 on this machine, five alternating pairs)"
 if ! tools/lobo-proxy-throughput; then
     echo "lobo-gauntlet: FAILED at proxy-throughput — the relative proxied row" >&2
     exit 1
 fi
 
-step "control differential (ws15: nginx -s reload beside lobo -s reload — the reload semantics that carry, the transport/parse-locus/narration deltas measured)"
+step "control differential (nginx -s reload beside lobo -s reload — the reload semantics that carry, the transport/parse-locus/narration deltas measured)"
 if ! tools/lobo-control-differential; then
-    echo "lobo-gauntlet: FAILED at control-differential — the reload semantics diverged (ws15)" >&2
+    echo "lobo-gauntlet: FAILED at control-differential — the reload semantics diverged" >&2
     exit 1
 fi
 
-step "log differential (ws09: same log_format, same requests, byte-compared modulo timestamps)"
+step "log differential (same log_format, same requests, byte-compared modulo timestamps)"
 if ! tools/lobo-logdiff; then
     echo "lobo-gauntlet: FAILED at logdiff" >&2
     exit 1
@@ -183,9 +183,9 @@ if ! tools/lobo-confcheck; then
     exit 1
 fi
 
-step "dryrun (ws07: probe snapshots + the predicted-vs-live cross check)"
+step "dryrun (probe snapshots + the predicted-vs-live cross check)"
 if ! tools/lobo-dryrun; then
-    echo "lobo-gauntlet: FAILED at dryrun — the prediction drifted from the demonstration (ws07)" >&2
+    echo "lobo-gauntlet: FAILED at dryrun — the prediction drifted from the demonstration" >&2
     exit 1
 fi
 
@@ -197,71 +197,71 @@ fi
 
 step "signal (real SIGHUP/QUIT/TERM drive the drain; Linux, else named skip)"
 if ! tools/lobo-signal; then
-    echo "lobo-gauntlet: FAILED at signal — the real-signal witness (wsm01)" >&2
+    echo "lobo-gauntlet: FAILED at signal — the real-signal witness" >&2
     exit 1
 fi
 
-step "prefork (ws16: many hands — a real master with three hands: a kill -9 of the serving hand fails over to a standby and is replaced, a rolling reload drains per process, the budget is per hand, every hand's line carries worker=, SIGTERM at the master stops the tree)"
+step "prefork (many hands — a real master with three hands: a kill -9 of the serving hand fails over to a standby and is replaced, a rolling reload drains per process, the budget is per hand, every hand's line carries worker=, SIGTERM at the master stops the tree)"
 if ! tools/lobo-prefork; then
-    echo "lobo-gauntlet: FAILED at prefork — the many-hands witness (ws16)" >&2
+    echo "lobo-gauntlet: FAILED at prefork — the many-hands witness" >&2
     exit 1
 fi
 
-step "user (ws67, lobo#96: the privilege drop as root inside a container — the master keeps root, the hands are the user and group, or nginx's default nobody with no user line (ws68), port 80 still bound, a root-only file refused; linux with podman or docker, else named skip)"
+step "user (lobo#96: the privilege drop as root inside a container — the master keeps root, the hands are the user and group, or nginx's default nobody with no user line, port 80 still bound, a root-only file refused; linux with podman or docker, else named skip)"
 if ! tools/lobo-user; then
-    echo "lobo-gauntlet: FAILED at user — the privilege-drop witness (ws67, lobo#96)" >&2
+    echo "lobo-gauntlet: FAILED at user — the privilege-drop witness (lobo#96)" >&2
     exit 1
 fi
 
-step "replay (ws11: the planted drain race explored to a finding, its .loborace artifact replayed byte-stable, the fix's frontier closed)"
+step "replay (the planted drain race explored to a finding, its .loborace artifact replayed byte-stable, the fix's frontier closed)"
 if ! tools/lobo-replay; then
-    echo "lobo-gauntlet: FAILED at replay — the replay-the-race witness (ws11)" >&2
+    echo "lobo-gauntlet: FAILED at replay — the replay-the-race witness" >&2
     exit 1
 fi
 
-step "metrics (ws12: the exposition checked clause by clause against the vendored spec, exact counts, cardinality held)"
+step "metrics (the exposition checked clause by clause against the vendored spec, exact counts, cardinality held)"
 if ! tools/lobo-metrics; then
     echo "lobo-gauntlet: FAILED at metrics" >&2
     exit 1
 fi
 
-step "membudget (ws10 structure audit: bodies die per-response; ws57: memory flat over requests, connections and idle time, lobo#66)"
+step "membudget (structure audit: bodies die per-response; memory flat over requests, connections and idle time, lobo#66)"
 if ! tools/lobo-membudget; then
-    echo "lobo-gauntlet: FAILED at membudget — the structure-audit witness (ws10)" >&2
+    echo "lobo-gauntlet: FAILED at membudget — the structure-audit witness" >&2
     exit 1
 fi
 
-step "resolver (ws13: the stall witness — a static request served while a name resolves against a resolver holding its answer 800 ms; the cache; the vocabulary)"
+step "resolver (the stall witness — a static request served while a name resolves against a resolver holding its answer 800 ms; the cache; the vocabulary)"
 if ! tools/lobo-resolver; then
-    echo "lobo-gauntlet: FAILED at resolver — the name did not resolve in time (ws13)" >&2
+    echo "lobo-gauntlet: FAILED at resolver — the name did not resolve in time" >&2
     exit 1
 fi
 
-step "tls-interop (openssl s_client against a live lobo HTTPS server; ws05)"
+step "tls-interop (openssl s_client against a live lobo HTTPS server)"
 if ! tools/lobo-tls-interop; then
-    echo "lobo-gauntlet: FAILED at tls-interop — the OpenSSL interop differential (ws05)" >&2
+    echo "lobo-gauntlet: FAILED at tls-interop — the OpenSSL interop differential" >&2
     exit 1
 fi
 
-step "tls-renewal (certbot symlink farm -> -s reload -> cert B; ws05 W4)"
+step "tls-renewal (certbot symlink farm -> -s reload -> cert B; W4)"
 if ! tools/lobo-tls-renewal; then
-    echo "lobo-gauntlet: FAILED at tls-renewal — the certbot renewal-reload case (ws05)" >&2
+    echo "lobo-gauntlet: FAILED at tls-renewal — the certbot renewal-reload case" >&2
     exit 1
 fi
 
-step "acme (cert auto end-to-end vs a loopback CA: cold/renew/CA-down/coexist; ws06)"
+step "acme (cert auto end-to-end vs a loopback CA: cold/renew/CA-down/coexist)"
 if ! tools/lobo-acme; then
-    echo "lobo-gauntlet: FAILED at acme — the ACME end-to-end rig (ws06)" >&2
+    echo "lobo-gauntlet: FAILED at acme — the ACME end-to-end rig" >&2
     exit 1
 fi
 
-step "dist (ws19: the release archive — built from the pin, packed twice, unpacked elsewhere with the host's tar, smoked: -v against BUILD, -t, a served page byte-compared, -s stop)"
+step "dist (the release archive — built from the pin, packed twice, unpacked elsewhere with the host's tar, smoked: -v against BUILD, -t, a served page byte-compared, -s stop)"
 if ! tools/lobo-dist; then
-    echo "lobo-gauntlet: FAILED at dist — the archive a stranger would download does not hold (ws19)" >&2
+    echo "lobo-gauntlet: FAILED at dist — the archive a stranger would download does not hold" >&2
     exit 1
 fi
 
-step "census (ws25/ws29, lobo#1 + lobo#2: nothing of this checkout's is still running AND nothing of the rig's is still in the tree — a step that left a process or a file is RED here, by name; the exit trap reaps the processes after)"
+step "census (lobo#1 + lobo#2: nothing of this checkout's is still running AND nothing of the rig's is still in the tree — a step that left a process or a file is RED here, by name; the exit trap reaps the processes after)"
 if ! rig_census "at the gauntlet's end"; then
     echo "lobo-gauntlet: FAILED at census — a step left process(es) behind (lobo#1); see the names above" >&2
     exit 1

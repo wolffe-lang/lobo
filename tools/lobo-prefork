@@ -1,7 +1,7 @@
 #!/bin/sh
-# lobo-prefork — the MANY-HANDS witness (ws16, D73): a real master with
+# lobo-prefork — the MANY-HANDS witness (`3a9462d`): a real master with
 # `worker_processes 3`, driven the way an operator and a crash would:
-#   1. the posture (ws17) — EVERY hand serves: the master binds the
+#   1. the posture — EVERY hand serves: the master binds the
 #      listener and `os_spawn_with` hands it down, each hand adopts it
 #      by position (wolf-lang#234/#235 landed), so all three accept on
 #      ONE socket; `lobo status` shows a row per hand with its own
@@ -9,15 +9,15 @@
 #   1b. THE DISTRIBUTION: a run of connection-per-request GETs is
 #      accepted exactly once across the hands (the counters move by
 #      the number sent; the kernel's split is printed, not asserted:
-#      ws75, lobo#119), and EVERY hand accepts from the shared socket
+#      lobo#123, lobo#119), and EVERY hand accepts from the shared socket
 #      when it is the only accepter awake (its siblings stopped, one
 #      GET, its own `accepted=` moves by one) — W6's first half, and
-#      the thing ws16 could only file an issue about;
-#   1c. THE QUIET SERVER (ws18): one GET, then two seconds of silence,
+#      the thing `3a9462d` could only file an issue about;
+#   1c. THE QUIET SERVER: one GET, then two seconds of silence,
 #      and every hand still answers its own control endpoint with no
 #      replacement. That is the check the accept turn used to buy — a
 #      hand that loses a free-for-all race must come back from the take
-#      rather than park in it (wolf-lang#242, closed at the ws18 pin);
+#      rather than park in it (wolf-lang#242, closed at the `04e0840` pin);
 #   2. a REAL `kill -9` of one hand: the service does not blink (the
 #      survivors already hold the same socket — the window is MEASURED
 #      and printed, and is now the cost of one request, not a
@@ -143,9 +143,9 @@ now_ms() { "$WOLF" run "$rig_root"/tests/rig/nowms.lu 2>/dev/null; }
 poll "master up, 3 hands configured" status_text "^workers: 3"
 poll "every hand serves (the master's listener, adopted by position)" status_text "^worker 3: serving "
 serving=$(status_text | grep -c "^worker [0-9]: serving ")
-check "all three rows say serving — one socket, three accepters (ws17: os_spawn_with + net_adopt_listener); serving rows: $serving" $([ "$serving" = 3 ] && echo 0 || echo 1)
+check "all three rows say serving — one socket, three accepters (os_spawn_with + net_adopt_listener); serving rows: $serving" $([ "$serving" = 3 ] && echo 0 || echo 1)
 standbys=$(status_text | grep -c "^worker [0-9]: standby ")
-check "and NONE stands by — ws16's posture is retired, not hidden; standby rows: $standbys" $([ "$standbys" = 0 ] && echo 0 || echo 1)
+check "and NONE stands by — the standby posture is retired, not hidden; standby rows: $standbys" $([ "$standbys" = 0 ] && echo 0 || echo 1)
 s1=1
 ep_s=$(hand_ep "$s1")
 check "hand $s1 has its own control endpoint: $ep_s" $([ -n "$ep_s" ] && echo 0 || echo 1)
@@ -157,14 +157,14 @@ esac
 body=$(get /index.html)
 check "a GET is served (body: $body)" $([ "$body" = "HANDS-GEN-A" ] && echo 0 || echo 1)
 
-# 1b. THE DISTRIBUTION — the sprint's headline. Through ws74 it
+# 1b. THE DISTRIBUTION — the sprint's headline. Through lobo#116 it
 # asserted that 90 connection-per-request GETs move EVERY hand's
 # counter, and that is the kernel's to decide, not lobo's: with one
 # socket and three accepters, accept(2) promises no waiter a share,
 # and under load a hand that keeps losing the wake legitimately gets
 # none (lobo#119: 1 run in 5 on trunk, a zero-hand that answered its
-# own endpoint the whole time; ws75 counted it under load, see
-# notes/ws75-the-sweep.md). What lobo does guarantee is asserted
+# own endpoint the whole time; lobo#123 counted it under load, see
+# lobo#123). What lobo does guarantee is asserted
 # instead, two ways:
 #   - every connection is accepted exactly once, by some hand: the
 #     three counters move by exactly the number sent, and the split
@@ -231,7 +231,7 @@ for w in 1 2 3; do
 done
 check "[distribution-directed] every hand, the only accepter awake, took a connection from the shared socket and served it ($directed/3)" $([ "$directed" = 3 ] && echo 0 || echo 1)
 
-# 1c. THE QUIET SERVER — ws18's check, and the one the accept turn
+# 1c. THE QUIET SERVER — `04e0840`'s check, and the one the accept turn
 # used to buy. Three hands now sit in `net_wait` on the SAME listener
 # with no turn between them (free-for-all), so one SYN wakes all three
 # and two of them lose the take. Before wolf-lang#242 closed, a loser
@@ -283,7 +283,7 @@ while [ $i -lt 100 ]; do
     i=$((i + 1))
 done
 t1=$(now_ms)
-check "the service did not blink across the crash (gap: $((t1 - t0 - overhead)) ms, MEASURED — minus the clock driver's own $overhead ms; ws16 measured 78 ms of FAILOVER here, ws17 measures a request)" $([ "$served" = "HANDS-GEN-A" ] && echo 0 || echo 1)
+check "the service did not blink across the crash (gap: $((t1 - t0 - overhead)) ms, MEASURED — minus the clock driver's own $overhead ms; an earlier run measured 78 ms of FAILOVER here, this one measures a request)" $([ "$served" = "HANDS-GEN-A" ] && echo 0 || echo 1)
 s2=2
 survivors=$(status_text | grep -c "^worker [0-9]: serving ")
 check "the survivors were already holding the same socket (serving rows straight after the kill: $survivors)" $([ "$survivors" -ge 2 ] && echo 0 || echo 1)
@@ -302,8 +302,8 @@ else
 fi
 
 # 3. rolling reload, draining watched on the hand that TOOK the held
-# connection. ws16 knew which hand that was — there was only one
-# serving; ws17 does not, because the kernel picks (that is the whole
+# connection. `3a9462d` knew which hand that was — there was only one
+# serving; `c893226` does not, because the kernel picks (that is the whole
 # point), so the driver asks each hand which of them is holding it.
 "$WOLF" run "$rig_root"/tests/rig/holdconn.lu "$hp" 4000 > "$scratch/hold.out" 2> "$scratch/hold.err" &
 holder=$!
@@ -338,7 +338,7 @@ rc=$?
 check "lobo -s reload exits 0 through the master (reply: $(cat "$scratch/reload.out"))" $rc
 grep -q "workers=3/3" "$scratch/reload.out"
 check "the reply says how many hands took the reload (workers=3/3)" $?
-poll "hand $s2: generation 1 draining live=1 (the ws08 drain, per process)" hs "generation 1: draining live=1"
+poll "hand $s2: generation 1 draining live=1 (the drain, per process)" hs "generation 1: draining live=1"
 poll "hand $s2: generation 2 current beside it" hs "generation 2: current"
 body=$(get /index.html)
 check "a new connection is served from the new root during the drain (body: $body)" $([ "$body" = "HANDS-GEN-B" ] && echo 0 || echo 1)
@@ -378,13 +378,13 @@ if grep -q "signal-received sig=reload verb=reload source=control seq=[0-9]*$" "
 else
     check "the master's own signal-received carries NO worker=" 1
 fi
-# ws17: the 'listener acquired' notice is GONE, because no hand
+# The 'listener acquired' notice is GONE, because no hand
 # stands by any more — the prose-stamp witness moves to the line every
 # hand prints at start, which is a prose notice and ends in worker=N
 stamped=$(grep -c "^lobo: \[notice\] serving on 127.0.0.1:$hp (port $hp), control .* worker=[0-9]*$" "$scratch/lobo.log")
 check "prose notices are stamped too (hands whose 'serving on' line ends in worker=N: $stamped)" $([ "$stamped" -ge 3 ] && echo 0 || echo 1)
 acq=$(grep -c "acquired (port" "$scratch/lobo.log")
-check "and no hand ever ACQUIRED a listener by retrying a bind (ws16's standby line, now unreachable: $acq)" $([ "$acq" = 0 ] && echo 0 || echo 1)
+check "and no hand ever ACQUIRED a listener by retrying a bind (the standby line, now unreachable: $acq)" $([ "$acq" = 0 ] && echo 0 || echo 1)
 
 # 6. a REAL SIGTERM at the master: stop fans out
 eps=$(status_text | sed -n 's/^worker [0-9]*: [a-z]* control=\([^ ]*\) .*/\1/p')
@@ -402,7 +402,7 @@ else
     check "pid file removed on stop" 0
 fi
 
-# ws76: hold lobo to the same-host oracle's measured first 28; the
+# Hold lobo to the same-host oracle's measured first 28; the
 # oracle's own scheduling is a measurement, not a per-take precondition.
 python3 -I tests/rig/admission/drive.py admission "$LOBO" "$scratch/admission"
 check "[shared-listener-first28] the first 28 connections match the same-host oracle" $?

@@ -10,14 +10,14 @@
 # its child: `kill "$dnspid"` reaps the wrapper and orphans the helper,
 # which then holds its loopback port for as long as the box is up.
 # Filed as lobo#1 after nineteen orphans up to 21 h old were found by
-# hand. Three more were alive when ws18 opened — one 45 h old, and one
+# hand. Three more were alive when `04e0840` opened — one 45 h old, and one
 # from each of the two gauntlet runs the sprint began with, so the rate
 # is EXACTLY ONE LEAK PER RUN. Those three could not be reaped by the
 # fix that found them: they were launched the old way, with a relative
 # `./tests/rig/...`, so their command lines carry no repo root and the
 # checkout-scoped marker below could not see them.
 #
-# THE SECOND LEAK (ws25, the one ws18's marker could not see): the
+# THE SECOND LEAK (the one `04e0840`'s marker could not see): the
 # corpus TESTS spawn a master themselves — `os_spawn(["target/
 # lobo-debug", "serve", …])`, a RELATIVE argv[0] with no root in the
 # command line — and `os_kill` is SIGKILL (the runtime's `Child::
@@ -34,16 +34,16 @@
 #   * argv[0] RELATIVE WITH A SLASH (`target/lobo-debug`, `./lobo`)
 #     and the process's WORKING DIRECTORY under this root — read off
 #     /proc on linux and lsof(8) on macOS, for those candidates only.
-# The tests spawn absolutely now (ws25) so the first arm sees them;
+# The tests spawn absolutely now so the first arm sees them;
 # the second arm is for the run that predates the fix, and for the
 # next test that forgets. A bare name (`awk`, `ps`) is never a
 # candidate, and neither is the pinned toolchain (`.wolf-bin/…`): the
 # compiler is not the rig's to kill.
 #
-# THE RULE is sc12's idempotency rule applied to processes: a run
+# THE RULE is the idempotency rule applied to processes: a run
 # leaves nothing behind, AND a run finds nothing behind. Both halves
 # are the same operation at two moments, so there is one reaper and the
-# caller says which moment it is. ws25 adds the ASSERTION: `rig_census`
+# caller says which moment it is. lobo#1 adds the ASSERTION: `rig_census`
 # names what is left and fails, so a gauntlet whose last step is the
 # census is RED when any step leaked — the reaper on the way out then
 # cleans up, but the run was red first.
@@ -56,7 +56,7 @@
 # (which the differential harness stops by name and whose cmdline
 # names no lobo path).
 #
-# THE ORDER (ws25): masters before hands. A master whose hand dies
+# THE ORDER: masters before hands. A master whose hand dies
 # replaces it (`restarts=1` is a feature the prefork witness asserts),
 # so a reaper that TERMs a hand under a live master is racing the
 # supervisor it is trying to stop. The reaper TERMs the masters, waits
@@ -64,7 +64,7 @@
 # then TERMs what is left, then KILLs what is still there, and scans
 # once more by name.
 #
-# PROCESS GROUPS (ws25): a runner that puts a lane in its own process
+# PROCESS GROUPS: a runner that puts a lane in its own process
 # group registers the group here (`rig_group_add`), and the exit trap
 # takes the WHOLE group down — TERM, then KILL — before it reaps by
 # name. That is the "kills its process group on exit and on timeout"
@@ -214,7 +214,7 @@ rig_reap_own() { # at EXIT — whatever THIS run started and did not stop
 }
 
 # ------------------------------------------------------------------
-# ws29 (lobo#2): THE FILESYSTEM HALF of the same rule. ws18 closed the
+# lobo#11 (lobo#2): THE FILESYSTEM HALF of the same rule. `04e0840` closed the
 # PROCESS half — a run leaves no helpers behind and finds none — and
 # left this open in the place it is most visible: `tests/serve/
 # budget_cap.lu` wrote its document root as the bare relative path
@@ -259,7 +259,7 @@ rig_census_fs() {
     return 1
 }
 
-# rig_census <moment> — the ASSERTION (ws25): print whatever of ours
+# rig_census <moment> — the ASSERTION: print whatever of ours
 # is still running, by name, and fail. It kills nothing; the caller
 # decides (a gauntlet's last step reds, then its exit trap reaps).
 rig_census() {

@@ -50,7 +50,7 @@ if [ ! -f "$(dirname "$WOLF")/libwolf_rt.a" ] && [ -z "${WOLF_RT_LIB:-}" ]; then
     fail_pin "libwolf_rt.a is not beside $WOLF (and \$WOLF_RT_LIB is unset) — the native tier cannot link"
 fi
 
-# The pinned std tree (ws05: `use std.…` resolves against it via the
+# The pinned std tree (`fa4f42d`: `use std.…` resolves against it via the
 # driver's own $WOLF_STD/$LUPIN_STD mechanism). A tree has no
 # --version, so identity is the STD-REV marker the staging ritual
 # writes (wolf-toolchain.toml [std]). $WOLF_STD may override the
