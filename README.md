@@ -119,13 +119,13 @@ below those with 0.2.25):
 | linux x86-64, 4 cpus (GitHub Actions runner, load 1.72, a slow VM) | 2026-10-09 | 1.153x | 1.254x |
 | linux x86-64, 4 cpus (GitHub Actions runner, load 1.85, a slow VM) | 2026-10-09 | 1.140x | 1.260x |
 | linux x86-64, 4 cpus (GitHub Actions runner, load 1.87, a fast VM) | 2026-10-08 | 1.166x | 1.185x |
-| linux x86-64, 16 cpus (kasumi, load 0.34–1.89, shared) | 2026-10-02 | no valid set: ~1.84x | no valid set: ~2.04x |
+| linux x86-64, 16 cpus (a shared host, load 0.34–1.89) | 2026-10-02 | no valid set: ~1.84x | no valid set: ~2.04x |
 
 The first runner row is the 0.1.3 release tree with 0.1.2's tree
 built beside it on the same VM: 0.1.3 answered 1.099x the requests
 0.1.2 did with a connection per request and 1.261x on keepalive.
 
-The four runner rows under it are ws58, on four VMs, with wolf 0.2.27: a
+The four runner rows under it are lobo#73, on four VMs, with wolf 0.2.27: a
 small static file's bytes are kept and proved by one `stat` a request
 (the file is seen changed, replaced, deleted or made unreadable on
 the next request), where lobo and nginx each made four file calls.
@@ -134,25 +134,25 @@ nginx is the slower of the two; two workers read 0.96x and
 0.82x–0.84x, one worker 0.70x–0.72x and 0.81x–0.89x. The pin alone,
 before the memo, read 1.06x–1.08x and 1.09x–1.11x on the same VMs.
 
-The three runner rows under them are ws57, on three VMs: a serving lobo
+The three runner rows under them are lobo#71, on three VMs: a serving lobo
 no longer keeps the memory a request or a connection used (it kept
 2 KB and 10 KB, and the kernel's page faults for them were most of
 the gap), measured 5 to 10 % faster than the tree before it on each
 VM. The connection-per-request shape is inside ten percent on two of
 the three and keepalive on one. The three
-runner rows under them are three more VMs (the first is ws55's pin at wolf
+runner rows under them are three more VMs (the first is lobo#64's pin at wolf
 0.2.26, which measured 1.001x / 0.999x against the 0.2.25 tree beside
-it; the second ws54's head; the third trunk's source before it); the runner's speed differs from
+it; the second lobo#63's head; the third trunk's source before it); the runner's speed differs from
 VM to VM by up to 2.3x, so ratios compare only within one row. At one
 worker the runner reads 1.00–1.05x on connection-per-request and
 1.09–1.18x on keepalive. Where the remaining linux gap goes — lobo's
 own user space, a fifth of a request, much of it the runtime's string
 allocation, and the herd's extra wakeups on connection-per-request — is
-[`docs/PROFILE.md`](docs/PROFILE.md)'s ws54 addendum.
+[`docs/PROFILE.md`](docs/PROFILE.md)'s lobo#63 addendum.
 
-The kasumi row is indicative: all three sets were refused because
+The 16-cpu row is indicative: all three sets were refused because
 nginx's own five runs spread more than the definition allows. At one
-worker kasumi reads about 1.17x and 1.20x, close to the runner; on kasumi the
+worker the 16-cpu host reads about 1.17x and 1.20x, close to the runner; on that host the
 gap is the sixteen-worker cell's, and
 [`docs/PROFILE.md`](docs/PROFILE.md) has why. The earlier rows are kept
 as history:
@@ -301,22 +301,22 @@ serve linux aarch64.
 - A range starting at byte N reads and drops N bytes first. Under
   `memory_budget` a `Range` is ignored. An `If-Range` date in RFC 850
   or asctime form is not parsed.
-- **A proxied request is an exchange beside the loop.** Since ws67
+- **A proxied request is an exchange beside the loop.** Since lobo#98
   (lobo#81; through 0.1.4 `proxy_pass` asked the upstream inside the
   serving loop, so one silent upstream held every other client of
   that process for `proxy_read_timeout`) each exchange runs in a proc
   beside the loop and reports when it is done: a silent upstream holds
   its own request and nothing else, and `-s stop` is obeyed at once.
-  Since ws69 (lobo#100) the procs are a pool kept across exchanges,
+  Since lobo#107 (lobo#100) the procs are a pool kept across exchanges,
   each on its own loopback job socket. What it costs: about four
   descriptors and a thread while an exchange is out, two descriptors
   and a parked thread for each pool proc for five seconds after its
-  last exchange, and on a quiet kasumi, against a prompt upstream,
+  last exchange, and on a quiet 16-cpu Linux host, against a prompt upstream,
   0.82–0.96x 0.1.4's proxied requests a second with one client in turn
-  (0.62–0.88x under load; ws67's first shape: about half) — two thread
+  (0.62–0.88x under load; lobo#98's first shape: about half) — two thread
   wakes an exchange — and 1.06x with 32 clients. A client that closes
   while its exchange waits ends it at once, as nginx's does (since
-  ws68, lobo#99; behind an `https` upstream since ws69, but for a TLS
+  lobo#103, lobo#99; behind an `https` upstream since lobo#107, but for a TLS
   read that meets a post-handshake message and waits inside the TLS
   client for the next record), and a request it pipelines meanwhile is
   answered next.
