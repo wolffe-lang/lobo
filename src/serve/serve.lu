@@ -8,7 +8,7 @@
 //! (ARCHITECTURE.md).
 //! The response-splitting defence lives HERE, at the writer: no
 //! header value may carry CR or LF, asserted on the way out, so no
-//! later sprint can reintroduce it (ws02 contract §2).
+//! later sprint can reintroduce it (`003f3cc` contract §2).
 //! Lane note: net runs on all three lanes, fs on native+checked only
 //! (lupin has no fs), so full static serving is a native+checked
 //! integration surface; the pure response helpers (dates, mime,
@@ -108,7 +108,7 @@ pub fn to_hex(n: int) -> str {
 }
 
 /// Zero-pad a non-negative int to two digits. For 0..99 the answer is
-/// a VIEW into a digit table (ws28: `http_date` called this four
+/// a VIEW into a digit table (lobo#10: `http_date` called this four
 /// times a request, an interpolation each — the table makes a date
 /// one interpolation); larger values interpolate as before. Total.
 fn pad2(n: int) -> str {
@@ -188,7 +188,7 @@ pub fn error_body(code: int, server: str) -> str {
     "<html>\r\n<head><title>{code} {phrase}</title></head>\r\n<body>\r\n<center><h1>{code} {phrase}</h1></center>\r\n<hr><center>{server}</center>\r\n</body>\r\n</html>\r\n"
 }
 
-/// What the range filter decided for one static response (ws41).
+/// What the range filter decided for one static response.
 /// `kind` 0: no range applies — the whole file, 200, with
 /// `Accept-Ranges: bytes`; 1: 206 with the parts in `starts`/`ends`
 /// (byte offsets, `ends` exclusive), one part single, more multipart;
@@ -391,7 +391,7 @@ fn extension(path: str) -> str {
         return ""
     }
     let ext = path[dot + 1..path.len]
-    // ws28: an extension with no uppercase ASCII byte is its own
+    // An extension with no uppercase ASCII byte is its own
     // lowercase when it is ASCII — a view, no materialization; a
     // non-ASCII or uppercase one takes `lower()` as before
     if has_no_upper(ext) {
@@ -454,13 +454,13 @@ pub fn mime_for(c: config.Conf, path: str) -> str {
 /// (serve/ reads directives; http/ never does). `token` is the
 /// Server header identity, `keepalive_timeout_ms` the idle gap before
 /// a persistent connection is closed, `keepalive_requests` the per-
-/// connection request budget. ws12 adds `metrics_on` — the effective
+/// connection request budget. `e6c3920` adds `metrics_on` — the effective
 /// `metrics` switch. Like every other field here it is resolved ONCE
 /// at start: ServerOpts is process-wide, not per-generation (only
 /// `http.Limits` and the config model itself freeze per generation),
 /// so a reload that flips the endpoint takes effect at the next
 /// restart. Said out loud rather than implied; the per-generation
-/// ServerOpts freeze is routed residue. ws49 adds `stream_w`: the
+/// ServerOpts freeze is routed residue. lobo#56 adds `stream_w`: the
 /// write end of the loop's STREAM pipe (lobo#46) — when it is set
 /// (>= 0) a large plaintext body is handed to a stream beside the
 /// loop (`budget.stream_open`, by the loop) instead of written inside the step;
@@ -471,7 +471,7 @@ pub fn mime_for(c: config.Conf, path: str) -> str {
 /// (the meter still rules it), because past the room that proc would
 /// wait for a worker the parked streams hold and the loop would wait in
 /// its join (wolf-lang#570 at 0.2.22; the room re-measured at 0.2.24 by
-/// ws51).
+/// lobo#59).
 pub struct ServerOpts {
     token: str,
     keepalive_timeout_ms: int,
@@ -489,7 +489,7 @@ pub struct ServerOpts {
 /// keepalive_requests 1000). `server_tokens on` → "lobo/<ver>" — the
 /// wire identity, a VERSION SITE: the entry threads
 /// `shell.version_token()` over it, and tools/lobo-stamp --check holds
-/// this literal equal to shell.release_version() (ws19). Total.
+/// this literal equal to shell.release_version(). Total.
 pub fn default_opts() -> ServerOpts {
     ServerOpts {
         token: "lobo/0.1.5",
@@ -505,11 +505,11 @@ pub fn default_opts() -> ServerOpts {
     }
 }
 
-/// The effective Limits off a frozen model (ws10): the fence
+/// The effective Limits off a frozen model: the fence
 /// directives override the nginx-shaped defaults, `memory_budget`
 /// arms the per-request admitted-bytes budget (0 = off) —
 /// docs/BUDGET.md is the model. Resolution is config's
-/// first-server-else-http (the D29 pattern). An invalid value keeps
+/// first-server-else-http (the usual pattern). An invalid value keeps
 /// the default (the -t half named it; load stays tolerant), and
 /// `client_max_body_size 0` maps to the parser's own Content-Length
 /// ceiling (nginx's 0-means-unlimited). Total.
@@ -528,7 +528,7 @@ pub fn resolve_limits(c: config.Conf) -> http.Limits {
         lim.max_header_total = hb.0 * hb.1
     }
     lim.memory_budget = config.mem_budget(c)
-    // ws24: `tcp_nodelay off` is the only value that moves anything —
+    // `tcp_nodelay off` is the only value that moves anything —
     // `on` is what every accepted stream already is ([os.net.nodelay]),
     // and absent means nginx's default, which is also on.
     if config.nodelay(c) == 0 {
@@ -538,7 +538,7 @@ pub fn resolve_limits(c: config.Conf) -> http.Limits {
 }
 
 // ------------------------------------------------------------------
-// the budget meter (ws10) — the per-request admitted-bytes charge.
+// the budget meter — the per-request admitted-bytes charge.
 // The rule, written before the code (docs/BUDGET.md): the FENCE
 // fires first, the budget second, at every site; a budget 503 always
 // closes (shedding memory is the point). Sites: head (after a clean
@@ -551,10 +551,10 @@ pub fn resolve_limits(c: config.Conf) -> http.Limits {
 /// `used` is the admitted-bytes total either way — the high-water
 /// the status surface aggregates.
 /// One request's memory accounting. `used`/`limit`/`would`/`site` are
-/// ws10's ADMISSION meter — bytes lobo decided to let in, counted by
-/// lobo, above the runtime. `rt` is ws12's MEASURED half: the largest
+/// `206f5ab`'s ADMISSION meter — bytes lobo decided to let in, counted by
+/// lobo, above the runtime. `rt` is `e6c3920`'s MEASURED half: the largest
 /// `region_bytes` reading taken inside a per-response region while
-/// serving this request ([mem.region.account.1], wolf-lang s131) —
+/// serving this request ([mem.region.account.1], wolf-lang#202) —
 /// the runtime's own ledger, not lobo's estimate. The two are
 /// different numbers on purpose and the docs say so: `used` is what
 /// the budget rules on (it is knowable BEFORE the bytes are admitted,
@@ -562,8 +562,8 @@ pub fn resolve_limits(c: config.Conf) -> http.Limits {
 /// the machine actually charged (knowable only after). `rt` is 0 for
 /// a request that materialized no regioned body — a HEAD, a 304, an
 /// error response, or the TLS path, whose body cannot be regioned at
-/// this pin (the D24 residue).
-/// ws13 adds `cap` — the region cap in LEDGER units the runtime
+/// this pin (the stepper residue).
+/// The cap adoption adds `cap` — the region cap in LEDGER units the runtime
 /// enforced on this request's body regions (0 when the budget is
 /// off) — and the self-pipe ends the body proc reports through
 /// (`pipe_w`/`pipe_r`, -1 = none: the number stays inside the proc).
@@ -617,9 +617,9 @@ fn charge_new(budget: int, pipe_w: int, pipe_r: int) -> Charge {
 }
 
 // ------------------------------------------------------------------
-// the cap (ws13, wsc05) — the meter becomes enforced by the runtime.
-// s132 gave regions a creation-time byte budget (`region r(cap: n)`,
-// [mem.region.cap.1]) and D68 ruled that a breach INSIDE A PROC is
+// the cap — the meter becomes enforced by the runtime.
+// wolf-lang#204 gave regions a creation-time byte budget (`region r(cap: n)`,
+// [mem.region.cap.1]) and a breach INSIDE A PROC is
 // contained at the proc boundary and reaches the join as
 // `fault(alloc-contract)` ([mem.region.cap.3], [conc.proc.exit]);
 // in the root domain a breach is process death. So the regioned
@@ -628,14 +628,14 @@ fn charge_new(budget: int, pipe_w: int, pipe_r: int) -> Charge {
 // normal → the response went out; error → the socket broke (the
 // row the proc raised); fault(alloc-contract) → the cap refused the
 // body: a 503 with a name (site=region); any other fault → a 500
-// (a trap contained, where before ws13 it was the process).
+// (a trap contained, where before the cap adoption it was the process).
 //
 // THE UNITS (docs/BUDGET.md carries the arithmetic in full): the cap
 // bounds the region's LEDGER, which [mem.region.account.1] keeps in
 // the tier's own units, cumulative and high-water — and #203 measured
 // lobo's streaming shape at 16× the payload (8× because a byte buffer
 // is a List[int], 2× because growth's abandoned buffers stay
-// charged). ws14 measured the whole CURVE and falsified ws13's
+// charged). `c2b9655` measured the whole CURVE and falsified the first version's
 // theorem with it: the ledger charges `16 × pow2ceil(N) − 16` for an
 // N-byte body, because the buffer grows by doubling and every
 // abandoned buffer stays charged — 16× exactly AT a power of two and
@@ -643,7 +643,7 @@ fn charge_new(budget: int, pipe_w: int, pipe_r: int) -> Charge {
 // BAND in which the runtime refused a request the meter had
 // admitted (a 33,000-byte body under `memory_budget 40k`).
 //
-// D40 (ws15) closes the band by making the envelope follow the law:
+// The envelope closes the band by making the envelope follow the law:
 // `ledger_cap(budget) = 16 × pow2ceil(budget)`. The cap is then a
 // BACKSTOP, not a second meter — for any body the meter admits,
 // N ≤ budget, so pow2ceil(N) ≤ pow2ceil(budget) and the charge
@@ -657,8 +657,8 @@ fn charge_new(budget: int, pipe_w: int, pipe_r: int) -> Charge {
 //
 // WHAT COMES BACK. A proc's `normal(value)` is unreadable at the
 // join and a channel cannot be a proc argument on wolfc (filed from
-// ws13), so the proc reports the two scalars the loop needs — the
-// write outcome and ws12's measured `region_bytes` reading — through
+// wolf-lang#219), so the proc reports the two scalars the loop needs — the
+// write outcome and `e6c3920`'s measured `region_bytes` reading — through
 // a loopback SELF-PIPE the entry opens once (`open_self_pipe`): one
 // line, `<wcode> <rt>`, written before the proc returns; the join
 // reads it after a normal or error exit and never after a fault (a
@@ -679,7 +679,7 @@ fn pow2ceil(n: int) -> int {
 
 /// The region cap, in LEDGER units, for a `memory_budget` of
 /// `budget` request bytes: `16 × pow2ceil(budget)` — the envelope
-/// D40 (ws15) derived from ws14's measured growth law, replacing the
+/// The envelope derived from `c2b9655`'s measured growth law, replacing the
 /// flat 16× #203 estimate. 16 is the per-byte factor (8× List[int]
 /// storage × 2× cumulative growth history); `pow2ceil` is the
 /// doubling the ledger charges for. The pair makes the cap a
@@ -718,7 +718,7 @@ pub fn open_self_pipe() -> (int, int) ! {io} {
 // ------------------------------------------------------------------
 
 /// Assert a header VALUE carries no CR or LF, then return it. THE
-/// response-splitting defence (ws02 contract §2): every header line
+/// response-splitting defence (`003f3cc` contract §2): every header line
 /// lobo emits routes its value through here, so a CR/LF that reached a
 /// value (a mis-decoded Location, a future header from config) traps
 /// rather than splitting the response. Traps `assert` on violation —
@@ -744,7 +744,7 @@ fn write_all(mut cn: conn.Conn, s: str) -> () ! {closed, io} {
     conn.conn_write(mut cn, s)?
 }
 
-/// Write a raw byte body to `conn` (wsm01, s115's net byte path —
+/// Write a raw byte body to `conn` (`cd8f865`, the net byte path —
 /// wolf-lang#137 delivered): the write that carries a BINARY static
 /// file, which the str tier could not represent (deferral D8). An
 /// `invalid` element cannot occur here — the bytes come from the fs
@@ -776,7 +776,7 @@ pub fn error_response(code: int, special_header_body: bool, date: str, token: st
 }
 
 // ------------------------------------------------------------------
-// access-record helpers (ws09) — what one request looked like, for
+// access-record helpers — what one request looked like, for
 // the entry's sinks. serve fills the record; the entry stamps times
 // and renders (serve never opens a log file).
 // ------------------------------------------------------------------
@@ -813,7 +813,7 @@ fn err_len(code: int, special: bool, token: str) -> int {
 /// SP version by construction (`is_target_bad` refuses SP and every
 /// control inside the target; the version is one of two literals), so
 /// the interpolation the first cut built here was a copy of bytes the
-/// record already held (ws28). The names arrive lowercased from the
+/// record already held. The names arrive lowercased from the
 /// parser and are pushed as they are — `obs.access_header` lowers its
 /// name, which lowered every name a second time. Total.
 fn fill_req_acc(mut acc: obs.Access, req: http.Request) {
@@ -934,7 +934,7 @@ fn take_length(mut cn: conn.Conn, carry: str, want: int) -> (str, str) ! {io, id
         }
         buf = "{buf}{piece}"
     }
-    // ws60: `buf` is client bytes held as a `str`; a Content-Length
+    // `buf` is client bytes held as a `str`; a Content-Length
     // that falls inside a multi-byte scalar would make `buf[0..want]`
     // fault `bounds` (`[mem.str.get]`) — the split-body trap. `.get`
     // answers `none` at a non-boundary; lobo is str-only on the body
@@ -986,7 +986,7 @@ fn send_err(mut cn: conn.Conn, code: int, special: bool, token: str) {
 /// Serve one already-resolved file at `path`, whose handle `fd`
 /// `classify` opened a moment ago and whose `fs_fstat` said regular,
 /// `size` bytes, modified at `mms`. Writes a 200 (or 304 on a matching
-/// If-Modified-Since; since ws41 a 206 or 416 when the range filter,
+/// If-Modified-Since; since lobo#40 a 206 or 416 when the range filter,
 /// `range_plan`, takes a Range — `serve_range`), byte-order matching
 /// nginx's static handler:
 /// Server, Date, Content-Type, Content-Length, Last-Modified,
@@ -995,9 +995,9 @@ fn send_err(mut cn: conn.Conn, code: int, special: bool, token: str) {
 /// error becomes a clean 500 instead of a truncated 200; streams a
 /// large file in bounded chunks (no whole-file-into-memory), and a
 /// mid-stream read error can only close (bytes are already on the
-/// wire — the ws02 pitfall). Returns should_close. Rows: net `io`.
+/// wire — the `003f3cc` pitfall). Returns should_close. Rows: net `io`.
 ///
-/// ws58 (lobo#67): `mslot` says where the body is. -1: on the handle
+/// lobo#73 (lobo#67): `mslot` says where the body is. -1: on the handle
 /// `fd`, as above. 0 or more: the file memo's slot of that number
 /// holds it (`memo_look` answered a hit) and there is NO handle (`fd`
 /// is -1). -2: `fu.f_body` holds it (`serve_path` read it for a fill)
@@ -1028,13 +1028,13 @@ fn serve_file(
     hslot: int,
     now_ms: int,
 ) -> bool ! {closed, io} {
-    // ws30 (wolf-lang#289 consumed): the handle arrives OPEN from
+    // lobo#12 (wolf-lang#289 consumed): the handle arrives OPEN from
     // `classify` — ONE `fs_open_mode(path, 5)`, the read open that
     // cannot park, and ONE `fs_fstat` on it, whose kind said regular
-    // and whose size and mtime are `size` and `mms` here. ws25 had
+    // and whose size and mtime are `size` and `mms` here. The earlier code had
     // the open and the fstat in this function behind the router's
     // `fs_is_file`, the PATH stat that guarded a plain `fs_open`
-    // against a fifo; s149's mode 5 is that guard as a flag on the
+    // against a fifo; wolf-lang#306's mode 5 is that guard as a flag on the
     // open itself, so the router opens first and there is nothing
     // left to guard. Every arm below reads through this handle and
     // closes it on its own way out; the budgeted arms hand the PATH
@@ -1045,7 +1045,7 @@ fn serve_file(
     let conn_hdr = keep_token(keep)
 
     // conditional GET: a matching If-Modified-Since → 304, no body.
-    // ws28: the Last-Modified string is built only when there is a
+    // The Last-Modified string is built only when there is a
     // header to compare it with (the head below has its own memo)
     let ims = http.header(req, "if-modified-since") else ""
     if !ims.is_empty() && ims == http_date(secs) {
@@ -1067,7 +1067,7 @@ fn serve_file(
         return !keep
     }
 
-    // ws41: the range filter. nginx runs it after not_modified, so the
+    // The range filter. nginx runs it after not_modified, so the
     // 304 above outranks a Range. `max_ranges 0` is kind 3: the whole
     // file and no Accept-Ranges. Under a memory budget (chg.limit > 0)
     // a Range is ignored — the capped arms serve whole files by path —
@@ -1102,7 +1102,7 @@ fn serve_file(
         )
     }
 
-    // ws10, the `file` site: the response body this request is about
+    // `206f5ab`, the `file` site: the response body this request is about
     // to materialize, known deterministically from the stat — a whole
     // small file, or one 64 KiB stream chunk; HEAD materializes
     // nothing. Fence-free site (nothing bounds response size), so the
@@ -1124,27 +1124,27 @@ fn serve_file(
 
     acc.status = 200
     acc.body_bytes = if is_head { 0 } else { size }
-    // ws28: the head from the table's memo when this request's stat,
+    // The head from the table's memo when this request's stat,
     // clock and tokens are the ones it was built for; built once and
     // remembered otherwise. The bytes are the same either way — the
     // differential holds the wire, tests/serve/head_cache_e2e.lu the
     // freshness (a rewritten file answers its new length at once, a
     // new second its new Date).
     let now_secs = now_ms / 1000
-    // ws41: `max_ranges 0` (kind 3) drops Accept-Ranges, so its head is
+    // `max_ranges 0` (kind 3) drops Accept-Ranges, so its head is
     // neither read from nor written to the memo, which holds the
     // advertised shape
-    // ws54 (lobo#48): the type is the URI's (`tpath`), as the oracle
+    // lobo#63 (lobo#48): the type is the URI's (`tpath`), as the oracle
     // types it — `location = /hello { alias x/index.html; }` answers
     // nginx's default type, not text/html. The memo is keyed by the
     // file, so it serves only when the two extensions agree: always
     // when the file path ENDS with the URI (every `root` request — no
     // allocation, the common case), else when `extension` says so (an
-    // alias; one whose name differs builds its head). ws54 measured
+    // alias; one whose name differs builds its head). lobo#63 measured
     // the unconditional two-`extension` spelling at +800 user
-    // instructions a request (notes/ws54-contract.md, the F0 row).
+    // instructions a request (lobo#63, the F0 row).
     let memo = plan.kind != 3 && (path.ends_with(tpath) || extension(tpath) == extension(path))
-    // ws58: the head's slot is the caller's when it folded the path
+    // The head's slot is the caller's when it folded the path
     // already, and the same slot is noted for the store
     let hs = if hslot >= 0 {
         hslot
@@ -1188,7 +1188,7 @@ fn serve_file(
         return !keep
     }
 
-    // ws58 (lobo#67): the body is already in hand — the file memo's
+    // lobo#73 (lobo#67): the body is already in hand — the file memo's
     // (a hit: no file call was made for this response but the stat
     // that proved the entry) or the fill's. One gathered write, the
     // bytes lent, nothing copied and nothing to close.
@@ -1224,10 +1224,10 @@ fn serve_file(
 
     // small files: read whole BEFORE the headers, so a read failure
     // is a clean 500. The 65536 threshold is the stream boundary.
-    // BYTES, not text (wsm01, s115/#137): a static file is bytes —
+    // BYTES, not text (`cd8f865`, s115/#137): a static file is bytes —
     // a PNG, a gzip, a favicon — and the old `fs_read_text` 500'd on
     // the first non-UTF-8 byte (deferral D8, now retired here).
-    // ws10 (the structure audit): the body bytes live in a per-
+    // `206f5ab` (the structure audit): the body bytes live in a per-
     // response REGION and die wholesale at its close — without it
     // every served body is charged to the process root region for the
     // process's whole life ([mem.region.create.3]: the ambient region
@@ -1237,7 +1237,7 @@ fn serve_file(
             // TLS: the session write is a REAL potential retainer (the
             // record layer buffers through `sess`), so the body cannot
             // die in a per-response region — the TLS region story
-            // rides the D24 stepper refactor, named residue.
+            // rides the stepper refactor, named residue.
             let body = read_exact(fd, size) else |_| {
                 fs_close(fd) else |_| {}
                 acc.status = 500
@@ -1246,7 +1246,7 @@ fn serve_file(
                 return true
             }
             fs_close(fd) else |_| {}
-            // ws23 (lobo#3): ONE buffer, one record. ws24 keeps the
+            // lobo#3: ONE buffer, one record. TLS keeps the
             // copy HERE, and only here: the record layer seals a
             // contiguous plaintext, so the head and the body must be
             // one buffer before `sess_write` can make them one record,
@@ -1263,7 +1263,7 @@ fn serve_file(
             return !keep
         }
         // plaintext: the body bytes live in a per-response REGION and
-        // die wholesale at its close (the ws10 structure audit —
+        // die wholesale at its close (the `206f5ab` structure audit —
         // without it every served body is charged to the process root
         // region for the process's whole life, [mem.region.create.3]).
         // The write goes through the bare fd: a socket write stores
@@ -1271,16 +1271,16 @@ fn serve_file(
         // (a `mut cn` write inside the region is E1010 — the TLS arm
         // above is the retaining case it guards against).
         let sock = conn.fd(cn)
-        // ws49: `procs_ok` false — the loop's streams hold the workers a
+        // `procs_ok` false — the loop's streams hold the workers a
         // proc would need — falls through to the plain regioned write
         // below: the meter has ruled this body, only the cap's
         // backstop is skipped (budget.stream_open says why)
         if chg.limit > 0 && chg.procs_ok {
-            // ws13: BUDGETED — the body work runs in a proc under the
+            // BUDGETED — the body work runs in a proc under the
             // region cap; the join maps the reason (see the cap block
             // above). The meter already admitted this body; the cap is
             // the runtime's own word on it. The proc reads by PATH
-            // under its own cap (ws25: the handle is closed first).
+            // under its own cap (the handle is closed first).
             fs_close(fd) else |_| {}
             let oc = budget.run_small(sock, path, head, chg.cap, chg.pipe_w, chg.pipe_r)
             let cls = oc.cls
@@ -1319,13 +1319,13 @@ fn serve_file(
         // region boundary as a scalar (heap values must not escape it)
         var wcode = 0
         region resp {
-            // ws25: the body off the handle the fstat answered from —
+            // The body off the handle the fstat answered from —
             // exactly `size` bytes, in this region
             let body = read_exact(fd, size) else |_| {
                 failed = true
                 List[byte]()
             }
-            // ws12: the runtime's OWN number for this response's body.
+            // The runtime's OWN number for this response's body.
             // Read after the read that charges it and before the block
             // closes — an int, so it crosses the boundary like `wcode`.
             // Monotone and stable between allocations by
@@ -1335,18 +1335,18 @@ fn serve_file(
             // to `chg.used`.
             chg.rt = region_bytes(resp)
             if !failed {
-                // ws24 (wolf-lang#254): ONE syscall. The body is MOVED
+                // wolf-lang#254: ONE syscall. The body is MOVED
                 // into a one-part gather (a push moves the list header,
                 // not its bytes) and `net_writev_head` hands the head
                 // and the body to the kernel as one `writev(2)`: one
-                // segment where ws23's copy made one buffer at ~1.8 ns
+                // segment where the earlier copy made one buffer at ~1.8 ns
                 // per byte (2 µs for this 1 KiB body, 120 µs for a
-                // 64 KiB one). ws23's `one_write` rule — copy on
+                // 64 KiB one). The earlier `one_write` rule — copy on
                 // keepalive up to 64 KiB, on close up to 4 KiB, two
                 // writes above — priced the copy against the stall and
                 // the second reactor trip; a gather costs neither, so
                 // the rule is retired and every small response takes
-                // this arm. ws35 (wolf-lang#299, [os.net.writev.head]):
+                // this arm. lobo#22 (wolf-lang#299, [os.net.writev.head]):
                 // NO copy of the head either. Until 0.2.14 the head
                 // entered the gather as `head.bytes()` in a `let`, which
                 // [mem.str.view.lend] rules a materialized `List[byte]`
@@ -1356,15 +1356,15 @@ fn serve_file(
                 // `str` already is; the wire is byte-identical (the
                 // differential and tests/serve/writev_sizes.lu are the
                 // guard) and this region's ledger drops by the copy
-                // (docs/PROFILE.md, ws35). The budgeted arm
+                // (docs/PROFILE.md, lobo#22). The budgeted arm
                 // (`budget.body_small`) keeps its two writes; its doc
-                // says why (D40's margin is sixteen ledger units).
+                // says why (the envelope's margin is sixteen ledger units).
                 var parts = List[List[byte]]()
-                // ws37, at the 0.2.16 pin: a plain push COPIES a
+                // lobo#27, at the 0.2.16 pin: a plain push COPIES a
                 // non-`Copy` element ([mem.region.edge.elem],
                 // wolf-lang#385 option 3) — one allocation and a byte
                 // copy of the WHOLE body, per response, on the one
-                // gathered-write path ws23 and ws35 spent two sprints
+                // gathered-write path earlier work and lobo#22 spent two sprints
                 // clearing. `body` is dead after this push (the gather
                 // is the next statement and nothing reads it again),
                 // so `take` is the truthful spelling and it is free.
@@ -1413,7 +1413,7 @@ fn serve_file(
             return io
         },
     }
-    // ws49 (lobo#46): in the poll loop the body leaves BESIDE the loop
+    // lobo#56 (lobo#46): in the poll loop the body leaves BESIDE the loop
     // — a stream proc owns the socket until it reports down the loop's
     // stream pipe — so a slow client's download holds its own row and
     // nothing else. The chunks are the inline arm's, per-chunk regions
@@ -1421,8 +1421,8 @@ fn serve_file(
     // `file` site above, and the stream is one uncapped proc because a
     // parked proc holds pool workers (wolf-lang#570;
     // budget.stream_open says so). TLS keeps the inline write (its
-    // session cannot cross a proc boundary, the D24 residue).
-    // ws56 (lobo#62): the step hands the open FILE back and the loop
+    // session cannot cross a proc boundary, the stepper residue).
+    // lobo#70 (lobo#62): the step hands the open FILE back and the loop
     // starts the stream, because the loop must hold the stream's proc
     // to end it at a worker_shutdown_timeout.
     if chg.stream_w >= 0 && !conn.is_tls(cn) {
@@ -1431,11 +1431,11 @@ fn serve_file(
         return !keep
     }
     if chg.limit > 0 {
-        // ws13: BUDGETED — the chunks stream inside a proc, each in a
+        // BUDGETED — the chunks stream inside a proc, each in a
         // capped region; a breach is contained at the boundary and,
         // with the head already on the wire, can only CLOSE (the
         // event still names site=region). The proc opens by PATH
-        // under its own cap (ws25: the handle is closed first).
+        // under its own cap (the handle is closed first).
         fs_close(fd) else |_| {}
         let oc = budget.run_stream(conn.fd(cn), path, chg.cap, chg.pipe_w, chg.pipe_r)
         let cls = oc.cls
@@ -1460,12 +1460,12 @@ fn serve_file(
         }
         return !keep
     }
-    // ws25: the stream reads the handle the fstat answered from (ws24
+    // The stream reads the handle the fstat answered from (the earlier code
     // opened it here, a second time, after the head)
     var streaming = true
     if conn.is_tls(cn) {
         // TLS: unregioned, as the small path (the session may retain;
-        // D24 residue). Byte-identical behavior to the pre-audit code.
+        // stepper residue). Byte-identical behavior to the pre-audit code.
         while streaming {
             var bad = false
             let chunk = fs_read_chunk(fd, 65536) else |e| match e {
@@ -1508,7 +1508,7 @@ fn serve_file(
     while streaming {
         var bad = false
         var wcode = 0
-        // per-chunk region (ws10 audit): a 64 KiB chunk dies at each
+        // per-chunk region (`206f5ab` audit): a 64 KiB chunk dies at each
         // `}` instead of accumulating in the root region for the whole
         // file length; the failed-write path also closes the fd, which
         // the pre-audit `?` re-raise leaked.
@@ -1536,7 +1536,7 @@ fn serve_file(
                     },
                 }
             }
-            // ws12: the HIGH WATER of the per-chunk regions, not their
+            // The HIGH WATER of the per-chunk regions, not their
             // sum — each dies at this `}`, so what a streamed file
             // costs the machine at once is the largest single chunk
             // region, and that is the number the budget's `file` site
@@ -1609,7 +1609,7 @@ fn skip_bytes(fd: int, n: int) -> int {
 }
 
 /// Stream `n` bytes off `fd` to the plaintext socket `sock`, each
-/// chunk in its own region (the streaming path's ws10 shape). 0 done,
+/// chunk in its own region (the streaming path's `206f5ab` shape). 0 done,
 /// 1 the peer closed, 2 io, 3 the file ended or failed first. Rows:
 /// fs, net.
 fn span_plain(fd: int, sock: int, n: int) -> int {
@@ -1646,7 +1646,7 @@ fn span_plain(fd: int, sock: int, n: int) -> int {
 }
 
 /// `span_plain` for a TLS connection: unregioned, as the TLS
-/// streaming arm is (the session may retain; D24 residue). Rows: fs,
+/// streaming arm is (the session may retain; the stepper residue). Rows: fs,
 /// net.
 fn span_tls(fd: int, mut cn: conn.Conn, n: int) -> int {
     var left = n
@@ -1677,7 +1677,7 @@ fn span_tls(fd: int, mut cn: conn.Conn, n: int) -> int {
     rc
 }
 
-/// Answer a Range the range filter decided on (ws41): a 416 (`plan`
+/// Answer a Range the range filter decided on: a 416 (`plan`
 /// kind 2) or a 206 (kind 1) — one part with Content-Range, or
 /// multipart/byteranges — header for header in nginx's order (the
 /// differential's `range_*` cases). `fd` is the open handle at offset
@@ -1828,7 +1828,7 @@ fn serve_range(
     !keep
 }
 
-/// ws25 (wolf-lang#261): exactly `n` bytes off an open handle, the
+/// wolf-lang#261: exactly `n` bytes off an open handle, the
 /// size `fs_fstat` answered a moment ago — a regular file answers a
 /// whole read in one `fs_read_chunk` and the loop is for the host
 /// that does not; a file that shrank under us (eof short of `n`)
@@ -1868,7 +1868,7 @@ fn keep_token(keep: bool) -> str {
 }
 
 // ------------------------------------------------------------------
-// the admin endpoint (ws12) — /metrics and /status.json
+// the admin endpoint — /metrics and /status.json
 //
 // TWO PHASE, on purpose. serve/ knows HTTP framing; it does not know
 // the counters, which live as plain ints in the ENTRY's poll loop
@@ -1888,8 +1888,8 @@ fn keep_token(keep: bool) -> str {
 // blocking path) and a TLS row's requests (`serve_request_cn`, since
 // lobo#142) have no second phase, so over TLS these two paths route
 // to the filesystem like any other URI — the
-// same D24/D27 rider ws10's counters carry. Access control is the bind
-// address and nothing else (ws14 revisits); LOBO-L011 says so at load.
+// same stepper rider `206f5ab`'s counters carry. Access control is the bind
+// address and nothing else (`c2b9655` revisits); LOBO-L011 says so at load.
 // ------------------------------------------------------------------
 
 /// Which admin surface `path` names, or "" for an ordinary request.
@@ -1934,7 +1934,7 @@ pub fn write_admin(conn: int, body: str, ctype: str, token: str, keep: bool) -> 
 }
 
 /// The 503 an admin response takes when its rendered body would blow
-/// the request's memory budget — the ws10 `file` site's rule applied
+/// the request's memory budget — the `206f5ab` `file` site's rule applied
 /// to a body lobo generates rather than reads. Total.
 pub fn write_admin_503(conn: int, token: str) {
     var cn = conn_mod_plain(conn)
@@ -1948,8 +1948,8 @@ pub fn admin_err_len(token: str) -> int {
 }
 
 // ------------------------------------------------------------------
-// the per-hand memo table (ws27's kind table, ws28's head cache and
-// date memo; ws30 retired the kind half with the stat it remembered)
+// the per-hand memo table (lobo#9's kind table, lobo#10's head cache and
+// date memo; lobo#12 retired the kind half with the stat it remembered)
 // ------------------------------------------------------------------
 
 /// Slots in the table: direct-mapped, one compare per lookup, never a
@@ -1959,13 +1959,13 @@ fn file_kinds_slots() -> int {
     256
 }
 
-/// The table itself: parallel lists indexed by `kind_slot(path)`. ws27
+/// The table itself: parallel lists indexed by `kind_slot(path)`. lobo#9
 /// built it to remember the router's regular-file classification for
 /// one second, so a hot path paid its guarding PATH stat once a second
-/// instead of once a request; ws30 (wolf-lang#289 consumed) retired
+/// instead of once a request; lobo#12 (wolf-lang#289 consumed) retired
 /// that half — `classify` opens with the mode that cannot park, so
 /// there is no stat left to remember and no second in which a swap
-/// for a fifo could park a hand. What stays is ws28's: the response
+/// for a fifo could park a hand. What stays is lobo#10's: the response
 /// head memoized under exactly the inputs it was built from, and the
 /// Date string for the second it names. One per serving loop
 /// (main.lu's, beside its resolver), so a hand's memory is its own;
@@ -2046,7 +2046,7 @@ pub fn file_kinds_new() -> FileKinds {
 }
 
 // ------------------------------------------------------------------
-// ws58 (lobo#67): THE FILE MEMO. A static file cost four file calls a
+// lobo#73 (lobo#67): THE FILE MEMO. A static file cost four file calls a
 // request (open, fstat, read, close). The table below keeps a small
 // file's BYTES beside the identity `fs_stat` answered for its path,
 // and a request for a path the table holds makes ONE call: an
@@ -2333,7 +2333,7 @@ pub fn file_memo_store(
     }
 }
 
-/// The next multipart/byteranges boundary (ws41): nginx's shape — a
+/// The next multipart/byteranges boundary: nginx's shape — a
 /// per-process counter from 1, printed as `%0muA`, twenty
 /// zero-padded digits (a fresh nginx's first is
 /// `00000000000000000001`). nginx's counter is shared by its workers;
@@ -2352,7 +2352,7 @@ pub fn next_boundary(ft: FileKinds, mut fu: MemoUpd) -> str {
 
 /// The IMF-fixdate for `secs`, from the table's one-second memo when
 /// the second is the one it holds and built (`http_date`, one
-/// interpolation) otherwise. ws28: every response asked `now_date()`,
+/// interpolation) otherwise. lobo#10: every response asked `now_date()`,
 /// a fresh date string per request for a value that changes once a
 /// second. Total.
 pub fn date_str(ft: FileKinds, mut fu: MemoUpd, secs: int) -> str {
@@ -2374,7 +2374,7 @@ pub fn date_str(ft: FileKinds, mut fu: MemoUpd, secs: int) -> str {
 /// Connection token and this Server token — and "" otherwise. A memo
 /// of a pure function of those inputs, never a window: a byte the
 /// client sees is never older than this request's own stat and clock
-/// (ws28; the CHANGELOG entry counts what it removes — the whole head
+/// (lobo#10; the CHANGELOG entry counts what it removes — the whole head
 /// build, nine chained interpolations and two dates and an ETag per
 /// request). A slot collision is a miss, and a miss builds the head
 /// the way it always was. Total.
@@ -2391,7 +2391,7 @@ pub fn head_warm(
 }
 
 /// `head_warm` for a caller that already holds `path`'s slot `s`
-/// (ws58: the file memo's lookup folded the path once; this does not
+/// (lobo#73: the file memo's lookup folded the path once; this does not
 /// fold it again). Total.
 pub fn head_warm_at(
     ft: FileKinds,
@@ -2440,7 +2440,7 @@ pub fn head_remember(
     fu.hhead = head
 }
 
-/// What one request would have written into the memo table (ws57,
+/// What one request would have written into the memo table (lobo#71,
 /// lobo#66). A request is served inside a region that is freed when
 /// it ends, and the table outlives it, so the request cannot store
 /// into the table (E1010); it reads the table, notes here what it
@@ -2504,7 +2504,7 @@ pub fn memo_dirty(u: MemoUpd) -> bool {
 
 /// Store one request's memo notes into the table: the Date string
 /// when `date_secs` is not negative, the head when `h_set` (in slot
-/// `hslot`, the one the request looked in: ws58), and
+/// `hslot`, the one the request looked in: lobo#73), and
 /// `bounds` more boundaries taken. The strings are stored as given,
 /// so THE CALLER builds them in the region the table lives in (the
 /// serving loop does, under `in memo`; `serve_conn_cn`'s table shares
@@ -2548,11 +2548,11 @@ fn kind_slot(path: str) -> int {
 }
 
 /// The 24-bit fold of a path that `kind_slot` reduces, and the file
-/// memo's mark for a path (ws58): the path's length and its LAST 32
+/// memo's mark for a path: the path's length and its LAST 32
 /// bytes, folded by 31. The tail and the length tell a site's paths
 /// apart as well as the whole string does (the names differ at the
 /// end), and a long document root costs a compare a byte instead of
-/// a multiply and a remainder: ws58 measured the whole-path fold at
+/// a multiply and a remainder: lobo#73 measured the whole-path fold at
 /// 1,100 user instructions a request on a 55-byte path, once in
 /// `head_warm` and once in `memo_look`. Two paths with one fold are a
 /// slot collision and nothing worse: every lookup compares the path
@@ -2572,7 +2572,7 @@ pub fn path_fold(path: str) -> int {
 }
 
 /// The mark of a request's file `path`, whose URI-side spelling is
-/// `tpath` (ws58). Under a `root` the file path ENDS with the URI, and
+/// `tpath`. Under a `root` the file path ENDS with the URI, and
 /// the URI is the short end of it, so the fold runs over the URI and
 /// the document root joins as its length alone; a path that does not
 /// end with its `tpath` (an `alias`) folds itself. A mark only picks
@@ -2603,12 +2603,12 @@ fn not_a_file(kind: int) -> Classified {
     Classified { kind: kind, fd: -1, size: 0, mtime_ms: 0 }
 }
 
-/// The router's classification of `path`, s149's shape (wolf-lang#289
-/// consumed, ws30): ONE open that cannot park — `fs_open_mode` 5, a
+/// The router's classification of `path`, wolf-lang#306's shape (wolf-lang#289
+/// consumed, lobo#12): ONE open that cannot park — `fs_open_mode` 5, a
 /// read open carrying `O_NONBLOCK`, so a fifo with no writer answers a
 /// handle instead of parking the hand — and ONE `fs_fstat` on the
-/// handle, where ws23–ws29 paid a PATH stat (`fs_is_file`) before a
-/// plain `fs_open` to be safe and ws27 hid that stat behind a one-
+/// handle, where lobo#11 and before paid a PATH stat (`fs_is_file`) before a
+/// plain `fs_open` to be safe and lobo#9 hid that stat behind a one-
 /// second table. The stat and the table are both gone: nothing is
 /// remembered, nothing a client sees is a second old, and the
 /// exposure the table bounded to a second is not bounded but absent.
@@ -2624,7 +2624,7 @@ fn not_a_file(kind: int) -> Classified {
 /// these and the router drew 404, and it still does (nginx draws 403
 /// for ELOOP and 500 for a true EIO; that delta predates this sprint
 /// and is unchanged by it), 6 an fstat that failed on a handle
-/// it just got (the 500 `serve_file` gave it before) — and, ws64
+/// it just got (the 500 `serve_file` gave it before) — and, lobo#86
 /// (lobo#84), 7 and 8 an open the host refused for want of a
 /// descriptor (EMFILE, ENFILE): the 500 nginx answers, never the 404
 /// of kind 5. Total.
@@ -2643,7 +2643,7 @@ pub fn classify(path: str) -> Classified {
             return not_a_file(5)
         },
         io => {
-            // ws64 (lobo#84): the host had no descriptor to give. Not
+            // lobo#86 (lobo#84): the host had no descriptor to give. Not
             // "no such file": nginx answers 500 and logs the open, and
             // a 404 for a file that is there is a wrong answer a cache
             // can keep. The fs family's own number says which
@@ -2670,7 +2670,7 @@ pub fn classify(path: str) -> Classified {
 }
 
 /// Serve the file at `path` if it is one, through the file memo when
-/// `fm_on` (ws58, lobo#67) and by `classify`'s open otherwise.
+/// `fm_on` (lobo#67) and by `classify`'s open otherwise.
 /// Answers (0, should_close) when a response was written, and
 /// (kind, false) with `classify`'s kind when `path` is not a regular
 /// file and the caller must answer. Rows: net `io`.
@@ -2847,7 +2847,7 @@ fn handle_request(
         return true
     }
 
-    // ws06: the ACME HTTP-01 challenge self-serves. When a challenge
+    // The ACME HTTP-01 challenge self-serves. When a challenge
     // dir is armed (cert auto is on) a GET under
     // /.well-known/acme-challenge/<token> is answered from it BEFORE
     // routing — the same webroot mechanism certbot's http-01 uses, so
@@ -2887,7 +2887,7 @@ fn handle_request(
         }
     }
 
-    // ws62 (px25's finding (a)): routed in the server this request is
+    // lobo#80 (finding (a)): routed in the server this request is
     // for (`config.server_pick`, by its listener and host)
     let d = http.route_at(c, srv, norm_path)
     if d.fs_path.is_empty() {
@@ -2897,21 +2897,21 @@ fn handle_request(
         return true
     }
 
-    // ws30 (wolf-lang#289 consumed): the router OPENS first — one
+    // lobo#12 (wolf-lang#289 consumed): the router OPENS first — one
     // `fs_open_mode(path, 5)`, the read open that cannot park, and one
     // `fs_fstat` on the handle — and classifies from the kind it got
-    // back: nginx's `ngx_open_file_wrapper` shape. ws23 asked the
+    // back: nginx's `ngx_open_file_wrapper` shape. The earlier code asked the
     // regular file first with a PATH stat because a plain `fs_open`
-    // on a fifo parks the hand; ws27 hid that stat behind a one-
-    // second table; s149's mode 5 makes the open itself safe, so the
+    // on a fifo parks the hand; lobo#9 hid that stat behind a one-
+    // second table; wolf-lang#306's mode 5 makes the open itself safe, so the
     // stat and the table both go, and a regular file — nearly every
     // request — costs the open and the fstat it was always going to
-    // pay and nothing before them (docs/PROFILE.md's ws30 addendum
+    // pay and nothing before them (docs/PROFILE.md's lobo#12 addendum
     // counts it). A path with a trailing slash asks its index
     // candidates directly (nginx's index module opens the candidate,
     // never the directory) and stats the directory only when no index
     // served, to tell 403 from 404 — as before.
-    // ws58 (lobo#67): whether this request may be answered from the
+    // lobo#73 (lobo#67): whether this request may be answered from the
     // file memo, or fill it — the plain shape only (see the memo's
     // block comment): the table is on, no budget, plaintext, ranges
     // advertised and none asked for.
@@ -3071,7 +3071,7 @@ fn join_fs(dir: str, name: str) -> str {
 
 /// Briefly read-and-discard from `conn` before a close, so a client
 /// still sending a large body does not RST the connection and eat the
-/// final response (the half-close drain — ws02 §3). Bounded: a few
+/// final response (the half-close drain — `003f3cc` §3). Bounded: a few
 /// short reads, then return. Swallows everything.
 fn half_close_drain(mut cn: conn.Conn) {
     conn.conn_deadline(cn, 200) else |_| {
@@ -3371,12 +3371,12 @@ pub fn serve_conn(
     local_port: int,
 ) {
     var cn = conn_mod_plain(conn)
-    // ws13: the blocking driver owns a resolver of its own — a name
+    // The blocking driver owns a resolver of its own — a name
     // it meets resolves INLINE (bounded by resolver_timeout) because
     // there is no loop here to park on; the rig and the differential
     // dial literals, so this cache stays empty in every gauntlet run
     var rs0 = resolver.new()
-    // ws62: the blocking driver names no listener — every server is a
+    // The blocking driver names no listener — every server is a
     // candidate, the first the default (`config.server_pick`)
     serve_conn_cn(mut cn, c, opts, limits, local_port, "", mut rs0)
 }
@@ -3388,8 +3388,8 @@ fn conn_mod_plain(fd: int) -> conn.Conn {
     conn.plain(fd)
 }
 
-/// The keepalive lifecycle over a Conn (ws05 — the seam): plaintext
-/// and TLS drive the SAME body, so ws02's behavior is byte-identical
+/// The keepalive lifecycle over a Conn (the seam): plaintext
+/// and TLS drive the SAME body, so `003f3cc`'s behavior is byte-identical
 /// on both (the nginx differential guards the plaintext side; on the
 /// TLS side, `tools/lobo-tls-interop` is the OpenSSL differential, its
 /// ninth case the hold rows, and `tests/tls/handshake_pieces.lu` and
@@ -3397,7 +3397,7 @@ fn conn_mod_plain(fd: int) -> conn.Conn {
 /// pieces of 1, 7 and 64 bytes). A TLS
 /// conn whose route resolves to a proxy_pass is a NAMED refusal
 /// (502) — proxy-over-TLS-downstream needs proxy/ threaded through
-/// this seam, ws05 residue (see the status file). SPAWN-FREE.
+/// this seam, `fa4f42d` residue (see the status file). SPAWN-FREE.
 pub fn serve_conn_cn(
     mut cn: conn.Conn,
     c: config.Conf,
@@ -3461,7 +3461,7 @@ pub fn serve_conn_cn(
             },
         }
 
-        // ws10, the `head` site: fences (414/400) already spoke above;
+        // `206f5ab`, the `head` site: fences (414/400) already spoke above;
         // the budget rules what they admitted. A budget 503 always
         // closes — shedding memory is the point (docs/BUDGET.md).
         var chg = charge_new(limits.memory_budget, opts.pipe_w, opts.pipe_r)
@@ -3476,7 +3476,7 @@ pub fn serve_conn_cn(
         // forwards it; a static one discards it), validate a chunked
         // one; an over-size length body is 413 with the half-close
         // drain (the client must still read the 413). Fence first,
-        // budget second (the ws10 `body` site: a declared length is
+        // budget second (the `206f5ab` `body` site: a declared length is
         // refused PRE-ADMISSION — zero body bytes read).
         var rest = hr.rest
         var body = ""
@@ -3503,7 +3503,7 @@ pub fn serve_conn_cn(
                     return
                 },
                 bad => {
-                    // ws60: a body splitting a UTF-8 scalar — 400, close
+                    // A body splitting a UTF-8 scalar — 400, close
                     send_err(mut cn, 400, false, opts.token)
                     conn.conn_close(mut cn)
                     return
@@ -3568,18 +3568,18 @@ pub fn serve_conn_cn(
         // exchange to proxy/ (the upstream leg); otherwise serve the fs.
         // The client address is 127.0.0.1 — loopback-only, and net has
         // no peer-address builtin yet (a named delta for $remote_addr).
-        // proxy/ is fd-based (ws03); a TLS downstream cannot hand it the
+        // proxy/ is fd-based; a TLS downstream cannot hand it the
         // raw socket (that would write the response IN THE CLEAR), so a
         // proxy route on a TLS conn is a NAMED 502 — proxy-over-TLS-
-        // downstream is ws05 residue (proxy/ threaded through this seam).
-        // ws62 (px25's finding (a)): the server this request is for, at
+        // downstream is `fa4f42d` residue (proxy/ threaded through this seam).
+        // lobo#80 (finding (a)): the server this request is for, at
         // the listener it arrived on, by its host
         let srv = config.server_pick(c, laddr, req.host)
         let pplan = proxy.plan_at(c, srv, norm)
         if pplan.is_proxy {
             if conn.is_tls(cn) {
                 eprint(
-                    "lobo: [error] proxy_pass over a TLS listener is not wired yet (ws05 residue): the downstream response would bypass encryption; answering 502",
+                    "lobo: [error] proxy_pass over a TLS listener is not wired yet (a named residue): the downstream response would bypass encryption; answering 502",
                 )
                 send_err(mut cn, 502, false, opts.token)
                 conn.conn_close(mut cn)
@@ -3602,12 +3602,12 @@ pub fn serve_conn_cn(
                 conn.conn_close(mut cn)
                 return
             }
-            // ws69 (lobo#104): what the client pipelined while the
+            // lobo#107 (lobo#104): what the client pipelined while the
             // exchange waited is the front of the next request
             rest = "{rest}{pacc0.carry}"
         } else {
             var acc0 = obs.access_new()
-            // ws57: the request notes what it would memoize and this
+            // The request notes what it would memoize and this
             // driver, which owns the table, stores it (one region
             // here: the table and its requests share the caller's)
             var fu = memo_upd_new()
@@ -3658,7 +3658,7 @@ pub fn serve_conn_cn(
 }
 
 // ------------------------------------------------------------------
-// the drain-aware step (ws08) — serve_conn blocks a connection to
+// the drain-aware step — serve_conn blocks a connection to
 // completion, which a single poll loop cannot afford when it must ALSO
 // watch old generations drain while a new one serves. conn_step does
 // ONE poll's worth of work on a connection under a SHORT deadline and
@@ -3671,14 +3671,14 @@ pub fn serve_conn_cn(
 
 /// The drain loop's per-request outcome: whether the connection should
 /// close after this request, the bytes to carry into the next request
-/// on a kept-alive connection, and the ACCESS RECORD (ws09): `logged`
+/// on a kept-alive connection, and the ACCESS RECORD: `logged`
 /// says a request was actually served (a record exists to log); `acc`
 /// is what serve knew — the entry stamps times and renders it through
-/// the configured sinks. ws10 adds the budget outcome: `bud_site` is
+/// the configured sinks. `206f5ab` adds the budget outcome: `bud_site` is
 /// non-empty when the memory budget refused (head|body|body-chunked|
 /// file — the entry emits `budget-exceeded` and counts it),
 /// `bud_limit`/`bud_would` its numbers, and `mem_hw` the request's
-/// admitted-bytes total (the per-generation high-water's feed). ws12
+/// admitted-bytes total (the per-generation high-water's feed). `e6c3920`
 /// adds `mem_rt`: the MEASURED region bytes this request's response
 /// body cost the runtime ([mem.region.account.1]) — 0 where no
 /// regioned body was materialized. `mem_hw` is the meter, `mem_rt` is
@@ -3746,7 +3746,7 @@ fn req_out(close: bool, carry: str, take acc: obs.Access, chg: Charge) -> ReqOut
     }
 }
 
-/// A ReqOut that asks the loop to WAIT (ws13): nothing has been
+/// A ReqOut that asks the loop to WAIT: nothing has been
 /// written, no byte past the head has been read, and `resolve` names
 /// the upstream host the request cannot dial until the resolver
 /// answers. The loop parks the connection (its whole buffer carried
@@ -3822,10 +3822,10 @@ fn req_out_admin(close: bool, carry: str, take acc: obs.Access, chg: Charge, kin
 /// serve_conn's request core, factored so the drain-aware accept loop
 /// (main) can serve a connection one request at a time without blocking
 /// on the keepalive idle gap; the loop's per-generation counters then
-/// watch an old generation drain while a new one serves (ws08). Does
+/// watch an old generation drain while a new one serves. Does
 /// NOT close the socket — the caller closes when `close` is true; the
 /// caller arms the body-read deadline. `served` is how many requests
-/// this connection has already handled (the keepalive budget). ws57:
+/// this connection has already handled (the keepalive budget). lobo#71:
 /// `rs` and `ft` are READ here — this runs inside the loop's per-step
 /// region, which is freed when the step ends, so nothing in it may be
 /// stored into either table. What the request would have stored comes
@@ -3926,12 +3926,12 @@ pub fn serve_request_cn(
         },
     }
     fill_req_acc(mut acc, req)
-    // ws62 (px25's finding (a)): the server this request is for — the
+    // lobo#80 (finding (a)): the server this request is for — the
     // listener it arrived on (`laddr`), then its host; a one-server
     // config answers 0 with no compare
     let srv = config.server_pick(c, laddr, req.host)
 
-    // ws10, the `head` site: the fences above (414/400) fire first;
+    // `206f5ab`, the `head` site: the fences above (414/400) fire first;
     // the budget rules what they admitted (docs/BUDGET.md's order).
     // A budget 503 always closes — shedding memory is the point.
     chg.used = head.len
@@ -3944,7 +3944,7 @@ pub fn serve_request_cn(
         return req_out(true, "", take acc, chg)
     }
 
-    // ws13: THE WAIT — before a byte past the head is consumed, ask
+    // THE WAIT — before a byte past the head is consumed, ask
     // whether the route's upstream is a name the resolver has not
     // answered yet. If so the loop parks this connection with its
     // whole buffer and steps it again when the name settles; the
@@ -4012,7 +4012,7 @@ pub fn serve_request_cn(
             half_close_drain(mut cn)
             return req_out(true, "", take acc, chg)
         }
-        // the ws10 `body` site: refused PRE-ADMISSION — the declared
+        // the `206f5ab` `body` site: refused PRE-ADMISSION — the declared
         // length would blow the budget, so zero body bytes are read
         if chg.limit > 0 && chg.used + req.content_length > chg.limit {
             chg.site = "body"
@@ -4037,7 +4037,7 @@ pub fn serve_request_cn(
                 return req_out(true, "", take acc, chg)
             },
             bad => {
-                // ws60: a fixed-length body whose bytes split a UTF-8
+                // A fixed-length body whose bytes split a UTF-8
                 // scalar — a 400, connection closed
                 acc.status = 400
                 acc.body_bytes = err_len(400, false, opts.token)
@@ -4064,7 +4064,7 @@ pub fn serve_request_cn(
                 return req_out(true, "", take acc, chg)
             },
             over => {
-                // the ws10 `body-chunked` site: the accumulating body
+                // the `206f5ab` `body-chunked` site: the accumulating body
                 // crossed the budget mid-read; shed
                 chg.site = "body-chunked"
                 chg.would = chg.limit + 1
@@ -4112,10 +4112,10 @@ pub fn serve_request_cn(
 
     let keep = req.keepalive && served + 1 < opts.keepalive_requests
 
-    // ws12: the admin endpoint, recognised and handed BACK. Every
+    // The admin endpoint, recognised and handed BACK. Every
     // fence and every budget site above has already run, so a scrape
     // that blew the header budget is a 503 like any other request
-    // (the ws10 interplay, and a rig case). GET and HEAD only — the
+    // (the `206f5ab` interplay, and a rig case). GET and HEAD only — the
     // 405 for anything else is `handle_request`'s job, so an admin
     // path with a POST falls through to routing and answers 405 there
     // exactly as it would for a file.
@@ -4130,7 +4130,7 @@ pub fn serve_request_cn(
     let pplan = proxy.plan_at(c, srv, norm)
     if pplan.is_proxy && tls_on {
         eprint(
-            "lobo: [error] proxy_pass over a TLS listener is not wired yet (ws05 residue): the downstream response would bypass encryption; answering 502",
+            "lobo: [error] proxy_pass over a TLS listener is not wired yet (a named residue): the downstream response would bypass encryption; answering 502",
         )
         acc.status = 502
         acc.body_bytes = err_len(502, false, opts.token)
@@ -4140,12 +4140,12 @@ pub fn serve_request_cn(
     if pplan.is_proxy {
         var pacc = proxy.run_acc()
         var raised = false
-        // ws57: the exchange works on its own copy of the resolver
+        // The exchange works on its own copy of the resolver
         // (the copy dies with this step's region) and reports what it
         // changed: a cursor step by index, anything else whole
         var rsx = copy rs
-        // ws67 (lobo#81): the serving loop (a stream pipe is its mark,
-        // ws49) takes the exchange beside itself. The step prepares it
+        // lobo#98 (lobo#81): the serving loop (a stream pipe is its mark,
+        // lobo#56) takes the exchange beside itself. The step prepares it
         // — nothing here waits on the upstream — and hands the job back
         // unanswered and unlogged; the loop starts the proc, and the
         // access line and the counters are written when it reports. A
@@ -4188,14 +4188,14 @@ pub fn serve_request_cn(
         }
         acc.proxied = true
         acc.up_addr = pacc.addr
-        // ws68 (lobo#99): a client that closed mid-exchange is 499 with
+        // lobo#103 (lobo#99): a client that closed mid-exchange is 499 with
         // no upstream status (nginx logs `$upstream_status` as `-`)
         acc.up_status = if pacc.status == 499 { 0 } else { pacc.status }
         acc.up_ms = pacc.up_ms
         acc.status = pacc.status
         acc.body_bytes = pacc.body_bytes
         let pclose = raised || should_close || !keep
-        // ws69 (lobo#104): what the client pipelined while the exchange
+        // lobo#107 (lobo#104): what the client pipelined while the exchange
         // waited is the front of the next request
         var pro = req_out(pclose, if pclose { "" } else { "{rest}{pacc.carry}" }, take acc, chg)
         pro.rs_rot = resolver.rot_diff(rs, rsx)
@@ -4253,7 +4253,7 @@ struct HeadCut {
 }
 
 fn head_cut(buf: str) -> HeadCut {
-    // ws59 (lobo#68): ONE walk over the bytes. Through ws58 this was
+    // lobo#74 (lobo#68): ONE walk over the bytes. Through lobo#73 this was
     // `find("\r\n\r\n")` and then `find("\n\n")` over what lay before
     // it: two passes of the runtime's byte-at-a-time search
     // (wolf-lang#654), a tenth of a request's user instructions. The
@@ -4294,13 +4294,13 @@ fn head_cut(buf: str) -> HeadCut {
 /// finished (peer close, error, a written terminal response, or the
 /// keepalive budget spent): the caller closes the socket and decrements
 /// the owning generation. `carry`/`served` thread the connection state.
-/// ws49 (lobo#46): `streaming` means the response's body was handed to
+/// lobo#56 (lobo#46): `streaming` means the response's body was handed to
 /// a stream beside the loop — the step has logged the request and its
 /// `close` is the decision to apply AFTER the stream reports; until
 /// then the socket is the stream's, and the loop must not read, write
-/// or close it. ws56 (lobo#62): the step does not start the stream; it
+/// or close it. lobo#70 (lobo#62): the step does not start the stream; it
 /// hands back the open file as `stream_fd` (-1 otherwise) and the loop
-/// starts it, keeps its proc, and closes the file. ws57 (lobo#66): a
+/// starts it, keeps its proc, and closes the file. lobo#71 (lobo#66): a
 /// step runs in a region of its own and this value is what is copied
 /// out of it, so it also carries what the step would once have stored
 /// into the loop's tables — `memo` (the head and date memo's notes),
@@ -4409,7 +4409,7 @@ pub struct StepRare {
     tls_end: int,
 }
 
-/// A `ConnStep` as it leaves the step's region (ws57, lobo#66). The
+/// A `ConnStep` as it leaves the step's region (lobo#66). The
 /// loop copies a step's result out of the region the step ran in, and
 /// that copy materializes every string the value reaches, empty ones
 /// included — measured at a tenth of lobo's user time with the whole
@@ -4514,7 +4514,7 @@ pub fn step_pack(take s: ConnStep, keep_acc: bool) -> StepOut {
     }
 }
 
-/// Does `carry` already hold a complete request head? (ws17)
+/// Does `carry` already hold a complete request head?
 ///
 /// A serving loop with readiness steps a connection when the poll
 /// names it — but a connection whose CARRY already holds a whole head
@@ -4527,7 +4527,7 @@ pub fn carry_has_head(carry: str) -> bool {
 }
 
 /// The step a connection takes when `net_wait` said it has nothing to
-/// read (ws17): nothing happened, nothing closed, the carry rides. It
+/// read: nothing happened, nothing closed, the carry rides. It
 /// exists so a serving loop with readiness never has to ARM a deadline
 /// and attempt a read just to learn what the poll already told it —
 /// which is the whole of wolf-lang#127's cost. Pure and total.
@@ -4571,7 +4571,7 @@ fn step_serve(
         now,
     )
     if !ro.resolve.is_empty() {
-        // ws13: parked — the WHOLE buffer rides back as the carry
+        // Parked — the WHOLE buffer rides back as the carry
         // (the head is unconsumed as far as the loop is concerned),
         // nothing was served, and the loop steps this connection
         // again once `resolve` settles
@@ -4639,7 +4639,7 @@ fn step_serve(
 /// so the loop keeps its per-generation counter live, checks the idle
 /// clock itself, and moves on to poll siblings and the control channel.
 /// This is the whole reason an old generation's drain is watchable
-/// while a new one serves (ws08). A row discarding the body of
+/// while a new one serves. A row discarding the body of
 /// a request already answered (`dst` not 0, with `dn` and `dt`, the
 /// state the last step left) takes `discard_step` instead. Total.
 pub fn conn_step(
@@ -4683,7 +4683,7 @@ pub fn conn_step(
         )
     }
     if buf.len > limits.max_header_total {
-        // ws28: the conn seam is built in the arms that write through
+        // The conn seam is built in the arms that write through
         // it (`tls.no_sess()` is six list headers), not on every step
         var cn = conn_mod_plain(conn)
         send_err(mut cn, 400, true, opts.token)
@@ -4696,8 +4696,8 @@ pub fn conn_step(
     net_deadline(conn, poll_ms) else |_| {
         return step_out(false, true, buf, served, false, take obs.access_new())
     }
-    // ws62: `net_read` again — since wolf 0.2.28 (s228) its bytes are
-    // in this step's region, which ws57's `conn.sock_read` did by hand
+    // `net_read` again — since wolf 0.2.28 its bytes are
+    // in this step's region, which lobo#71's `conn.sock_read` did by hand
     let piece = net_read(conn, 4096) else |e| match e {
         closed => {
             return step_out(false, true, buf, served, false, take obs.access_new())
@@ -4721,7 +4721,7 @@ pub fn conn_step(
     if piece.is_empty() {
         return step_out(false, true, buf, served, false, take obs.access_new())
     }
-    // ws28: with an empty carry the read IS the buffer — the
+    // With an empty carry the read IS the buffer — the
     // interpolation copied every request head twice (into a String,
     // then into the arena) to append it to nothing
     if buf.is_empty() {
@@ -5158,7 +5158,7 @@ pub fn listen_addr_plain(c: config.Conf) -> str {
     ""
 }
 
-/// ws32 (lobo#5): does any `listen` directive carry nginx's
+/// lobo#15 (lobo#5): does any `listen` directive carry nginx's
 /// `reuseport` flag? One answer for the whole config: the flag is a
 /// posture of the process GROUP (the master binds nothing and each
 /// hand binds its own `SO_REUSEPORT` member — `bind_listener` in

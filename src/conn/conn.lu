@@ -1,15 +1,15 @@
 //! member: true
-//! conn — THE SEAM (ws05). A connection the http lifecycle reads,
+//! conn — THE SEAM. A connection the http lifecycle reads,
 //! writes, deadlines and closes without knowing whether bytes travel
 //! in the clear or inside TLS 1.3 records. serve/ drives every socket
 //! operation through this abstraction; the plaintext backend forwards
-//! verbatim to the net builtins (byte-identical to ws02 — the nginx
+//! verbatim to the net builtins (byte-identical to `003f3cc` — the nginx
 //! differential is the guard), the TLS backend routes through
 //! tls.Sess (std.x.tls's server session). If TLS ever leaks past this
 //! seam, every later sprint pays — so the reviewer's flag is this
 //! module's `.wolfi`: serve's signatures speak `Conn`, never a raw
-//! fd, from ws05 on.
-//! The seam is deliberately the SAME five operations ws02 already
+//! fd, from `fa4f42d` on.
+//! The seam is deliberately the SAME five operations `003f3cc` already
 //! used (read a str, write a str, write raw bytes, arm a deadline,
 //! close): TLS reads return DECRYPTED lengths unrelated to socket
 //! reads and record boundaries split anywhere, but the lifecycle
@@ -25,7 +25,7 @@
 //! rows, never traps.
 //! Lane note: net + tls — native is the executing lane (tls's crypto
 //! rules lupin and the checked step budget out); the plaintext
-//! backend alone is what ws02's own tests already exercise.
+//! backend alone is what `003f3cc`'s own tests already exercise.
 //! File-header note (F-0016): comments never sit directly above a
 //! dotted call in this repo; `wolf fmt` splits the call at the dot.
 
@@ -33,7 +33,7 @@ use config
 use tls
 
 /// A connection the lifecycle serves through. `kind` 0 = plaintext
-/// (forward to the net builtins, ws02 behavior verbatim), 1 = TLS
+/// (forward to the net builtins, `003f3cc` behavior verbatim), 1 = TLS
 /// (route through `sess`). `fd` is the socket for the plaintext
 /// backend and for arming deadlines on both. `sess` is the TLS
 /// session (a placeholder `tls.no_sess()` on a plaintext conn — the
@@ -45,7 +45,7 @@ pub struct Conn {
     sess: tls.Sess,
 }
 
-/// A plaintext connection over `fd` (the ws02 path — every op is the
+/// A plaintext connection over `fd` (the `003f3cc` path — every op is the
 /// bare net builtin). Total.
 pub fn plain(fd: int) -> Conn {
     Conn { kind: 0, fd: fd, sess: tls.no_sess() }
@@ -63,7 +63,7 @@ pub fn is_tls(cn: Conn) -> bool {
 }
 
 /// The underlying socket fd — the plaintext-proxy handoff (proxy/ is
-/// ws03, still fd-based; a TLS conn never reaches it, see serve).
+/// `2d71d0e`, still fd-based; a TLS conn never reaches it, see serve).
 /// Total.
 pub fn fd(cn: Conn) -> int {
     cn.fd
@@ -75,7 +75,7 @@ pub fn sni(cn: Conn) -> str {
 }
 
 /// Whether the peer truncated (EOF without close_notify) on a TLS
-/// conn — the ws12 metric hook; always false plaintext. Total.
+/// conn — the `e6c3920` metric hook; always false plaintext. Total.
 pub fn truncated(cn: Conn) -> bool {
     cn.sess.trunc
 }
@@ -86,9 +86,9 @@ pub fn truncated(cn: Conn) -> bool {
 /// them — a chunk that splits a UTF-8 code point is the `utf8` row,
 /// the same answer net_read gives (loopback HTTP is ASCII, so the
 /// split never fires; the byte path carries binary). The plaintext
-/// backend is `net_read` itself: since wolf 0.2.28 (s228) it places
-/// its bytes in the caller's region, which is what ws57's `sock_read`
-/// did by hand (ws62 retired it).
+/// backend is `net_read` itself: since wolf 0.2.28 it places
+/// its bytes in the caller's region, which is what lobo#71's `sock_read`
+/// did by hand (lobo#80 retired it).
 /// (W0602 allowed: the row mirrors net_read exactly (closed/timeout/utf8/io) so the seam is transparent.)
 #[allow(w0602)]
 pub fn conn_read(mut cn: Conn, max: int) -> str ! {closed, timeout, utf8, io} {

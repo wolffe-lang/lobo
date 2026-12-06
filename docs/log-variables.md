@@ -21,18 +21,18 @@ oracle's own `unknown "x" variable` error, mirrored.
 | `$upstream_addr` | implemented | the upstream peer host:port the proxy leg used ('' when the request was not proxied) |
 | `$upstream_status` | implemented | the upstream response status ('' when not proxied) |
 | `$upstream_response_time` | implemented | upstream leg time, seconds with 3 decimals ('' when not proxied) |
-| `$msec` | planned(ws12) | epoch seconds with ms decimals; lands with the metrics clock (ws12) |
-| `$bytes_sent` | planned(ws12) | full response bytes including headers; needs the writer to count what it wrote |
-| `$request_length` | planned(ws12) | request bytes including head and body; needs the reader to count |
-| `$connection` | planned(ws12) | connection serial; joins the ws12 counters |
-| `$connection_requests` | planned(ws12) | requests on this connection; the keepalive budget counter surfaces at ws12 |
-| `$host` | planned(ws12) | effective Host; $http_host carries the header today |
-| `$server_name` | planned(ws12) | matched server_name; server selection is host-blind at this pin |
-| `$server_port` | planned(ws12) | listening port; joins when the record carries the listener |
-| `$server_protocol` | planned(ws12) | request HTTP version; $request carries it raw today |
-| `$scheme` | planned(ws12) | http/https; TLS requests are logged since lobo#142, and this is the variable that would tell them apart |
-| `$remote_port` | planned(ws12) | client port; no peer-address builtin at this pin |
-| `$sent_http_*` | planned(ws12) | response headers; needs the writer to record what it sent |
+| `$msec` | planned | epoch seconds with ms decimals; lands with the metrics clock |
+| `$bytes_sent` | planned | full response bytes including headers; needs the writer to count what it wrote |
+| `$request_length` | planned | request bytes including head and body; needs the reader to count |
+| `$connection` | planned | connection serial; joins the `e6c3920` counters |
+| `$connection_requests` | planned | requests on this connection; the keepalive budget counter surfaces at `e6c3920` |
+| `$host` | planned | effective Host; $http_host carries the header today |
+| `$server_name` | planned | matched server_name; server selection is host-blind at this pin |
+| `$server_port` | planned | listening port; joins when the record carries the listener |
+| `$server_protocol` | planned | request HTTP version; $request carries it raw today |
+| `$scheme` | planned | http/https; TLS requests are logged since lobo#142, and this is the variable that would tell them apart |
+| `$remote_port` | planned | client port; no peer-address builtin at this pin |
+| `$sent_http_*` | planned | response headers; needs the writer to record what it sent |
 | `$uri` | named_error | the DECODED, normalized path — logging the decoded form leaks the parse and diverges from the oracle line-for-line (contract pitfall); $request carries the raw line, format=json carries structure |
 | `$document_uri` | named_error | alias of $uri — same refusal |
 | `$args` | named_error | the query string re-assembled from the parse; $request carries it raw |

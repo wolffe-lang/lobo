@@ -3,14 +3,14 @@
 lobo is a from-parts wolf program: zero dependencies, net/fs/process
 via the language's builtin tiers. The pinned nginx under
 `tests/differential/` is test infrastructure. One directory = one
-module (D32); every module's public surface is a checked-in `.wolfi`
+module; every module's public surface is a checked-in `.wolfi`
 snapshot beside it (the many-hands rule: internals are yours,
 surfaces are contracts; see `tools/lobo-interface` and CONTRIBUTING.md).
 
 Everything below is read off the tree, not intended for it: the
 modules are `find src -name '*.lu'`, the arrows are the `use` lines,
-and no arrow here is a plan. Re-read at **ws29** (lobo#4's second
-item, whose first pass wrote this page at ws22 against v0.1.0); the
+and no arrow here is a plan. Re-read at **lobo#11** (lobo#4's second
+item, whose first pass wrote this page at `94af3b4` against v0.1.0); the
 sprint that moves a module or an arrow re-reads it again.
 
 ## The modules
@@ -20,41 +20,41 @@ imports; `budget` is the thirteenth and is reached through `serve`.
 
 | module | what it owns | landed |
 | --- | --- | --- |
-| `config/` | nginx.conf: lexer, parser, include graph, directive tables, the load-time lints, and `-T`'s provenance | ws01 |
-| `http/` | request/response types and the RFC 9112 MUST-checklist HTTP/1.1 parser | ws02 |
-| `serve/` | listeners, connection lifecycle, static serving, the per-connection step the poll loop drives | ws02 |
-| `proxy/` | upstream pools, `proxy_pass`, hop-by-hop header discipline | ws03 |
-| `shell/` | the CLI grammar, the text builders, the pid lifecycle, the control channel and the reload verbs | ws04 |
-| `tls/` | what travels on the fd: TLS records framed from buffers, ClientHello parse, the server flight as a state machine fed what arrives, a row's handshake or session as bytes (`std.x.tls` owns the schedule) | ws05, lobo#142 |
-| `conn/` | THE SEAM — a connection read/written/deadlined/closed without knowing whether bytes are in the clear or inside TLS 1.3 records; a TLS row's handshake step | ws05, lobo#142 |
-| `acme/` | the RFC 8555 client: DER writers, Ed25519 keys, PEM both ways, the atomic store, and the issuance flow | ws06 |
-| `dryrun/` | what a config would DO with a request — matched server, matched location with a why-it-lost trace, effective directives with provenance. Offline, no sockets, no fs | ws07 |
-| `obs/` | logging: the format compiler, the variable table, the oracle-pinned escapers, the JSON doors, bounded sinks | ws09 |
-| `metrics/` | the counter registry, the cardinality fence, the Prometheus text exposition. PURE: no io, fs, net or clock | ws12 |
-| `resolver/` | async upstream DNS: a stub client over TCP the one poll loop multiplexes, plus the TTL cache `resolver … valid=` names | ws13 |
-| `budget/` | the proc boundary D68's region cap needs — a budgeted request's regioned work runs inside `spawn proc` here, and the join maps the exit reason for `serve` | ws13 |
+| `config/` | nginx.conf: lexer, parser, include graph, directive tables, the load-time lints, and `-T`'s provenance | `874a1f6` |
+| `http/` | request/response types and the RFC 9112 MUST-checklist HTTP/1.1 parser | `003f3cc` |
+| `serve/` | listeners, connection lifecycle, static serving, the per-connection step the poll loop drives | `003f3cc` |
+| `proxy/` | upstream pools, `proxy_pass`, hop-by-hop header discipline | `2d71d0e` |
+| `shell/` | the CLI grammar, the text builders, the pid lifecycle, the control channel and the reload verbs | `327130e` |
+| `tls/` | what travels on the fd: TLS records framed from buffers, ClientHello parse, the server flight as a state machine fed what arrives, a row's handshake or session as bytes (`std.x.tls` owns the schedule) | `fa4f42d`, lobo#142 |
+| `conn/` | THE SEAM — a connection read/written/deadlined/closed without knowing whether bytes are in the clear or inside TLS 1.3 records; a TLS row's handshake step | `fa4f42d`, lobo#142 |
+| `acme/` | the RFC 8555 client: DER writers, Ed25519 keys, PEM both ways, the atomic store, and the issuance flow | `8fa6be6` |
+| `dryrun/` | what a config would DO with a request — matched server, matched location with a why-it-lost trace, effective directives with provenance. Offline, no sockets, no fs | `6ec1806` |
+| `obs/` | logging: the format compiler, the variable table, the oracle-pinned escapers, the JSON doors, bounded sinks | `f283537` |
+| `metrics/` | the counter registry, the cardinality fence, the Prometheus text exposition. PURE: no io, fs, net or clock | `e6c3920` |
+| `resolver/` | async upstream DNS: a stub client over TCP the one poll loop multiplexes, plus the TTL cache `resolver … valid=` names | `121a93c` |
+| `budget/` | the proc boundary the region cap needs — a budgeted request's regioned work runs inside `spawn proc` here, and the join maps the exit reason for `serve` | `ffd2288` |
 
 `src/main.lu` is not thin. It is the largest single file in the tree
 (~3,700 lines, against `serve/serve.lu`'s ~2,650 and
 `proxy/proxy.lu`'s ~2,000) because it owns the things that cannot
 live in a module: the ONE poll loop that multiplexes the http
 listener, the control channel, the signal forwarder's pipe and every
-open connection; the per-generation drain bookkeeping ws08 made
+open connection; the per-generation drain bookkeeping `cbf52e7` made
 watchable; the prefork master and its per-worker control endpoints
-(ws16/ws17, D73 — D7 kept inside every process); and the two-phase
+(the many-hands work — D7 kept inside every process); and the two-phase
 `/metrics` render. The CLI grammar it dispatches over is `shell/`'s.
 
-D7 in one sentence, as ws29 (lobo#8) left it: the serving loop is
+D7 in one sentence, as lobo#11 (lobo#8) left it: the serving loop is
 spawn-free, and the ONE proc beside it is `sig_forwarder`, parked in
 `os_signal_wait` for the process's life so that a signal is
 READINESS on a socket the loop already waits on rather than something
 the loop has to go and ask about. It holds two ints and a socket and
 touches no server state.
 
-ws49 (lobo#46) adds the second sentence: a large plaintext body
+lobo#56 (lobo#46) adds the second sentence: a large plaintext body
 (over 64 KiB) leaves in a STREAM beside the loop — `budget.stream_open`
 spawns one proc that writes the chunks and then reports one line down a
-second loopback self-pipe whose read end is in the same wait set. Until ws49 the body was written inside the
+second loopback self-pipe whose read end is in the same wait set. Until lobo#56 the body was written inside the
 step, so a slow client held the whole loop while its download started
 (3 to 8 s on a 64 KB/s client of a 1.3 MB file; until the write budget
 on a client that stopped reading). wolf leaves no spawn-free way to
@@ -70,23 +70,23 @@ measured at 0.2.29), so the loop counts its streams against
 `stream_room` and past it writes a budgeted small body without its
 capped proc rather than wait in that proc's join; a stream past it
 still leaves the loop. The room was `cpus / 2 - 2` at the 0.2.22 pin
-(ws49, wolf-lang#570); at 0.2.24, which fixed the pool's retire rule,
+(wolf-lang#570); at 0.2.24, which fixed the pool's retire rule,
 it became `3·max(cpus, 2) - 2` against a measured `4·max(cpus, 2) - 2`
-(ws51, `tests/serve/stream_cap_e2e.lu`), and past `4·max(cpus, 2) - 1`
-streams a new one's body waited for a worker. wolf 0.2.29 (s231,
+(lobo#59, `tests/serve/stream_cap_e2e.lu`), and past `4·max(cpus, 2) - 1`
+streams a new one's body waited for a worker. wolf 0.2.29 (wolf-lang#716,
 wolf-lang#713) grows the pool a worker per parked task, so that last
-limit is gone (ws63, `tests/serve/parked_downloads_e2e.lu`: red built
+limit is gone (lobo#83, `tests/serve/parked_downloads_e2e.lu`: red built
 with 0.2.28, green with 0.2.29); the room stays as lobo's own margin,
 for the host that refuses the runtime another thread. What bounds the
-streams now is `worker_connections`, applied since ws64 (lobo#84),
+streams now is `worker_connections`, applied since lobo#86 (lobo#84),
 and behind it the host: two descriptors and two threads each (README,
 Limits).
 
-ws67 (lobo#81) adds the third: a proxied EXCHANGE leaves the loop too.
+lobo#98 (lobo#81) adds the third: a proxied EXCHANGE leaves the loop too.
 Through 0.1.4 `proxy.run` ran inside the step, so an upstream that
 accepted and never answered held the whole process for
-`proxy_read_timeout` (ws61: 48 of 49 static GETs timed out beside it;
-ws67: 0 of 250, and the process still running 15 s after `-s stop`).
+`proxy_read_timeout` (lobo#77: 48 of 49 static GETs timed out beside it;
+0 of 250, and the process still running 15 s after `-s stop`).
 The exchange is connect, write, read and relay under deadlines, with
 peer failover and an https leg whose handshake is several blocking
 reads, so the loop does not multiplex it (the resolver's shape, which
@@ -95,7 +95,7 @@ and would still write the relay inside the loop): the step PREPARES it
 (`proxy.prepare`: the plan's refusals, the trust anchors, the peers
 through the resolver, the upstream request per peer) and hands its job
 back as text, and the loop gives it to a proc of its EXCHANGE POOL
-(ws69, lobo#100: `proxy.job_loop`, an idle proc, else a new one; ws67
+(lobo#107, lobo#100: `proxy.job_loop`, an idle proc, else a new one; lobo#98
 started one proc per exchange, and the socket, the spawn and the task's
 end were half the proxied throughput with one client in turn). Nothing
 a loop region owns may cross into a proc that outlives its spawner
@@ -122,18 +122,18 @@ limit first and holds lobo to it. A proxied
 request counts two connections against `worker_connections` while its
 exchange is out (nginx's count). `spawn proc proxy.job_loop(…)` does
 not compile at this pin (wolf-lang#655), so main spawns a one-line
-trampoline. ws68 (lobo#99): while an exchange waits on its upstream —
-the head, a length- or close-delimited body, and since ws69 (lobo#104)
+trampoline. lobo#103 (lobo#99): while an exchange waits on its upstream —
+the head, a length- or close-delimited body, and since lobo#107 (lobo#104)
 the https leg's first flight and each record — it waits with
 `net_wait` over the upstream AND its client (the loop has the client's
 row out of its wait set, so the proc is its only reader), and a client
 that closes or half-closes ends the exchange at once (499, the upstream
 closed), as nginx's `proxy_ignore_client_abort off`; bytes from the
 client meanwhile, a pipelined request, stop the watch and go back with
-the account (ws69), and the loop answers them next. A std.x.tls.client
+the account, and the loop answers them next. A std.x.tls.client
 read that meets a post-handshake message waits for the next record
 inside std, unwatched. Every such wait has the proc's job socket in its
-set too (ws69): `net_wait` is a poll, which a kill cannot reach, so a
+set too: `net_wait` is a poll, which a kill cannot reach, so a
 drain past `worker_shutdown_timeout` stops an exchange with one byte
 there (the upstream closed, nothing written, the client closed by the
 loop), and kills the proc as it kills a stream only when the byte has
@@ -208,15 +208,15 @@ runtime made it at the first call that parked, and asserted on the
 descriptors it asked for. The loop itself never parks (`net_wait` is a
 poll), so lobo's first park was the first stream's first write to a
 slow client, whenever that came; one that came with the process at its
-descriptor limit ended the process (lobo#90). ws64 parked once, for a
-millisecond, on its own pipe before serving. From wolf 0.2.31 (s239,
+descriptor limit ended the process (lobo#90). lobo#86 parked once, for a
+millisecond, on its own pipe before serving. From wolf 0.2.31 (wolf-lang#760,
 `[os.net.reactor]`) the runtime makes the set, and the signal hub,
 before `main` in a program that reaches a park; a host that refuses
 either ends the program before any line of lobo runs, with one line on
-stderr and exit 71. ws66 retired the park (lobo#92;
+stderr and exit 71. lobo#93 retired the park (lobo#92;
 `tests/serve/park_at_limit_e2e.lu`, `tests/shell/start_at_limit_e2e.lu`).
 
-ws56 adds two more. The LOOP starts each stream and keeps its proc
+lobo#70 adds two more. The LOOP starts each stream and keeps its proc
 and its file in a slot (lobo#62): a stream parked in a write to a slow
 client can be ended only by a kill — a write budget armed afterwards
 rules the next write, not the parked one — and a killed proc runs no
@@ -224,12 +224,12 @@ further code, so the file is the loop's to close; each stream's line
 carries an id the loop minted, so a late line is never read as
 another stream's. And the ACME renewal daemon is a proc beside the
 loop too (lobo#65, `acme.daemon_start`): every CA transaction blocks
-its caller up to its deadline (5 s plain, 15 s TLS), and until ws56
+its caller up to its deadline (5 s plain, 15 s TLS), and until lobo#70
 the loop was that caller. The daemon owns the issuance flow and
 reports `acme issued` / `acme failed <why>` down the stream pipe; it
 exists only under `cert auto` and takes one place in `stream_room`.
 
-ws57 (lobo#66) gives the loop its memory discipline. Through ws56
+lobo#71 (lobo#66) gives the loop its memory discipline. Through lobo#70
 everything the loop built landed in a region that lives as long as
 the process and was never freed. Now there are four lifetimes, all in
 `serve_main`: `life`, a region made once, where a call that must grow
@@ -250,7 +250,7 @@ from inside a region into a table that outlives it is E1010.
 `docs/BUDGET.md` lists what may still grow and what bounds each;
 `tools/lobo-membudget` holds the result as three hard rows.
 
-ws58 (lobo#67) puts a second table in `memo`: the FILE MEMO. A static
+lobo#73 (lobo#67) puts a second table in `memo`: the FILE MEMO. A static
 file cost four file calls a request (open, fstat, read, close); a
 small file's bytes are now kept beside the identity `fs_stat` answered
 for its path, and a request for a kept file makes one call, a stat by
@@ -274,7 +274,7 @@ whose times the kernel moves late), are the block comment over
 states and `tests/serve/file_memo_e2e.lu` seven ways a file changes
 between two requests, on both tiers, beside the oracle.
 
-ws57 (lobo#69) also gives the renewal daemon ONE owner: the single
+lobo#71 (lobo#69) also gives the renewal daemon ONE owner: the single
 process, or hand 1 under `worker_processes N`. The other hands serve
 the http-01 challenge as before and take a new certificate up from
 the store, whose chain they look at once a second.
@@ -300,14 +300,14 @@ Six modules call no other lobo module: `acme`, `budget`, `config`,
 `metrics`, `obs` and `resolver`. `config` is the one of those every
 layer above reads.
 
-Two arrows the ws00 map predicted and the tree does not have. `proxy`
+Two arrows the `830eb55` map predicted and the tree does not have. `proxy`
 does not call `obs`: it is not "called by everyone", it is called by
 `main` and `serve`. And `serve` does not call `tls`; it calls `conn`,
 which is the seam holding. `serve → {http, proxy, obs, resolver}` from
 the old page is right as far as it goes and short by `budget`, `config`,
 `conn` and `metrics`.
 
-`metrics` stays two-phase for the reason the ws00 page gave, and that
+`metrics` stays two-phase for the reason the `830eb55` page gave, and that
 reason survives the re-read: `serve` calls `metrics` only for the two
 endpoint PATH constants, never for a number — the exposition cannot
 reach into a serving module and a serving module cannot render one.
@@ -331,7 +331,7 @@ do.
 | [directives.md](directives.md) | the config surface, generated |
 | [DRYRUN.md](DRYRUN.md) · [DIFFERENTIAL.md](DIFFERENTIAL.md) | what lobo promises against nginx |
 | [PARITY.md](PARITY.md) · [PROFILE.md](PROFILE.md) | the performance pair: PARITY sets the bar, PROFILE says what stands in the way |
-| [REPLAY.md](REPLAY.md) | a concurrency schedule replayed from an artifact (ws11) |
+| [REPLAY.md](REPLAY.md) | a concurrency schedule replayed from an artifact |
 | [GETTING-STARTED.md](GETTING-STARTED.md) | the learner path against an unpacked release archive |
 
 Three of those pages are GENERATED and are never hand-edited —
@@ -360,13 +360,13 @@ tests/differential/  the pinned-nginx differential (docs/DIFFERENTIAL.md)
 tests/config-corpus/ forty nginx.confs, 32 of them real (INDEX.md: the
                      source, licence and verdict of each, and the
                      blocked-directive table)
-tests/cve-corpus/    the historical-CVE corpus ws02 declared
+tests/cve-corpus/    the historical-CVE corpus
 tools/               the gauntlet and thirty-odd single-purpose tools
                      beside it (sh + jq; the tests themselves are wolf)
 ```
 
 Every test is loopback-only, port 0 (or OS-chosen), deadline on every
 read, and writes its scratch under `target/` — the repo root is not a
-scratch directory, and since ws29 (lobo#2) the gauntlet's census step
+scratch directory, and since lobo#11 (lobo#2) the gauntlet's census step
 fails RED, by name, on a run that leaves a file in the tree.
 The gauntlet (`tools/lobo-gauntlet`) is green before any commit.

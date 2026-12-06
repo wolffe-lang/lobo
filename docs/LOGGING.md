@@ -1,4 +1,4 @@
-# Logs that parse (ws09)
+# Logs that parse
 
 The charter lists "Structured logs" as a *finally* item, and the compat
 contract says an nginx.conf's `log_format`/`access_log` directives
@@ -82,19 +82,19 @@ names without the `$`.
 
 Error line (`error_log ... <level> format=json`): `schema`,
 `time_iso8601`, `level`, then either the DECODED EVENT, a message
-whose first word is a ws08 vocabulary name and whose `k=v` fields
+whose first word is a `cbf52e7` vocabulary name and whose `k=v` fields
 become typed members (`{"schema":1,...,"level":"notice",
 "event":"generation-retired","gen":1,"drained":2,"aborted":0,
 "age-ms":1840,"seq":8}`, the FROZEN field keys, verbatim), or the
 whole message as `"msg"` (the ACME prose lines ride that way).
-`seq` (ws11) is the vocabulary event's emission ordinal, stamped at
+`seq` is the vocabulary event's emission ordinal, stamped at
 the seam and typed by the same generic decode; docs/DRAIN.md's
 vocabulary section covers it. `schema` bumps only on a breaking
 shape change.
 
 ## The writer discipline (D7-shaped; the contract's delta)
 
-The ws09 contract predates wsm-era D7 (ONE spawn-free poll loop: no
+The `f283537` contract predates wsm-era D7 (ONE spawn-free poll loop: no
 writer task, no channel). What lobo does instead:
 
 - Emit never blocks and never touches the fs. A served request
@@ -114,7 +114,7 @@ writer task, no channel). What lobo does instead:
   (stderr + error_log), naming the output, the window count and the
   running total. An UNWRITABLE path drops-and-counts the same way,
   bounded memory, serving unharmed (`tests/obs/log_e2e_json.lu`).
-- `reopen` (the ws04 verb) flushes and closes every output's fd;
+- `reopen` (the `327130e` verb) flushes and closes every output's fd;
   the next flush reopens at the configured path, so external
   logrotate works as it does against nginx. No self-rotation
   (`max_size` is a named post-v1 row, as the contract rules).
@@ -122,7 +122,7 @@ writer task, no channel). What lobo does instead:
   sink before the pid file is removed, so the last request of a quit
   run is in the log (`tests/obs/log_e2e_*.lu` pin it).
 
-## Event levels (the ws08 vocabulary's level column)
+## Event levels (the `cbf52e7` vocabulary's level column)
 
 docs/DRAIN.md has the level column beside the frozen vocabulary:
 every drain event and the serving/arming notices log at `notice`;
@@ -131,15 +131,15 @@ failure, TLS-config-keep and cert-load failures at `error`; startup
 refusals at `emerg` (stderr; they precede the sinks). `error_log`'s
 ladder is nginx's (`debug info notice warn error crit alert emerg`,
 default `error`); an event logs to the file when its level is at or
-above the configured one. STDERR KEEPS EVERY LINE as before ws09:
-the ws02 seam the rig and the signal witness read is unchanged, and
+above the configured one. STDERR KEEPS EVERY LINE as before `f283537`:
+the `003f3cc` seam the rig and the signal witness read is unchanged, and
 the error_log file is a level-gated mirror.
 
-### At the limits (ws64, lobo#84)
+### At the limits (lobo#84)
 
 Four lines a process writes at `worker_connections` and out of
 descriptors. Each is nginx's, body and level, measured on the pinned
-oracle (notes/ws64-contract.md §2) and held beside it in
+oracle (lobo#86) and held beside it in
 `tools/lobo-shell`:
 
 | level | line | when | how often |
@@ -180,13 +180,13 @@ prints nothing); lobo's stderr carries every line whatever the level,
 as for every other line, and its `error_log` file is gated the same
 way nginx's is.
 
-## Named deltas (routed to the wsc03 closeout)
+## Named deltas
 
 - Clocks are UTC (`+0000` / `+00:00`): wolf has no timezone
   surface, and a zone-independent log is the better door anyway.
   logdiff normalizes timestamps; the SHAPE matches the oracle.
 - Error lines carry no `pid#tid:`. wolf has `os_pid` since 0.2.29
-  (the pid file is written with it, ws63) and no thread id; half the
+  (the pid file is written with it, lobo#83) and no thread id; half the
   pair is not printed, and lobo does not fake the other half.
 - `$remote_addr` is 127.0.0.1: no peer-address builtin, and the
   loopback-only law makes it truthful today; the row lifts with the
@@ -200,7 +200,7 @@ way nginx's is.
   rendered yet, so a line does not say which of the two it was.
 - Reload: lobo's one process logs through the LIVE generation's
   outputs (nginx's old workers keep old-config logs).
-- `worker=N` (ws16): under `worker_processes N` every line a hand
+- `worker=N`: under `worker_processes N` every line a hand
   writes to the error log ends in that trailing field (a number
   member in the JSON door; the k=v decode is unchanged). nginx's
   error lines carry `pid#tid:` instead, which lobo does not print (a
@@ -216,8 +216,8 @@ way nginx's is.
   precision, the three decimals nginx prints: from the clock read
   after the wait that brought the request's first bytes, to the
   response's end — for a proxied request, the clock its exchange read
-  when it ended, the reply written or the client's close seen (ws69,
-  lobo#105; through ws68 both ends were the loop's pass clock, read
+  when it ended, the reply written or the client's close seen (lobo#107,
+  lobo#105; through lobo#103 both ends were the loop's pass clock, read
   before its wait, so a request on an idle keepalive connection logged
   up to 0.250 where nginx logs 0.000).
 - `access_log ... gzip=`/`if=` are named post-v1 refusals at -t.

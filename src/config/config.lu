@@ -1,24 +1,24 @@
 //! member: true
 //! config — nginx.conf loading: lexer, parser, include graph,
 //! directive tables, footgun lints, and the -t/-T shell behavior.
-//! ws01's territory, implemented against the PINNED oracle
+//! `874a1f6`'s territory, implemented against the PINNED oracle
 //! (tests/differential/NGINX-PIN; the probe battery is cited
 //! per-rule across this module's files). The model is immutable
-//! after parse: hot reload (ws04) builds a NEW Conf and swaps —
+//! after parse: hot reload builds a NEW Conf and swaps —
 //! nothing in this surface mutates one.
 
-/// This module's interface version. Bumped by ws01 with the first
-/// real surface (the ws00 stub was 0.0.1). Total; never traps.
+/// This module's interface version. Bumped by `874a1f6` with the first
+/// real surface (the `830eb55` stub was 0.0.1). Total; never traps.
 #[allow(w0314)]
 pub fn version() -> str {
     "0.1.0"
 }
 
 /// The first `named_error` row a parsed config carries, as the refusal
-/// `-t` prints (after `[emerg] `), or "" when it carries none. ws41:
+/// `-t` prints (after `[emerg] `), or "" when it carries none. lobo#40:
 /// the SERVING entries (`serve`, the master, a reload) refuse on it
-/// too — before ws41 only `-t` did, so a directive with a
-/// `named_error` row (`deny`, which had no row until ws41) loaded and
+/// too — before lobo#40 only `-t` did, so a directive with a
+/// `named_error` row (`deny`, which had no row until lobo#40) loaded and
 /// was silently ignored by a running server. Total.
 pub fn delta_refusal(c: Conf) -> str {
     if delta_count(c) == 0 {
@@ -31,14 +31,14 @@ pub fn delta_refusal(c: Conf) -> str {
 /// The -t/-T verb: parse + table-check + lint, in nginx's shell
 /// shape (probe p01/p57: two `nginx: ...` lines on stderr, exit 0;
 /// `[emerg]` + `test failed`, exit 1 — lobo prints the same shapes
-/// under its own name, deltas recorded in the ws01 status file).
+/// under its own name, deltas recorded in the `874a1f6` status file).
 /// `dump` prints the effective config with provenance on stdout
 /// (lobo's -T: per-directive `# from file:line`, chain on included
 /// hops — nginx dumps raw files instead; deliberate delta,
 /// finally-list #4). Lints render as `[warn]` lines after any error,
 /// before the verdict; they never change the exit code. Returns the
 /// process exit code (0 ok / 1 failed, the oracle's contract).
-/// ws54 (lobo#49): `quiet` is `-q` — nginx's "suppress non-error
+/// lobo#63 (lobo#49): `quiet` is `-q` — nginx's "suppress non-error
 /// messages during configuration testing", measured on the oracle: the
 /// two success lines go and NOTHING else does (an `[emerg]`, the
 /// `test failed` line and every `[warn]` still print; exit codes do
@@ -61,14 +61,14 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
         eprint("lobo: [emerg] {delta_refusal(c)}")
         verdict = 1
     }
-    // ws41: the `user` half — nginx warns about it while parsing, so
+    // The `user` half — nginx warns about it while parsing, so
     // its line comes first; refused by name when lobo would stay root
     if verdict == 0 && !user_gate(c) {
         verdict = 1
     }
-    // ws05: the ssl half of -t — certificates load, pairs MATCH
+    // The ssl half of -t — certificates load, pairs MATCH
     // (public-key comparison), leaf-first order holds, and an alg
-    // outside the sc22 ladder is a NAMED refusal. Warns (protocol/
+    // outside the TLS ladder is a NAMED refusal. Warns (protocol/
     // cipher deltas) print in nginx's [warn] stream and never change
     // the exit code.
     var sslw = ""
@@ -84,7 +84,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             verdict = 1
         }
     }
-    // ws06: the cert-auto half of -t — the pure shape checks (names,
+    // The cert-auto half of -t — the pure shape checks (names,
     // listeners, the CA this pin can dial) and the store write-probe
     // (the contract's write-access rule; nginx -t opens its logs, lobo
     // probes its store). One named [emerg], first failure wins.
@@ -98,7 +98,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             verdict = 1
         }
     }
-    // ws09: the log half of -t — log_format names/escapes/variables,
+    // The log half of -t — log_format names/escapes/variables,
     // access_log parameters, the error_log level ladder. One named
     // [emerg], first failure wins (oracle-shaped where the oracle has
     // a spelling; lobo-named for the class-C variable refusals).
@@ -109,7 +109,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             verdict = 1
         }
     }
-    // ws10: the fence-and-budget half of -t — every size directive's
+    // The fence-and-budget half of -t — every size directive's
     // value parses (oracle-shaped spellings, probed). One named
     // [emerg], first failure wins.
     if verdict == 0 {
@@ -119,7 +119,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             verdict = 1
         }
     }
-    // ws12: the metrics half of -t — the endpoint switch is on|off,
+    // The metrics half of -t — the endpoint switch is on|off,
     // wherever it appears. One named [emerg], first failure wins.
     if verdict == 0 {
         let xerr = metrics_check(c)
@@ -128,7 +128,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             verdict = 1
         }
     }
-    // ws13: the resolver half of -t — `resolver` names an address and
+    // The resolver half of -t — `resolver` names an address and
     // takes nginx's parameters (valid=, ipv4=, ipv6=; the two lobo
     // cannot honour refuse by name), `resolver_timeout` parses as a
     // time. One named [emerg], first failure wins.
@@ -139,7 +139,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             verdict = 1
         }
     }
-    // ws15: the control half of -t — the endpoint's optional auth arm
+    // The control half of -t — the endpoint's optional auth arm
     // is spelled `token <file>` and nothing else. One named [emerg],
     // first failure wins.
     if verdict == 0 {
@@ -149,7 +149,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             verdict = 1
         }
     }
-    // ws16: the worker half of -t — `worker_processes` is `auto` or a
+    // The worker half of -t — `worker_processes` is `auto` or a
     // number, the oracle's own diagnostic otherwise. One named
     // [emerg], first failure wins.
     if verdict == 0 {
@@ -159,7 +159,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             verdict = 1
         }
     }
-    // ws64 (lobo#84): the `worker_connections` half of -t — nginx's
+    // lobo#86 (lobo#84): the `worker_connections` half of -t — nginx's
     // number, at most once, more than the listening sockets; the
     // oracle's three diagnostics otherwise
     if verdict == 0 {
@@ -169,7 +169,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             verdict = 1
         }
     }
-    // ws41: the `max_ranges` half of -t — nginx's number, the oracle's
+    // The `max_ranges` half of -t — nginx's number, the oracle's
     // diagnostic otherwise
     if verdict == 0 {
         let rgerr = ranges_check(c)
@@ -178,7 +178,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             verdict = 1
         }
     }
-    // wsm04: the upstream-TLS half of -t — an https proxy_pass names
+    // The upstream-TLS half of -t — an https proxy_pass names
     // its trust anchors (the client verifies always) and the file
     // loads. One named [emerg], first failure wins.
     if verdict == 0 {
@@ -197,7 +197,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             eprint("lobo: [warn] {line}")
         }
     }
-    // ws62 (px25's finding (a)): every server block serves now; what
+    // lobo#80 (finding (a)): every server block serves now; what
     // lobo still reads from the first one only, and a server_name it
     // never matches, are named here (config/vhost.lu)
     if ok(c) {
@@ -211,7 +211,7 @@ pub fn check(prefix: str, conf_rel: str, dump: bool, quiet: bool) -> int {
             eprint("lobo: [warn] {line}")
         }
     }
-    // ws64 (lobo#84): nginx's start warning, at -t as nginx prints it
+    // lobo#86 (lobo#84): nginx's start warning, at -t as nginx prints it
     // there — more worker_connections than this process may have
     // descriptors
     if verdict == 0 {

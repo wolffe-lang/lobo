@@ -62,12 +62,12 @@ def main():
     # Inside the checkout: all processes and files belong to this witness.
     target = Path("target")
     target.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="ws72-nginx-", dir=target) as scratch:
+    with tempfile.TemporaryDirectory(prefix="lobo-nginx-", dir=target) as scratch:
         d = Path(scratch).resolve()
         binary = d / "nginx"
         shutil.copy2(oracle, binary)
         (d / "html").mkdir()
-        (d / "html/index.html").write_text("ws72-old-image\n")
+        (d / "html/index.html").write_text("old-image\n")
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -83,7 +83,7 @@ def main():
             try:
                 old_workers = poll(lambda: children(master.pid) if len(children(master.pid)) == 2 else None,
                                    "two nginx workers")
-                poll(lambda: b"ws72-old-image" in get(port), "initial nginx service")
+                poll(lambda: b"old-image" in get(port), "initial nginx service")
                 old_image = identity(f"/proc/{master.pid}/exe")
                 replacement = d / "nginx.new"
                 shutil.copy2(binary, replacement)
@@ -108,7 +108,7 @@ def main():
                 expected = new_image if args.expect_reexec else old_image
                 assert replacement_image == expected, "nginx replacement image (opposite expectation is the plant)"
                 assert all(identity(f"/proc/{pid}/exe") == old_image for pid in workers)
-                assert b"ws72-old-image" in get(port), "nginx survivor/replacement still serves"
+                assert b"old-image" in get(port), "nginx survivor/replacement still serves"
                 print("GREEN nginx: two workers; replacement forks the old image, none execs the new path", flush=True)
                 print("DELTA binary identity: nginx replaces from its old master image; lobo refuses a changed path", flush=True)
             finally:

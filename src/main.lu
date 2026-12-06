@@ -1,30 +1,30 @@
 //! lobo — a production web server in wolf. Entry file:
 //! the operator shell. The CLI grammar, the text builders, the pid
 //! lifecycle, the control channel and the reload verbs are shell/'s
-//! (ws04); main is the thin dispatch over them plus the acting paths
+//!; main is the thin dispatch over them plus the acting paths
 //! (the drain-aware serve loop, signal-send, and `status`) that wire
 //! net/fs to the model and own the per-generation drain bookkeeping
-//! (ws08).
+//!.
 //!
 //! `main`'s legal shapes are E0414's: no parameters — arguments come
 //! through `env_args`, which drops argv[0].
 //!
-//! The signal split (ws04 §3, FLIPPED at wsm01). The s115 pin carries
-//! s114's signal RECEPTION (wolf-lang #126): the server listens for
+//! The signal split (`327130e` §3, FLIPPED at `cd8f865`). The pin carries
+//! the compiler's signal RECEPTION (wolf-lang #126): the server listens for
 //! real SIGHUP/SIGTERM/SIGQUIT (the RELOAD/TERMINATE/QUIT meanings)
 //! and each received meaning feeds the SAME verb dispatch the control
-//! channel drives — the one-layer design ws04 built for exactly this
+//! channel drives — the one-layer design `327130e` built for exactly this
 //! flip. The control channel STAYS
 //! (the door that answers, and the Windows reload story — [os.signal.
 //! platform] names RELOAD/UPGRADE as having no Windows analog). The
-//! SEND side landed with wolf 0.2.29 (ws63): the pid file holds
+//! SEND side landed with wolf 0.2.29: the pid file holds
 //! `os_pid()`, `-s` with no `control` directive is `os_signal_send`
 //! to it, USER (`SIGUSR1`) is `reopen`, and every meaning is
 //! `std.signal`'s name — no bit is written in this tree.
-//! Signal delivery is Linux+macOS at the wsm03 pin (s114/s59; other
+//! Signal delivery is Linux+macOS at the `eeb8d7a` pin (other
 //! hosts follow the ports); where the listen refuses, the server says
 //! so and runs control-channel-only — a named gap, never a fake.
-//! ws14, against s60b's landed windows table: there the listen
+//! `c2b9655`, against wolf-lang#218's landed windows table: there the listen
 //! SUCCEEDS (a console handler), CTRL_C/CTRL_CLOSE deliver terminate
 //! and CTRL_BREAK quit, and RELOAD never arrives from outside — so
 //! the startup notice below names the meanings, not unix signal
@@ -32,21 +32,21 @@
 //! is the control channel's, or nothing (the language has no
 //! platform query, so the sentence is documented, not detected).
 //!
-//! The serving LOOP stays spawn-free (D7, ws04's shape): ONE poll loop
+//! The serving LOOP stays spawn-free (D7, `327130e`'s shape): ONE poll loop
 //! multiplexes the http listener, the control channel, the signal
 //! forwarder's pipe, and every open connection, each stepped a slice
 //! at a time under a short deadline (serve.conn_step) so no single
-//! connection blocks the loop. Since ws29 there is exactly ONE proc
+//! connection blocks the loop. Since lobo#11 there is exactly ONE proc
 //! beside it — `sig_forwarder`, parked in `os_signal_wait` for the
 //! process's life, holding two ints and a socket and touching no
-//! server state — which is the whole of D7's amendment. ws49
+//! server state — which is the whole of D7's amendment. lobo#56
 //! (lobo#46) adds the second: a large plaintext body leaves in a
 //! STREAM beside the loop (`budget.stream_open`, one proc per
 //! download), because a body written inside the step held
 //! the whole loop while a slow client's download started, and wolf
 //! has no write readiness to step it with; the outcome comes back as
 //! one line down a second self-pipe in the same wait set, and the row
-//! is the stream's until then. ws16 (D73): with `worker_processes N` (N >= 2)
+//! is the stream's until then. `3a9462d` (many hands): with `worker_processes N` (N >= 2)
 //! that loop runs N times over, one os process each — a MASTER
 //! starts the hands through `os_spawn` and supervises them over
 //! per-worker control endpoints (`master_main` below); a hand is
@@ -54,26 +54,26 @@
 //! endpoint, every log line stamped `worker=N`, and a listener it
 //! RETRIES rather than dies for (the measured accept-distribution
 //! posture at this pin — docs/WORKERS.md). D7 is KEPT inside every
-//! process. Signals arrive by FORWARDER (ws29, lobo#8): one proc parks
+//! process. Signals arrive by FORWARDER (lobo#8): one proc parks
 //! in `os_signal_wait` and writes each meaning down a loopback
 //! self-pipe whose read end sits in the loop's own wait set, so a
 //! signal is READINESS like anything else and the loop pays nothing
-//! per pass for the ability to hear one. Through ws28 it was a
+//! per pass for the ability to hear one. Through lobo#10 it was a
 //! SELF-RAISE poll instead — raise the UPGRADE meaning as a probe and
 //! wait once, the runtime queue being FIFO so a real pending
 //! SIGHUP/TERM/QUIT came back before the probe and the probe bounded
 //! the wait — correct, and four syscalls (`kill` + `getpid` +
 //! `rt_sigreturn` + the runtime's self-pipe `write`) every
-//! `sig_poll_ms`: ~0.12 per request at N=4, MEASURED at ws27. That
-//! shape was ws08's only option — [os.signal.wait]'s intended parked
+//! `sig_poll_ms`: ~0.12 per request at N=4, MEASURED at lobo#9. That
+//! shape was `cbf52e7`'s only option — [os.signal.wait]'s intended parked
 //! forwarder was refused by the release tier under wolf-lang#136
-//! (s43's cluster partition follows CALL edges only, so a task-entry
+//! (the whole-program cluster partition follows CALL edges only, so a task-entry
 //! shim could land outside its spawner's object) — and this header
 //! promised the flip "the sprint after the fix enters the pin". #136
 //! is closed, the pin is v0.2.9, and this is that sprint. The only
 //! self-raise left in lobo is the ONE that retires the forwarder at
 //! shutdown.
-//! That is what makes the DRAIN WATCHABLE (ws08): a per-generation live
+//! That is what makes the DRAIN WATCHABLE: a per-generation live
 //! counter in the loop's own bookkeeping lets an operator see an old
 //! generation drain — via `lobo status` and log events — while a new one
 //! serves. A reloaded-away generation keeps its FROZEN model and its
@@ -97,7 +97,7 @@ use std.x.crypto.sha2
 use tls
 
 /// The no-argument banner: identity (the release stamp — shell's,
-/// ws19; wolf.pkg and it move in one commit) plus every module's
+/// `45820b7`; wolf.pkg and it move in one commit) plus every module's
 /// frozen interface version, which is also what keeps each stub
 /// import honestly used (E0305).
 fn banner() {
@@ -137,19 +137,19 @@ fn slot_line(have: str, done: bool) -> (bool, str) {
 }
 
 // ------------------------------------------------------------------
-// the generation table (ws08) — the drain you can watch. One row per
+// the generation table — the drain you can watch. One row per
 // LIVE generation (current + every still-draining old one), each
 // carrying its FROZEN model, its live-connection count, its state, and
 // the accounting a retirement reports. The counter is here, in the
 // poll loop's own bookkeeping — the loop is spawn-free and the signal
 // forwarder beside it touches none of this (D7 /
-// ws04). The table is a local List[GenRow]: a List of an IMPORTED
+// `327130e`). The table is a local List[GenRow]: a List of an IMPORTED
 // struct is refused in the checked tier, but a List of a LOCAL struct
 // is fine, so the row type lives here and shell formats it one field at
-// a time. Through ws56 rows were never mutated in place — every update
-// REBUILT the list (ws38, lobo#28: by taking it and moving its rows,
+// a time. Through lobo#70 rows were never mutated in place — every update
+// REBUILT the list (lobo#29, lobo#28: by taking it and moving its rows,
 // because a GenRow carries a whole config.Conf and a plain push copies
-// one). ws57 (lobo#66): a rebuilt list is memory the process never
+// one). lobo#71 (lobo#66): a rebuilt list is memory the process never
 // gets back, and the loop rebuilt this one on every accept, every
 // close and every pass. The counts and marks are now stored in place
 // (`gen_live_add`, `conn_closed`, `gen_note`, `gen_drain`: an index
@@ -162,12 +162,12 @@ fn slot_line(have: str, done: bool) -> (bool, str) {
 /// connections) or "draining" (a reloaded-away generation still holding
 /// connections). `loaded_ms` is when it was created, `since_ms` when it
 /// began draining (0 while current). `drained`/`aborted` accumulate its
-/// retirement accounting; `shash` is its content-hash id. ws10: `lim`
+/// retirement accounting; `shash` is its content-hash id. `206f5ab`: `lim`
 /// is the generation's FROZEN effective Limits (fence + budget resolve
 /// once at freeze, exactly like the model — a draining generation
 /// keeps serving under ITS numbers); `mem_hw` the high-water admitted
 /// bytes of any single request it served; `bud_hits` its budget-503
-/// count. ws12 adds `mem_rt_hw` — the high-water MEASURED region bytes
+/// count. `e6c3920` adds `mem_rt_hw` — the high-water MEASURED region bytes
 /// of any single request it served ([mem.region.account.1], the
 /// runtime's own ledger). Two high waters, deliberately: one is the
 /// meter's estimate, one is the machine's answer.
@@ -214,7 +214,7 @@ fn index_of(gens: List[GenRow], gen: int) -> int {
 /// The frozen model a connection tagged `gen` serves under — full
 /// fidelity, so a request arriving on a draining connection routes
 /// under the model it was accepted on (the frozen-model discipline,
-/// ws04). Falls back to the current row, then to an empty model, for a
+/// `327130e`). Falls back to the current row, then to an empty model, for a
 /// generation that cannot be found (never happens while it holds a
 /// connection — a generation retires only at zero). Total.
 fn conf_for(gens: List[GenRow], gen: int) -> config.Conf {
@@ -229,7 +229,7 @@ fn conf_for(gens: List[GenRow], gen: int) -> config.Conf {
 }
 
 /// The ROW `conf_for` would read, for a caller that only wants to LEND
-/// the Conf onward (ws37): `gens` is `read` here, so handing the value
+/// the Conf onward: `gens` is `read` here, so handing the value
 /// out of it is E1002 under wolf-lang#366's lend rule and the fix-it is
 /// `copy` — one deep copy of every list in the model, per call. A read
 /// ARGUMENT is lent, not moved, so `gens[conf_index(gens, g)].conf`
@@ -286,7 +286,7 @@ fn lim_for(gens: List[GenRow], gen: int) -> http.Limits {
 
 /// Whether one served request's budget outcome changes its
 /// generation's aggregates at all — the per-request hot path pays THIS
-/// comparison and nothing else (ws37: it used to be `note_request`'s
+/// comparison and nothing else (lobo#27: it used to be `note_request`'s
 /// own early return, which made the list a `take` the function never
 /// consumed (W1003) and whose fix-it was `copy gens` — a deep copy of
 /// every row's Conf, per request, under wolf-lang#366's lend rule).
@@ -301,7 +301,7 @@ fn note_needed(gens: List[GenRow], gen: int, hw: int, rt: int, hit: bool) -> boo
 
 /// Retire every DRAINING generation that has reached zero connections,
 /// in three parts the loop calls together when `gens_retirable` says
-/// there is one (ws57: one function did all three and rebuilt the
+/// there is one (lobo#71: one function did all three and rebuilt the
 /// table every pass; inside a pass's region the event must be built in
 /// the pass, and the table may only be rebuilt where it will live).
 /// This part emits `generation-retired` with each one's accounting.
@@ -322,7 +322,7 @@ fn retire_note(gens: List[GenRow], now: int, mut el: ELog) {
 }
 
 /// The second part: fold each retiring generation's accounting into
-/// the process-wide totals that outlive it (ws54, lobo#51: a finished
+/// the process-wide totals that outlive it (lobo#63, lobo#51: a finished
 /// drain's count stays scrapeable after its `gen` series leave). No
 /// allocation. Total.
 fn retire_count(gens: List[GenRow], mut ct: Counters) {
@@ -338,7 +338,7 @@ fn retire_count(gens: List[GenRow], mut ct: Counters) {
 }
 
 /// The third part: the table without the retiring generations. It
-/// takes the list and moves the rows it keeps (ws38). Total.
+/// takes the list and moves the rows it keeps. Total.
 fn retire_drop(take gens: List[GenRow]) -> List[GenRow] {
     var out = List[GenRow]()
     for g in gens {
@@ -398,7 +398,7 @@ fn start_reload(
         mem_hw: 0,
         mem_rt_hw: 0,
         bud_hits: 0,
-        // ws54 (lobo#50): the deadline this generation drains under is
+        // lobo#63 (lobo#50): the deadline this generation drains under is
         // ITS OWN config's, frozen here like the Limits — the oracle's
         // old worker keeps the value it was started with
         shut_ms: shell.shutdown_timeout_ms(newconf),
@@ -409,13 +409,13 @@ fn start_reload(
 /// Build the status stanza (contract §1): the generation table with
 /// per-generation live counts, ages, ids, and worker_shutdown_timeout
 /// remaining, plus the quit posture. `json` selects the versioned
-/// single-line JSON (ws07 convention, ws12 reuses it); otherwise the
+/// single-line JSON (`6ec1806` convention, `e6c3920` reuses it); otherwise the
 /// human, one-fact-per-line text. The read races the generation swap by
 /// design — a torn read across generations is acceptable and each
 /// count is monotone-correct per generation (documented in docs/). The
 /// snapshot is one pass over the table reference. Total.
 // ------------------------------------------------------------------
-// the counters (ws12) — the numbers the exposition serves
+// the counters — the numbers the exposition serves
 //
 // They live HERE, as plain ints in the poll loop's frame, and
 // src/metrics/metrics.lu's header carries the argument for why that is
@@ -423,7 +423,7 @@ fn start_reload(
 // spawn-free (D7), so there is exactly one mutator, and an increment
 // is `n = n + 1` on a local — zero allocation, zero synchronisation,
 // checked arithmetic. Per-task shards would aggregate one shard; an
-// atomic would take a fence no other thread can observe. When the D24
+// atomic would take a fence no other thread can observe. When the request
 // stepper gives lobo a second serving task, this struct is what moves.
 // The per-GENERATION numbers are not here: they live in GenRow, where
 // the drain accounting already keeps them, and the renderer reads them
@@ -537,7 +537,7 @@ fn status_class(code: int) -> str {
 /// Fold one finished access record into the counters: the status
 /// class, the byte totals, the duration observation, and — when the
 /// request was proxied — the upstream leg's class and time. Every
-/// write is a scalar add on a local. ws57: it takes the record's
+/// write is a scalar add on a local. lobo#71: it takes the record's
 /// NUMBERS, not the record — the loop calls it from inside a pass's
 /// region on the counters that outlive the pass, and a callee handed
 /// only scalars can keep nothing of the pass. Total (the histogram's
@@ -599,7 +599,7 @@ fn render_metrics(ct: Counters, gens: List[GenRow], events: int, worker: int) ->
     let now = time_unix_ms()
     var out = metrics.header("lobo_build_info")
     out = "{out}{metrics.sample1("lobo_build_info", "version", shell.version_token(), 1)}"
-    // ws16: WHICH process answered this scrape — 0 for the single
+    // WHICH process answered this scrape — 0 for the single
     // process, the hand's ordinal under a master. A scrape reaches one
     // hand at this pin (the one holding the listener); the master's
     // `status` is the sum (docs/WORKERS.md)
@@ -658,7 +658,7 @@ fn render_metrics(ct: Counters, gens: List[GenRow], events: int, worker: int) ->
         live_drained = live_drained + g.drained
         live_aborted = live_aborted + g.aborted
     }
-    // ws54 (lobo#51): the same accounting summed over EVERY generation
+    // lobo#63 (lobo#51): the same accounting summed over EVERY generation
     // that ever drained — the retired ones' totals plus the live rows
     // above — so the count a drain finished with is still here after
     // its generation (and its `gen` series) left the table
@@ -708,7 +708,7 @@ fn render_metrics(ct: Counters, gens: List[GenRow], events: int, worker: int) ->
     }
     out = "{out}{metrics.header("lobo_live_region_bytes")}"
     out = "{out}{metrics.sample0("lobo_live_region_bytes", live_region_bytes())}"
-    // ws13: the resolver — both series always present (a fixed
+    // The resolver — both series always present (a fixed
     // two-value label set; the reason lives in the log event)
     out = "{out}{metrics.header("lobo_upstream_resolutions_total")}"
     out = "{out}{metrics.sample1("lobo_upstream_resolutions_total", "result", "ok", ct.res_ok)}"
@@ -748,13 +748,13 @@ fn status_stanza(
 ) -> str {
     let now = time_unix_ms()
     let cur = current_gen(gens)
-    // ws12: the process-wide live-region total, read HERE — once per
+    // The process-wide live-region total, read HERE — once per
     // stanza, on the control path, never on the serve path
     // ([mem.region.account.2]). Its value is the runtime's, not an
     // estimate of lobo's.
     let live_bytes = live_region_bytes()
     if json {
-        // ws16: a hand's stanza carries `worker` and `listening` ahead
+        // A hand's stanza carries `worker` and `listening` ahead
         // of the generations (additive on schema 1); the single
         // process's is unchanged
         var s = if worker > 0 {
@@ -807,7 +807,7 @@ fn status_stanza(
 /// refuses to start if a live master already holds the pid file
 /// (stale-pid detection), writes the pid file (its content is the
 /// control endpoint at this pin), then runs the DRAIN-AWARE poll loop
-/// (ws08): one spawn-free loop multiplexes the http listener, the
+///: one spawn-free loop multiplexes the http listener, the
 /// control channel, and every open connection, keeping a per-generation
 /// live counter so an operator can WATCH an old generation drain while a
 /// new one serves. Returns 1 on a config error, a failed bind, or a
@@ -845,7 +845,7 @@ fn ssl_listen_addr(c: config.Conf) -> str {
 }
 
 // ------------------------------------------------------------------
-// the log sinks (ws09) — the entry owns the outputs: per-output
+// the log sinks — the entry owns the outputs: per-output
 // bounded sinks built from the frozen model, pumped once per poll
 // pass (emit never blocks; a pass does ONE bounded append per sink),
 // cycled by `reopen`, flushed on quit/stop. The rows are LOCAL
@@ -869,8 +869,8 @@ struct AccRow {
     a: obs.Access,
 }
 
-/// The error-log output (`have` false = stderr only, as before ws09).
-/// `seq` (ws11) is the vocabulary-event counter: the ordinal stamped
+/// The error-log output (`have` false = stderr only, as before `f283537`).
+/// `seq` is the vocabulary-event counter: the ordinal stamped
 /// onto every frozen-vocabulary event by `ev_event` — 1-based,
 /// monotone for the life of the process. It rides HERE (not the sink)
 /// so a reload's rebuilt outputs never reset it.
@@ -938,10 +938,10 @@ fn build_elog(c: config.Conf, prefix: str, seq: int, worker: int) -> ELog {
     }
 }
 
-/// The ws09 event seam: STDERR keeps every line exactly as before
-/// (the ws02 seam — the rig and the signal witness read it), and the
+/// The `f283537` event seam: STDERR keeps every line exactly as before
+/// (the `003f3cc` seam — the rig and the signal witness read it), and the
 /// configured error_log receives the level-gated copy in its door's
-/// shape (nginx text or JSON lines). ws16: a WORKER stamps every line
+/// shape (nginx text or JSON lines). `3a9462d`: a WORKER stamps every line
 /// with the trailing `worker=N` field here — one seam, vocabulary and
 /// prose alike, appended after everything (a vocabulary event's `seq`
 /// included), so every prefix pin still matches and N hands appending
@@ -961,7 +961,7 @@ fn ev_log(mut el: ELog, level: str, rawbody: str) {
     }
 }
 
-/// The ws11 vocabulary seam: a FROZEN-vocabulary event goes through
+/// The `783dda7` vocabulary seam: a FROZEN-vocabulary event goes through
 /// here, which stamps the next `seq` ordinal (shell.ev_seq — appended,
 /// nothing renamed) and emits through `ev_log` as ever. Prose notices
 /// keep calling `ev_log` directly and are never stamped: the seq
@@ -1009,13 +1009,13 @@ fn reopen_elog(el: ELog) -> ELog {
 }
 
 // ------------------------------------------------------------------
-// ws57 (lobo#66): what the serving loop keeps, and how.
+// lobo#71 (lobo#66): what the serving loop keeps, and how.
 //
-// Through ws56 the loop built everything in `serve_main`'s ambient
+// Through lobo#70 the loop built everything in `serve_main`'s ambient
 // region, which lives as long as the process: eight row lists rebuilt
 // every pass, every request's strings, every generation table a close
 // rebuilt. None of it was ever freed (2 KB a keepalive request, 10 KB a
-// connection, 4.3 KB an idle pass; docs/PROFILE.md, ws56's addendum).
+// connection, 4.3 KB an idle pass; docs/PROFILE.md, lobo#70's addendum).
 // Now a pass runs in `region pass` and a connection step in
 // `copy region step`, both freed at their closing brace, and what the
 // loop keeps from one pass to the next is stored IN PLACE, by index,
@@ -1146,7 +1146,7 @@ fn name_index(names: List[str], name: str) -> int {
     -1
 }
 
-/// Change `gen`'s live count by `delta`, in place (ws57: `bump_live`
+/// Change `gen`'s live count by `delta`, in place (lobo#71: `bump_live`
 /// rebuilt the table per accept). No allocation. Total.
 fn gen_live_add(mut gens: List[GenRow], gen: int, delta: int) {
     let i = index_of(gens, gen)
@@ -1155,7 +1155,7 @@ fn gen_live_add(mut gens: List[GenRow], gen: int, delta: int) {
     }
 }
 
-/// Account one closed connection on `gen`, in place (ws57:
+/// Account one closed connection on `gen`, in place (lobo#71:
 /// `on_conn_close` rebuilt the table per close): decrement its live
 /// count and, when the generation is DRAINING, tally it (`aborted` on
 /// a timeout force-close, else `drained`). Answers the live count left
@@ -1187,7 +1187,7 @@ fn conn_closed(mut gens: List[GenRow], gen: int, aborted: bool) -> int {
 }
 
 /// Fold one served request's budget outcome into its generation's
-/// aggregates, in place (ws57: `note_request` rebuilt the table):
+/// aggregates, in place (lobo#71: `note_request` rebuilt the table):
 /// raise the high-water marks, count a refusal. No allocation. Total.
 fn gen_note(mut gens: List[GenRow], gen: int, hw: int, rt: int, hit: bool) {
     let i = index_of(gens, gen)
@@ -1217,7 +1217,7 @@ fn gen_drain(mut gens: List[GenRow], gen: int, now: int) {
 
 /// Whether any DRAINING generation has reached zero connections — the
 /// test the loop makes every pass before it pays for `retire_zero`
-/// (ws57: the rebuild ran every pass, a table's worth of memory each
+/// (lobo#71: the rebuild ran every pass, a table's worth of memory each
 /// time). Pure and total.
 fn gens_retirable(gens: List[GenRow]) -> bool {
     var i: int = 0
@@ -1244,7 +1244,7 @@ struct Flushed {
 /// ONE bounded append (`obs.sink_flush`: opening lazily, dropping and
 /// counting the lines on an unwritable path), given the output's
 /// persistent scalars; `dropped` lines were already refused by the
-/// pass's own cap. ws57: an output's pending text is a pass's own and
+/// pass's own cap. lobo#71: an output's pending text is a pass's own and
 /// dies with the pass; what an output keeps between passes is these
 /// scalars, stored back by the caller. fs tier.
 fn sink_flush_lines(
@@ -1303,7 +1303,7 @@ fn level_lit(level: str) -> str {
     ""
 }
 
-/// ws62 (px25's finding (d)): the endpoint a reader derives from the
+/// lobo#80 (finding (d)): the endpoint a reader derives from the
 /// configuration when the pid file records none — the `control`
 /// address as configured, else the plaintext listen address (what a
 /// master with no control channel records as its identity). Total.
@@ -1317,7 +1317,7 @@ fn pid_derived(c: config.Conf) -> str {
 
 /// The running master's endpoint as a pid file at `pidp` and the
 /// configuration say it: the file's recorded endpoint (0.1.3's form,
-/// or ws62's second line), else the configuration's, resolved under
+/// or lobo#80's second line), else the configuration's, resolved under
 /// the prefix; "" when there is no file. Total.
 fn pid_endpoint_of(pidp: str, c: config.Conf, prefix: str) -> str {
     let raw = shell.pid_read(pidp) else |_| {
@@ -1330,7 +1330,7 @@ fn pid_endpoint_of(pidp: str, c: config.Conf, prefix: str) -> str {
 }
 
 /// The pid file notice's tail: the pid the file holds (`os_pid`,
-/// ws63). "" for a hand (it writes no pid file). Total.
+/// lobo#83). "" for a hand (it writes no pid file). Total.
 fn pid_note(worker: int, pid: int) -> str {
     if worker > 0 {
         return ""
@@ -1360,8 +1360,8 @@ fn serve_main(
         eprint("lobo: [emerg] configuration file {conf} test failed")
         return 1
     }
-    // ws41: a `named_error` row refuses the start as it refuses -t
-    // (before ws41 a running server ignored it), and `user` — a hand
+    // A `named_error` row refuses the start as it refuses -t
+    // (before lobo#40 a running server ignored it), and `user` — a hand
     // inherits its master's verdict, which the master printed once
     let dref = config.delta_refusal(c0)
     if !dref.is_empty() {
@@ -1372,7 +1372,7 @@ fn serve_main(
     if worker == 0 && !config.user_gate(c0) {
         return 1
     }
-    // ws67 (lobo#96), ws68: root with no `user` line — nginx's default
+    // lobo#98 (lobo#96), lobo#103: root with no `user` line — nginx's default
     // `user nobody nobody` is applied by a master (main), so a single
     // root process here is one that keeps root (a host that cannot drop,
     // or `cert auto`), and says so once
@@ -1382,7 +1382,7 @@ fn serve_main(
             eprint("lobo: [warn] {rn}")
         }
     }
-    // ws64 (lobo#84): `worker_connections` is applied, so a value the
+    // lobo#86 (lobo#84): `worker_connections` is applied, so a value the
     // oracle refuses refuses the start as it refuses -t; and nginx's
     // start warning when the process may not have that many
     // descriptors (a hand inherits its master's line)
@@ -1408,17 +1408,17 @@ fn serve_main(
         }
     }
     let wconn0 = config.worker_connections(c0)
-    // ws62 (px25's finding (a)): the named deltas of a many-server
+    // lobo#80 (finding (a)): the named deltas of a many-server
     // config, once, by the process that answers for the config
     if worker == 0 {
         for line in config.vhost_notes(c0).lines() {
             eprint("lobo: [warn] {line}")
         }
     }
-    // ws16: a HAND takes its control endpoint from the master's argv
+    // A HAND takes its control endpoint from the master's argv
     // (the config's `control` is the master's) and never touches the
     // pid file (the master's rendezvous)
-    // ws49 (lobo#54): a relative `unix:` control path lives under the
+    // lobo#56 (lobo#54): a relative `unix:` control path lives under the
     // prefix, as `pid` does — never the folder lobo was started from
     let ctrl = if worker > 0 { wctrl } else { shell.control_endpoint(c0, prefix) }
     let pidp = shell.pid_path(c0, prefix)
@@ -1426,7 +1426,7 @@ fn serve_main(
     // stale-pid detection: an existing pid file whose endpoint is
     // alive means a master is already running (refuse, nginx-shaped);
     // a dead endpoint is a stale file (replace with a warning).
-    // ws62: the file holds a pid now; the endpoint is the one it
+    // The file holds a pid now; the endpoint is the one it
     // records, else the configuration's (`pid_endpoint_of`)
     let existing = if worker > 0 { "" } else { pid_endpoint_of(pidp, c0, prefix) }
     if !existing.is_empty() {
@@ -1444,7 +1444,7 @@ fn serve_main(
     // TLS-only server). `hport` is the port a directory redirect's
     // absolute Location uses — the plaintext port when there is one,
     // else the TLS port (set below).
-    // ws62 (px25's finding (a)): EVERY listener of every server block
+    // lobo#80 (finding (a)): EVERY listener of every server block
     // is bound (through 0.1.3 only the first plaintext and the first
     // TLS `listen` of the whole config were). The first of each kind
     // keeps the primary's variables and postures below; the rest are
@@ -1468,7 +1468,7 @@ fn serve_main(
     let lkey = if paddrs.is_empty() { "" } else { paddrs[0] }
     let addr = config.listen_bind_addr(lkey)
     let want_http = !addr.is_empty()
-    // ws32 (lobo#5): `listen … reuseport` — this process binds its OWN
+    // lobo#15 (lobo#5): `listen … reuseport` — this process binds its OWN
     // member of a SO_REUSEPORT group rather than adopting the master's
     // socket (which the master then does not bind: `master_main`), so
     // the kernel wakes one hand per connection. `bind_listener` says
@@ -1478,14 +1478,14 @@ fn serve_main(
     var have_http = false
     var hl: int = 0
     var hport: int = 0
-    // ws16: a hand whose bind FAILS stands by rather than dying — at
+    // A hand whose bind FAILS stands by rather than dying — at
     // this pin another hand holds the port (no SO_REUSEPORT, no
     // inheritance: wolf-lang#234/#235) and the loop below retries
     // every pass, taking the listener the moment its holder is gone.
     // The single process keeps refusing at once (a bind that fails
     // with no sibling is an operator's error, said out loud).
     var standby_http = false
-    // ws17: a hand with `--inherit N` does not BIND — the master bound
+    // A hand with `--inherit N` does not BIND — the master bound
     // the socket and `os_spawn_with` handed it down as descriptor 3
     // (then 4), in the config's own order: plaintext first, then TLS.
     // The numbering is `[os.proc.inherit]`'s contract, so the ordinal
@@ -1535,7 +1535,7 @@ fn serve_main(
         } else if worker > 0 {
             // the adopt failed (a host that refuses it by name, or a
             // number the kernel did not answer for) — fall back to
-            // ws16's bind-and-stand-by shape rather than die, and say
+            // `3a9462d`'s bind-and-stand-by shape rather than die, and say
             // which posture this hand is in
             if adopting {
                 eprint(
@@ -1549,7 +1549,7 @@ fn serve_main(
         }
     }
 
-    // ws62 (px25's finding (a)): the EXTRA plaintext listeners, after
+    // lobo#80 (finding (a)): the EXTRA plaintext listeners, after
     // the primary and before any TLS one (the master's descriptor
     // order). Each is adopted or bound like the primary; a hand whose
     // adopt or bind fails stands by on it and retries every pass (the
@@ -1592,12 +1592,12 @@ fn serve_main(
         xi = xi + 1
     }
 
-    // ws05: the TLS listener. `listen ... ssl` opens a second socket;
+    // The TLS listener. `listen ... ssl` opens a second socket;
     // the SslConf (certs, keys, SNI table) is resolved and FROZEN per
     // generation beside the Conf (the same freeze-and-swap the model
     // rides — a reload rebuilds it, cert-reload atomicity for free).
     // A TLS connection is a row of the poll loop's table, as a plaintext
-    // one is (lobo#142, which retired the D24 rider): its handshake is
+    // one is (lobo#142, which retired the stepper rider): its handshake is
     // stepped as its bytes arrive (`serve.tls_row_step`), its requests
     // by the plaintext rows' stepper over the session it carries
     // (`serve.tls_step`), and its state between steps is a slot of the
@@ -1615,7 +1615,7 @@ fn serve_main(
             eprint("lobo: [emerg] TLS configuration invalid: {ssl0.err}")
             return 1
         }
-        // wsm02 entropy probe (s118): TLS session keys come from
+        // The entropy probe: TLS session keys come from
         // os_random, which has no error row and never falls back — a
         // host whose CSPRNG cannot serve TRAPS. Draw once HERE so an
         // entropy-less host dies loudly at startup, never
@@ -1676,7 +1676,7 @@ fn serve_main(
         }
     }
 
-    // ws62 (px25's finding (a)): the EXTRA TLS listeners, as the extra
+    // lobo#80 (finding (a)): the EXTRA TLS listeners, as the extra
     // plaintext ones (the same SslConf, its SNI table, serves them all)
     var xtls = List[int]()
     var xtaddr = List[str]()
@@ -1723,7 +1723,7 @@ fn serve_main(
     var have_ctrl = false
     var cl: int = 0
     var ctrl_ep = addr
-    // ws15: the endpoint's optional second auth arm — a shared secret
+    // The endpoint's optional second auth arm — a shared secret
     // READ from an operator-owned file (never written: std has no
     // permission surface at this pin, wolf-std#5, so a token lobo
     // generated would land at the umask's mode). A config that names
@@ -1750,7 +1750,7 @@ fn serve_main(
                 return 1
             }
         }
-        // ws67 (lobo#94): a hand's path is the master's to mint
+        // lobo#98 (lobo#94): a hand's path is the master's to mint
         // (`worker_endpoint` removes a dead predecessor's), so only the
         // process that owns the pid file asks it whether a socket left
         // at the path is stale
@@ -1764,20 +1764,20 @@ fn serve_main(
         have_ctrl = true
     }
 
-    // ws62 (px25's finding (d)): the pid file holds this process's pid.
-    // ws63: `os_pid` (wolf 0.2.29, s232) answers it; through ws62 the
+    // lobo#80 (finding (d)): the pid file holds this process's pid.
+    // `os_pid` (wolf 0.2.29, wolf-lang#715) answers it; through lobo#80 the
     // host was asked (`/proc/self/status`, else a child shell's $PPID)
     let self_pid = os_pid()
     if worker == 0 {
         let text = shell.pid_text(self_pid, shell.pid_endpoint(ctrl_ep, c0), pid_derived(c0))
         shell.pid_write(pidp, text) else |_| {
             eprint("lobo: [emerg] could not write pid file \"{pidp}\"")
-            // ws67 (lobo#94): a start that fails here takes back what
+            // lobo#98 (lobo#94): a start that fails here takes back what
             // it made, in reverse: whatever the failed write left at
             // the pid path, the control socket (a unix listener's
-            // close unlinks its path), the listeners. Until ws67 the
+            // close unlinks its path), the listeners. Until lobo#98 the
             // socket stayed and the next start refused on it
-            // (measured at `ulimit -n 12`, notes/ws67-contract.md §2)
+            // (measured at `ulimit -n 12`, lobo#98)
             var made = List[int]()
             if have_http {
                 (mut made).push(hl)
@@ -1796,18 +1796,18 @@ fn serve_main(
         }
     }
 
-    // ws12: the metrics switch, resolved once at start with every
+    // The metrics switch, resolved once at start with every
     // other ServerOpts knob. HONEST LIMIT, named rather than implied:
     // ServerOpts is process-wide, not per-generation — `token`,
     // `keepalive_*`, `challenge_dir` and now `metrics_on` are all
     // start-time, so a reload that FLIPS the endpoint on or off does
-    // not take effect until a restart. Only `lim` (ws10) and the
+    // not take effect until a restart. Only `lim` and the
     // config model itself freeze per generation. Making the whole of
     // ServerOpts a per-generation freeze is one rework of its own and
-    // is routed as such in the wsc03 closeout; nothing here pretends
+    // is recorded as such; nothing here pretends
     // otherwise.
     let d0 = serve.default_opts()
-    // ws13: the self-pipe a budgeted request's body proc reports
+    // The self-pipe a budgeted request's body proc reports
     // through (docs/BUDGET.md, "what comes back"); a host that
     // refuses a loopback pair runs without one, said out loud
     var pipe_w = -1
@@ -1820,12 +1820,12 @@ fn serve_main(
     }
     pipe_w = sp.0
     pipe_r = sp.1
-    // ws49 (lobo#46): the STREAM pipe. A large plaintext body leaves in
+    // lobo#56 (lobo#46): the STREAM pipe. A large plaintext body leaves in
     // a proc beside this loop (budget.stream_open), and its one-line
     // outcome comes back down this pipe, whose read end joins the wait
     // set — the forwarder's shape. A host that refuses the pair keeps
     // the inline write (the loop then holds for a slow download, as
-    // every lobo before ws49 did), said out loud.
+    // every lobo before lobo#56 did), said out loud.
     let stp = serve.open_self_pipe() else |_| {
         eprint(
             "lobo: [warn] no loopback stream pipe: large bodies are written inside the serving loop, so a slow client's download holds every other connection while it starts (lobo#46)",
@@ -1834,20 +1834,20 @@ fn serve_main(
     }
     let stream_w = stp.0
     let stream_r = stp.1
-    // ws66 (lobo#92): the readiness set is the runtime's. From wolf
-    // 0.2.31 (s239, `[os.net.reactor]`) a program that reaches a call
+    // lobo#93 (lobo#92): the readiness set is the runtime's. From wolf
+    // 0.2.31 (wolf-lang#760, `[os.net.reactor]`) a program that reaches a call
     // which can park makes its set before `main`, and a host that
     // refuses it ends the program there: one line on stderr, exit 71,
     // before any line of lobo runs. So no park can be what asks the
-    // host for the set, and ws64's one parked read at start (lobo#90:
+    // host for the set, and lobo#86's one parked read at start (lobo#90:
     // at `ulimit -n 32` the ninth slow download ended the process) is
     // gone. The stream pipe's read deadline is the loop's own.
     if stream_r >= 0 {
         net_deadline(stream_r, 50) else |_| {}
     }
-    // ws67 (lobo#81): the JOB listener. A proxied exchange runs in a
+    // lobo#98 (lobo#81): the JOB listener. A proxied exchange runs in a
     // proc beside this loop, and the loop hands it its job down a
-    // loopback connection it makes to this listener; since ws69
+    // loopback connection it makes to this listener; since lobo#107
     // (lobo#100) one per proc of the exchange pool (`proxy.job_loop`),
     // kept across its exchanges. The listener is made once, here, beside
     // the stream pipe the procs report down, and is never in the wait
@@ -1893,7 +1893,7 @@ fn serve_main(
         stream_w: stream_w,
         proc_room: true,
     }
-    // ws10: the effective Limits (fence + budget) freeze PER
+    // The effective Limits (fence + budget) freeze PER
     // GENERATION beside the model — resolved here for gen 1, by
     // start_reload for successors, and read back per connection
     // through lim_for (a draining generation keeps serving under ITS
@@ -1901,21 +1901,21 @@ fn serve_main(
     let lim1 = serve.resolve_limits(c0)
     let shut1 = shell.shutdown_timeout_ms(c0)
 
-    // ws09: the log outputs — per-output bounded sinks off the frozen
+    // The log outputs — per-output bounded sinks off the frozen
     // model (nothing opens until the first flush), the error-log
-    // mirror (stderr keeps every line — the ws02 seam the rig reads),
+    // mirror (stderr keeps every line — the `003f3cc` seam the rig reads),
     // and the JSON door's header opt-in list.
     var asinks = build_sinks(c0, prefix)
     var elog_st = build_elog(c0, prefix, 0, worker)
-    // ws12: the counter block, allocated ONCE (the histograms' slot
+    // The counter block, allocated ONCE (the histograms' slot
     // lists are built here and never again — an observation is an
     // index write, never an allocation)
     var counters = counters_new()
     var optin = config.log_headers_join(c0)
 
-    // ws06: the ACME renewal daemon. When `cert auto` is on, arm the
+    // The ACME renewal daemon. When `cert auto` is on, arm the
     // challenge webroot (the http-01 route serves from it) and build
-    // the issuance flow (ws56: stepped by a proc beside the loop, see
+    // the issuance flow (lobo#70: stepped by a proc beside the loop, see
     // `acme_beside` below; this `flow` is the no-pipe fallback's). The
     // flow is entirely async to the accept path — a server with `cert
     // auto` and no cert yet serves the challenge and the pending-TLS
@@ -1948,7 +1948,7 @@ fn serve_main(
         config.auto_renew_before_s(c0),
         config.auto_check_interval_s(c0),
     )
-    // ws56 (lobo#65): the daemon runs in ONE proc beside the loop and
+    // lobo#70 (lobo#65): the daemon runs in ONE proc beside the loop and
     // reports down the stream pipe (`acme issued` / `acme failed
     // <why>`), because every CA transaction blocks its caller up to
     // its deadline (5 s plain, 15 s TLS) and the loop was that caller.
@@ -1957,8 +1957,8 @@ fn serve_main(
     // ends with the process. A host that refused the pipe keeps the
     // tick in the loop, said out loud.
     //
-    // ws57 (lobo#69): ONE process owns the daemon — the single
-    // process, or hand 1 of `worker_processes N`. Until ws57 every
+    // lobo#71 (lobo#69): ONE process owns the daemon — the single
+    // process, or hand 1 of `worker_processes N`. Until lobo#71 every
     // hand started its own from the same gate, so N hands placed N
     // orders for one certificate (measured: two loud failures in 7 s
     // against a silent CA under `worker_processes 2`, one a hand,
@@ -2015,7 +2015,7 @@ fn serve_main(
     } else {
         "(no plaintext listener)"
     }
-    // ws17: what actually authorizes this endpoint. A unix socket is a
+    // What actually authorizes this endpoint. A unix socket is a
     // uid boundary by its directory's permissions; a loopback port is
     // not one at all, and the notice has always said which.
     let ctrl_auth = if !have_ctrl {
@@ -2033,10 +2033,10 @@ fn serve_main(
         "serving on {where}, control {ctrl_ep} (auth: {ctrl_auth}), pid file {pidp}{pid_note(worker, self_pid)}",
     )
 
-    // signal reception (wsm01, s114 in the pin): register interest in
+    // signal reception (`cd8f865`): register interest in
     // RELOAD|TERMINATE|QUIT by MEANING, plus the probe bit (UPGRADE —
-    // the forwarder's teardown, below). Where delivery is not wired (s114 is
-    // Linux-full; non-Linux follows the task-layer port) the listen
+    // the forwarder's teardown, below). Where delivery is not wired (Linux
+    // came first; non-Linux follows the task-layer port) the listen
     // answers `io` and the control channel stays the only trigger —
     // the NAMED platform gap, said out loud at startup.
     let sprobe = shell.sig_probe()
@@ -2052,11 +2052,11 @@ fn serve_main(
             sig_on = false
         }
     }
-    // ws29 (lobo#8): THE FORWARDER, not a poll. A signal has no
-    // readiness handle in the language, so through ws28 this loop
+    // lobo#11 (lobo#8): THE FORWARDER, not a poll. A signal has no
+    // readiness handle in the language, so through lobo#10 this loop
     // learned about one by SELF-RAISING the probe meaning and waiting
     // once, every `sig_poll_ms` — four syscalls a probe, ~0.12 per
-    // request at N=4 (ws27's count table). `sig_forwarder` parks in
+    // request at N=4 (lobo#9's count table). `sig_forwarder` parks in
     // `os_signal_wait` instead and writes the meaning down a loopback
     // self-pipe, whose read end joins the wait set below: the loop
     // asks nothing, pays nothing, and hears a signal at the wait's
@@ -2090,7 +2090,7 @@ fn serve_main(
     }
 
     // generation 1 is current — or, for a hand the master started
-    // after a reload (ws62, px25's finding (b): a REPLACEMENT came back
+    // after a reload (lobo#80, finding (b): a REPLACEMENT came back
     // at 1 while its siblings were at the master's generation), the
     // generation the master named on the argv. The hand reads the
     // file, as it always has; when that file is no longer what the
@@ -2108,10 +2108,10 @@ fn serve_main(
         )
     }
     var gens = List[GenRow]()
-    // ws67 (lobo#96): whether this hand drops, and to whom — resolved
+    // lobo#98 (lobo#96): whether this hand drops, and to whom — resolved
     // here, before the generation table takes the model; the drop itself
     // is made just before the start-up's first log line (below)
-    // ws68: or to nginx's default, with no `user` line (`hands_drop`)
+    // Or to nginx's default, with no `user` line (`hands_drop`)
     let hand_drops = worker > 0 && config.hands_drop(c0, config.self_euid())
     let drop_ids = if hand_drops { config.hand_ids_host(c0) } else { config.user_ids(c0, "", "") }
     (mut gens).push(take GenRow {
@@ -2134,7 +2134,7 @@ fn serve_main(
     ev_event(mut elog_st, "notice", shell.ev_generation_activated(g1))
 
     // the connection table: parallel primitive columns, one row per
-    // open plaintext connection, rows [0, crows). ws57 (lobo#66): the
+    // open plaintext connection, rows [0, crows). lobo#71 (lobo#66): the
     // columns are compacted IN PLACE every pass and never rebuilt (they
     // were eight fresh lists a pass, the old ones never freed); a new
     // row is an index store, or a push when the table has never been
@@ -2143,7 +2143,7 @@ fn serve_main(
     var cfds = List[int]()
     var cgens = List[int]()
     var cserved = List[int]()
-    // ws64 (lobo#84): `worker_connections`, applied. `croom` is how
+    // lobo#86 (lobo#84): `worker_connections`, applied. `croom` is how
     // many client connections this process holds at once (nginx's
     // count: the directive less the listening sockets less one);
     // `cdead` counts rows step 2 closed to make room this pass (their
@@ -2155,12 +2155,12 @@ fn serve_main(
     var croom = shell.conn_room(wconn, nlisten)
     var cdead: int = 0
     var warn_s: int = -1
-    // ws64: until when the listeners (`acc_off`) and the control
+    // Until when the listeners (`acc_off`) and the control
     // endpoint (`ctl_off`) are left out of the wait set after an accept
     // the host refused — nginx's half second, which is also what keeps
     // this loop from spinning on a listener that stays ready
     var acc_off: int = 0
-    // ws76: distinct from accept-failure backoff. An expired admission
+    // Distinct from accept-failure backoff. An expired admission
     // pause permits queue draining; only an empty eligible set renews it.
     var adm_off: int = 0
     var ctl_off: int = 0
@@ -2178,7 +2178,7 @@ fn serve_main(
     var cs_n: int = 0
     var cs_was: int = 0
     var cs_buf = List[byte]()
-    // ws64: THE RESERVE. Two descriptors lobo holds and does not use,
+    // THE RESERVE. Two descriptors lobo holds and does not use,
     // so that out of descriptors it can still take an order: `rsv_a`
     // is let go when the control accept fails (the order's connection
     // takes its place) and `rsv_b` while a reload or a reopen reads
@@ -2195,21 +2195,21 @@ fn serve_main(
     }
     var cidle = List[int]()
     var cstart = List[int]()
-    // ws13: the name a connection is PARKED on, as its index in
+    // The name a connection is PARKED on, as its index in
     // `wnames` (-1 = not parked): the loop skips its step until the
     // resolver settles that name. `wnames` gains a name the first time
     // any connection parks on it and never loses one (the names are the
     // upstream hosts the configs name)
     var cwait = List[int]()
     var wnames = List[str]()
-    // ws49 (lobo#46): a connection whose body is STREAMING beside the
+    // lobo#56 (lobo#46): a connection whose body is STREAMING beside the
     // loop: 0 not streaming; 1 streaming, keep-alive after; 2
     // streaming, close after; +10 once its draining generation's
     // worker_shutdown_timeout asked for an abort. The row is out of
     // the wait set and never stepped until its stream reports.
     var cstream = List[int]()
     // the carry — the bytes a connection has sent that are not yet a
-    // served request. ws57: kept as BYTES in a buffer from the pool
+    // served request. lobo#71: kept as BYTES in a buffer from the pool
     // `cbufs` (`ccbuf` is the buffer's index, -1 with no carry; `cclen`
     // the carry's length; `chead` 1 when it already holds a whole
     // head), because a string built in a pass's region cannot be kept
@@ -2228,7 +2228,7 @@ fn serve_main(
     var cdst = List[int]()
     var cdn = List[int]()
     var cdt = List[int]()
-    // ws62 (px25's finding (a)): the plaintext listener a row was
+    // lobo#80 (finding (a)): the plaintext listener a row was
     // accepted on — 0 the primary, k the extra `xls[k - 1]` — whose
     // address picks the request's server and whose port a redirect's
     // Location names
@@ -2261,36 +2261,36 @@ fn serve_main(
     var spart = List[byte]()
     var spart_n: int = 0
     var spart_was: int = 0
-    // ws56 (lobo#62): every stream in flight, with its proc and its
+    // lobo#70 (lobo#62): every stream in flight, with its proc and its
     // file — the loop starts a stream, so the loop can end one — and
     // the id the next stream takes
     var sslots = List[budget.StreamSlot]()
     var snext: int = 0
-    // ws69 (lobo#100): the EXCHANGE POOL — every proc that runs proxied
+    // lobo#107 (lobo#100): the EXCHANGE POOL — every proc that runs proxied
     // exchanges beside this loop, each on its own job socket, kept
-    // across exchanges (ws67 made both for every request); `pxlive`
+    // across exchanges (lobo#98 made both for every request); `pxlive`
     // counts the exchanges out, each a second connection against
     // `worker_connections` (nginx's count: the directive "includes all
     // connections (e.g. connections with proxied servers)")
     var pxs = List[PxSlot]()
     var pxlive: int = 0
 
-    // ws13: the resolver — the cache and the pending query table the
+    // The resolver — the cache and the pending query table the
     // loop ticks once per pass like every other socket it owns
     var rs = resolver.new()
-    // ws41: the multipart boundary counter, per hand, from 1 (nginx's
-    // shape). ws57: it is the loop's own int — the memo table that
+    // The multipart boundary counter, per hand, from 1 (nginx's
+    // shape). lobo#71: it is the loop's own int — the memo table that
     // carried it is rebuilt from time to time (below) and a boundary
     // must not repeat
     var bound_ctr: int = 0
 
-    // ws49 (lobo#46), re-measured at ws51: the room the runtime's pool
+    // lobo#56 (lobo#46), re-measured at lobo#59: the room the runtime's pool
     // leaves beside the streams. A stream parked on a slow client holds
     // pool workers, so enough of them starve the next proc spawned — a
     // budgeted small body's capped proc, whose join the loop waits in.
-    // ws49 sized the room at 0.2.22 (`cpus / 2 - 2`). wolf 0.2.24 fixed
+    // lobo#56 sized the room at 0.2.22 (`cpus / 2 - 2`). wolf 0.2.24 fixed
     // the pool's retire rule (wolf-lang#570), and the room is re-sized
-    // to it. Measured on kasumi with this binary, the room opened, under
+    // to it. Measured on the 16-cpu Linux host with this binary, the room opened, under
     // `taskset` (tests/serve/stream_cap_e2e.lu's sweep: a budgeted GET /
     // beside N downloads read at 64 KB/s): the probe's proc runs beside
     // up to 6 streams on 1 cpu, 14 on 4, 62 on 16 — 4·max(cpus, 2) - 2
@@ -2299,7 +2299,7 @@ fn serve_main(
     // quarter under that. Past it the loop hands serve `crowded`, which
     // writes a budgeted small body without its proc (the meter still
     // rules it); a stream past it still leaves the loop.
-    // ws63: wolf 0.2.29 (s231, wolf-lang#713) grows the pool a worker
+    // Wolf 0.2.29 (wolf-lang#713) grows the pool a worker
     // per parked task, so there is no "past the pool" any more — at
     // 0.2.24–0.2.28 the body of stream number 4·max(cpus, 2) waited for
     // a worker (15 of 20 started on 4 cpus; 20 of 20 at 0.2.29,
@@ -2323,7 +2323,7 @@ fn serve_main(
         proc_room: false,
     }
 
-    // ws67 (lobo#96): THE DROP. A hand of a master started as root with
+    // lobo#98 (lobo#96): THE DROP. A hand of a master started as root with
     // a `user` line becomes that user here, after everything that needs
     // root is done — its listeners adopted (a port below 1024 was bound
     // by the master), its control endpoint bound, its certificates and
@@ -2339,22 +2339,22 @@ fn serve_main(
         }
     }
 
-    // ws57: the lines the start-up wrote are flushed here, once, so
+    // The lines the start-up wrote are flushed here, once, so
     // the error log's pending text is empty when the loop begins; from
     // here on a pass's lines are the pass's own (see `sink_flush_lines`)
     elog_st = flush_elog(elog_st)
 
-    // ws57 (lobo#66): THE REGIONS. `life` is where a call that must grow
+    // lobo#71 (lobo#66): THE REGIONS. `life` is where a call that must grow
     // one of the loop's tables is aimed (`in life { … }`); it lives as
     // long as the process, so only bounded things land there. `memo`
-    // holds the per-hand memo table (ws27/ws28: the head cache and the
+    // holds the per-hand memo table (the head cache and the
     // date memo) — the one long-lived table whose strings change every
     // second and which can be dropped without a wrong answer: a miss
     // builds what the memo would have answered. The region is let go,
     // and the table starts empty, when it has grown past `memo_cap()`.
     // `pass` is one pass of the loop; everything a pass allocates dies
     // with it. A connection step has a region of its own inside it.
-    // ws58 (lobo#67): the memo table also holds the file memo — small
+    // lobo#73 (lobo#67): the memo table also holds the file memo — small
     // files' bytes, each proved by one `fs_stat` a request
     // (serve.lu's block comment has the rules). It lives and dies
     // with `memo`: let go at the cap, and at a reload that took
@@ -2387,7 +2387,7 @@ fn serve_main(
                         worker: elog_st.worker,
                     }
 
-                    // 0. ws64: the reserve, taken back when a pass let it go
+                    // 0. lobo#86: the reserve, taken back when a pass let it go
                     // and the host has a descriptor again
                     if rsv_a < 0 {
                         rsv_a = reserve_take(conf_abs)
@@ -2396,7 +2396,7 @@ fn serve_main(
                         rsv_b = reserve_take(conf_abs)
                     }
 
-                    // 0a. ws16: a standing-by hand retries its bind — the failover
+                    // 0a. `3a9462d`: a standing-by hand retries its bind — the failover
                     // half of this pin's accept-distribution posture (the holder
                     // died: the port is free within its kernel teardown, and the
                     // first hand to retry serves)
@@ -2437,7 +2437,7 @@ fn serve_main(
                             )
                         }
                     }
-                    // ws62 (px25 (a)): an extra listener a hand stands by on
+                    // lobo#80 (finding (a)): an extra listener a hand stands by on
                     // is retried the same way
                     var xok = true
                     var xr: int = 0
@@ -2482,10 +2482,10 @@ fn serve_main(
                     }
                     let listening = (!want_http || have_http) && (!want_tls || have_tls) && xok
 
-                    // 0a2. ws17: THE WAIT. One `net_wait` over every socket this
+                    // 0a2. `c893226`: THE WAIT. One `net_wait` over every socket this
                     // process owns — the control listener, the http listener, the
                     // TLS listener and every open connection that is not parked on
-                    // a name — replaces the deadline ws16 armed on each of them
+                    // a name — replaces the deadline `3a9462d` armed on each of them
                     // (25 ms in the control accept, 25 in each listener's, 12 per
                     // connection, every idle pass: wolf-lang#127's customer report
                     // was this loop). Readiness is level-triggered, so asking
@@ -2497,10 +2497,10 @@ fn serve_main(
                     // `net_read` behind it is what reports `closed`, which is how
                     // a connection leaves the table instead of being parked on.
                     var wfds = List[int]()
-                    // ws64: an endpoint whose accept the host just refused
+                    // An endpoint whose accept the host just refused
                     // sits out its half second (it would stay ready, and
                     // the loop would spin on it: 293 cpu ticks in 4.5 s at
-                    // ws63)
+                    // lobo#83)
                     let full_http = crows - cdead + pxlive >= croom
                     let full_tls = crows - cdead >= croom
                     let idle = if full_http {
@@ -2535,17 +2535,17 @@ fn serve_main(
                     if cs_fd >= 0 {
                         (mut wfds).push(cs_fd)
                     }
-                    // ws29: the forwarder's read end — the readiness handle a
+                    // The forwarder's read end — the readiness handle a
                     // signal did not have until this sprint (lobo#8)
                     if sig_on {
                         (mut wfds).push(sig_r)
                     }
-                    // ws18: EVERY hand's listeners join the wait set, every pass —
-                    // FREE-FOR-ALL, which is the posture ws17 measured (17,347
-                    // req/s) and could not ship. ws17 admitted a listener only
+                    // EVERY hand's listeners join the wait set, every pass —
+                    // FREE-FOR-ALL, which is the posture `c893226` measured (17,347
+                    // req/s) and could not ship. `c893226` admitted a listener only
                     // during the hand's own accept turn, because a hand that lost
                     // the race then parked inside a blocking `accept(2)` until the
-                    // next connection (wolf-lang#242). s138 closed that: a lost
+                    // next connection (wolf-lang#242). wolf-lang#244 closed that: a lost
                     // race answers NOTHING, inside the budget `arm_accept` armed —
                     // so there is nothing left for a turn to buy, and the twenty
                     // lines that bought it are gone.
@@ -2555,7 +2555,7 @@ fn serve_main(
                     if have_tls && running && !quitting && tls_on {
                         (mut wfds).push(tls_l)
                     }
-                    // ws62 (px25 (a)): every extra listener too
+                    // lobo#80 (finding (a)): every extra listener too
                     if running && !quitting && http_on {
                         for xl in xls {
                             if xl >= 0 {
@@ -2570,7 +2570,7 @@ fn serve_main(
                             }
                         }
                     }
-                    // ws49 (lobo#46): the stream pipe's read end — a finished
+                    // lobo#56 (lobo#46): the stream pipe's read end — a finished
                     // stream's line wakes the loop the way a signal's byte does
                     if stream_r >= 0 {
                         (mut wfds).push(stream_r)
@@ -2583,7 +2583,7 @@ fn serve_main(
                             parked = true
                         } else if cstream[wi] == 0 {
                             (mut wfds).push(cfds[wi])
-                            // ws69 (lobo#104): a carry that already holds a
+                            // lobo#107 (lobo#104): a carry that already holds a
                             // whole head — a request pipelined behind one an
                             // exchange answered — is owed its answer now, not
                             // at the end of a wait no byte will end
@@ -2597,7 +2597,7 @@ fn serve_main(
                     if owed {
                         wms = 0
                     }
-                    // ws64: the wait ends when a sat-out endpoint is due back
+                    // The wait ends when a sat-out endpoint is due back
                     if now < acc_off && acc_off - now < wms {
                         wms = acc_off - now
                     }
@@ -2630,7 +2630,7 @@ fn serve_main(
                         // means to sleep, and the clause says so.
                         time_sleep_ms(wms)
                     }
-                    // ws69 (lobo#105): the clock AFTER the wait. `now` was read
+                    // lobo#107 (lobo#105): the clock AFTER the wait. `now` was read
                     // before it, so a request that arrived during the wait was
                     // timed from up to `wait_budget` (250 ms) earlier — a static
                     // GET on a keepalive connection idle a second logged
@@ -2656,10 +2656,10 @@ fn serve_main(
                         }
                     }
 
-                    // 0. ws13: one resolver pass — every pending query socket
+                    // 0. One resolver pass — every pending query socket
                     // gets a 1 ms read under its deadline; settled names become
-                    // vocabulary events through the ws09 seam (stamped seq=) and
-                    // counter movement. ws57: only while a query is in flight or
+                    // vocabulary events through the `f283537` seam (stamped seq=) and
+                    // counter movement. lobo#71: only while a query is in flight or
                     // an event is waiting, and on a COPY of the resolver made in
                     // this pass — the pass's region frees the tick's own work, and
                     // the copy replaces the table (under `in life`, materialized by
@@ -2690,11 +2690,11 @@ fn serve_main(
                         }
                     }
 
-                    // 0b. ws49 (lobo#46): the streams that finished. Each stream
+                    // 0b. lobo#56 (lobo#46): the streams that finished. Each stream
                     // wrote one `<sock> <cls> <wcode> <rt> <id>` line; read what
                     // is there (the pipe is ready, so the read answers at once)
                     // and keep a partial line for the next pass. The rows close or
-                    // resume in step 3. ws56 (lobo#62): a line counts only if a
+                    // resume in step 3. lobo#70 (lobo#62): a line counts only if a
                     // live slot carries its socket AND its id — a stream the loop
                     // ended reports nothing, and a line that outlived its row must
                     // not be read as a newer stream's on the same descriptor.
@@ -2724,13 +2724,13 @@ fn serve_main(
                                     (mut sdone).push(sr.0)
                                     (mut sline).push(ln)
                                 } else if ln.starts_with("acme ") {
-                                    // ws56 (lobo#65): the ACME daemon's event,
+                                    // lobo#70 (lobo#65): the ACME daemon's event,
                                     // acted on in step 3b
                                     (mut aevs).push(ln[5..ln.len])
                                 }
                             }
                         }
-                        // ws57: a line the read split keeps its front as bytes
+                        // A line the read split keeps its front as bytes
                         if sbuf.len > 0 {
                             in life {
                                 carry_put(mut spart, sbuf, spart_was)
@@ -2743,8 +2743,8 @@ fn serve_main(
                     // 1. collect ONE trigger for the verb dispatch: a control-
                     // channel line (with a reply socket) or a received signal
                     // (reply-less; a real SIGHUP lands here). Both flow through
-                    // the SAME dispatch below — ws04's one-layer design,
-                    // flipped real by s114. A control verb wins the pass; a
+                    // the SAME dispatch below — `327130e`'s one-layer design,
+                    // made real by the compiler's signal reception. A control verb wins the pass; a
                     // signal waits buffered for the next pass, so neither is
                     // lost.
                     var verb = ""
@@ -2799,7 +2799,7 @@ fn serve_main(
                             }
                         }
                     } else if have_ctrl && ready_has(ready, cl) {
-                        // ws64 (lobo#84): IS THERE A DESCRIPTOR FOR THE ORDER'S
+                        // lobo#86 (lobo#84): IS THERE A DESCRIPTOR FOR THE ORDER'S
                         // CONNECTION? Asked BEFORE the accept, because what a
                         // failed accept costs is the host's: linux leaves the
                         // connection in the queue to be taken again, and macOS
@@ -2884,7 +2884,7 @@ fn serve_main(
                         cc = -1
                     }
                     if sig_on && cc < 0 && ready_has(ready, sig_r) {
-                        // ws29 (lobo#8): a signal ARRIVED — the forwarder wrote
+                        // lobo#11 (lobo#8): a signal ARRIVED — the forwarder wrote
                         // its meaning down the self-pipe and the wait above said
                         // the read end is ready. Nothing was asked and nothing
                         // was raised: this branch costs a `read` on the pass a
@@ -2898,7 +2898,7 @@ fn serve_main(
                             verb = shell.signal_verb(m)
                         }
                     }
-                    // ws64: a reload reads the configuration and its
+                    // A reload reads the configuration and its
                     // certificates, and it and a reopen open log files:
                     // the second reserve is theirs while they do
                     if (verb == "reload" || verb == "reopen") && rsv_b >= 0 {
@@ -2907,7 +2907,7 @@ fn serve_main(
                     }
                     if cc >= 0 || !verb.is_empty() {
                         let curgen = current_gen(gens)
-                        // ws15: ONE emission site for the trigger event, reached
+                        // ONE emission site for the trigger event, reached
                         // by BOTH doors. A control verb and a real signal run the
                         // same dispatch below, so the vocabulary line — and every
                         // generation event that follows it — is byte-identical
@@ -2962,7 +2962,7 @@ fn serve_main(
                                 }
                             }
                         } else if verb == "reopen" {
-                            // ws57: an access output holds no text between passes,
+                            // An access output holds no text between passes,
                             // so cycling it is closing its descriptor; the error
                             // log's pending lines are written first, to the file
                             // they were meant for
@@ -3000,7 +3000,7 @@ fn serve_main(
                             ev_log(mut elog, "notice", "reopening log files")
                             reply(cc, "reopen: log outputs cycled (generation {curgen})\n")
                         } else if verb == "reload" {
-                            // ws57: a reload is the one place the loop builds
+                            // A reload is the one place the loop builds
                             // something it keeps for good — a generation's frozen
                             // model, its TLS material, its log outputs — so the
                             // whole of it runs under `in life`: the parse happens in
@@ -3032,12 +3032,12 @@ fn serve_main(
                                     newgen = ng.gen
                                     let nhash = shell.conf_hash(ng.conf)
                                     newhash = nhash
-                                    // cert-reload atomicity (ws05): rebuild the frozen
+                                    // cert-reload atomicity: rebuild the frozen
                                     // SslConf from the new model. ssl_resolve validates
                                     // the PAIR; a reload whose certs fail keeps serving
                                     // (the ng.ok gate already held the config valid, and
                                     // TLS conns are served to completion, so in-flight
-                                    // ones finish under the old cert — the ws04 rule).
+                                    // ones finish under the old cert — the `327130e` rule).
                                     let nssl = copy region rssl {
                                         config.ssl_resolve(ng.conf, prefix)
                                     }
@@ -3081,10 +3081,10 @@ fn serve_main(
                                         retire_count(gens, mut counters)
                                         gens = retire_drop(take gens)
                                     }
-                                    // ws09: the log outputs follow the CURRENT
+                                    // The log outputs follow the CURRENT
                                     // generation (named delta — nginx's old workers
                                     // keep old-config logs; lobo's one process logs
-                                    // through the live model's outputs). ws57: the
+                                    // through the live model's outputs). lobo#71: the
                                     // old outputs hold no text between passes, so
                                     // they are closed; this pass's error lines are
                                     // written to the old error log first.
@@ -3116,7 +3116,7 @@ fn serve_main(
                                         }
                                     }
                                     let cur = conf_index(gens, newgen)
-                                    // ws64: the new generation's limit is the
+                                    // The new generation's limit is the
                                     // process's from here (the listening sockets
                                     // are the ones bound at start)
                                     wconn = config.worker_connections(gens[cur].conf)
@@ -3131,7 +3131,7 @@ fn serve_main(
                             }
                             reply(cc, "{note}\n")
                         } else if verb == "upgrade" {
-                            // ws15: the binary-swap verb EXISTS on the endpoint
+                            // The binary-swap verb EXISTS on the endpoint
                             // and answers by name. It is unclaimed on every
                             // platform at this pin — and it is the one verb the
                             // control channel reaches that no signal does: on
@@ -3149,7 +3149,7 @@ fn serve_main(
                         }
                         if cc >= 0 {
                             net_close(cc) else |_| {}
-                            // ws64: the order is answered; its descriptor is
+                            // The order is answered; its descriptor is
                             // the reserve's again before a client can take it
                             if rsv_a < 0 {
                                 rsv_a = reserve_take(conf_abs)
@@ -3159,7 +3159,7 @@ fn serve_main(
 
                     // 2. accept a new http connection (unless winding down) — it is
                     // tagged with the CURRENT generation and bumps that counter
-                    // ws62 (px25's finding (a)): every plaintext listener in
+                    // lobo#80 (finding (a)): every plaintext listener in
                     // turn — 0 the primary (`hl`), k the extra `xls[k - 1]` — and
                     // a new row remembers which (`clst`), so its requests are
                     // routed in the servers that listen there
@@ -3169,13 +3169,13 @@ fn serve_main(
                         let lon = if lsel == 0 { have_http } else { lh >= 0 }
                         if lon && running && !quitting && acc_on && ready_has(ready, lh) {
                             // DRAIN the accept queue, bounded. One accept per pass
-                            // was ws16's shape and it is what held a
+                            // was `3a9462d`'s shape and it is what held a
                             // connection-per-request load to one accept per poll, so
                             // the honest thing is to take what is there. Every accept
                             // after the first is guarded by a ZERO-deadline
                             // `net_wait` on the listener alone — the ask that cannot
                             // block ([os.net.wait]) — which keeps the common case one
-                            // syscall wide. ws18: a sibling CAN now take the queue out
+                            // syscall wide. `04e0840`: a sibling CAN now take the queue out
                             // from under us between that ask and the take, because
                             // readiness is not exclusivity — and that is exactly the
                             // race `[os.net.accept]` bounds at the listener's own 5 ms
@@ -3195,9 +3195,9 @@ fn serve_main(
                                         continue
                                     }
                                 }
-                                // ws76: recheck full/no-idle admission inside a
+                                // Recheck full/no-idle admission inside a
                                 // burst. Fresh rows remain idle until step 3 reads
-                                // them, retaining ws64's eviction policy.
+                                // them, retaining lobo#86's eviction policy.
                                 let full = crows - cdead + pxlive >= croom
                                 let idle = if full {
                                     has_idle(cfds, cwait, cstream, cclen, ctph, crows)
@@ -3233,7 +3233,7 @@ fn serve_main(
                                         0
                                     },
                                 }
-                                // ws64 (lobo#84): THE HOST REFUSED THE ACCEPT —
+                                // lobo#86 (lobo#84): THE HOST REFUSED THE ACCEPT —
                                 // in practice the process (EMFILE) or the system
                                 // (ENFILE) is out of descriptors. nginx logs
                                 // `[crit] accept4() failed (24: Too many open
@@ -3241,7 +3241,7 @@ fn serve_main(
                                 // so the line comes twice a second however many
                                 // connections wait; they wait in the kernel's
                                 // queue and are served when descriptors return.
-                                // lobo does the same (through ws63 it logged
+                                // lobo does the same (through lobo#83 it logged
                                 // nothing and span on the ready listener).
                                 if acc_io {
                                     acc_off = now + accept_pause_ms()
@@ -3250,7 +3250,7 @@ fn serve_main(
                                     let why = descriptor_reason()
                                     note_accept_failure(mut counters, why.0)
                                     ev_log(mut elog, "crit", shell.accept_failed_text(why.0, why.1))
-                                    // ws69: the exchange pool's idle procs
+                                    // The exchange pool's idle procs
                                     // give their job sockets back first
                                     in life {
                                         px_retire(mut pxs, now, -1)
@@ -3262,7 +3262,7 @@ fn serve_main(
                                 }
                                 let curgen = current_gen(gens)
                                 counters.accepted = counters.accepted + 1
-                                // ws64 (lobo#84): `worker_connections`. With no
+                                // lobo#86 (lobo#84): `worker_connections`. With no
                                 // slot free (phase 0), and again once the new
                                 // connection has taken one and fewer than a
                                 // sixteenth are free (phase 1), the least
@@ -3333,7 +3333,7 @@ fn serve_main(
                                         in life {
                                             gen_live_add(mut gens, curgen, 1)
                                         }
-                                        // ws24: `tcp_nodelay off` is the one value that
+                                        // `tcp_nodelay off` is the one value that
                                         // moves anything — every accepted stream is
                                         // already NODELAY ([os.net.nodelay]); a host
                                         // that declines is an unchanged socket, which
@@ -3341,7 +3341,7 @@ fn serve_main(
                                         if !lim_for(gens, curgen).nodelay {
                                             net_nodelay(conn, false) else |_| {}
                                         }
-                                        // ws57: the new row, in place when the table
+                                        // The new row, in place when the table
                                         // has been this long before
                                         if crows < cfds.len {
                                             cfds[crows] = conn
@@ -3395,14 +3395,14 @@ fn serve_main(
                     }
 
                     // 2b. TLS: accept, and the connection becomes a ROW (lobo#142,
-                    // the D24 rider retired). Its handshake is stepped in step 3
+                    // the stepper rider retired). Its handshake is stepped in step 3
                     // as the bytes arrive, under the current SslConf at each
                     // step, then its requests as a plaintext row's are, through
                     // the session it carries; the drain table, the counters and
                     // `worker_connections` take it as any row. A handshake not
                     // done within the read timeout from its accept is closed and
                     // counted as `tls.accept`'s deadline was.
-                    // ws62 (px25 (a)): every TLS listener in turn — 0 the
+                    // lobo#80 (finding (a)): every TLS listener in turn — 0 the
                     // primary (`tls_l`), k the extra `xtls[k - 1]`
                     var tsel: int = 0
                     while tsel <= xtls.len {
@@ -3444,7 +3444,7 @@ fn serve_main(
                                     0
                                 },
                             }
-                            // ws64: as the plaintext listeners' — the failed
+                            // As the plaintext listeners' — the failed
                             // accept, and a connection past worker_connections
                             if tls_io {
                                 acc_off = now + accept_pause_ms()
@@ -3579,19 +3579,19 @@ fn serve_main(
                         tsel = tsel + 1
                     }
 
-                    // 3. give every open connection ONE short poll step. ws57
+                    // 3. give every open connection ONE short poll step. lobo#71
                     // (lobo#66): the table is compacted IN PLACE — row `k` is
                     // read into locals, stepped, and when it stays it is stored
                     // at `w`, which never runs ahead of `k`, so order is kept and
-                    // nothing is rebuilt (through ws56 eight lists were built
+                    // nothing is rebuilt (through lobo#70 eight lists were built
                     // anew every pass and the old ones never freed). A close
                     // decrements the owning generation; a draining generation
                     // past its worker_shutdown_timeout has its remainder aborted.
                     var pass_accs = List[AccRow]()
-                    // ws49: the streams in flight as this pass begins; a hand-off
+                    // The streams in flight as this pass begins; a hand-off
                     // below adds one
                     var inflight: int = 0
-                    // ws56 (lobo#65): the ACME daemon is one more proc parked
+                    // lobo#70 (lobo#65): the ACME daemon is one more proc parked
                     // beside the loop for the life of the process, so it takes one
                     // place in the room
                     if acme_beside {
@@ -3656,11 +3656,11 @@ fn serve_main(
                         var closed_now = false
                         var closed_abort = false
                         if fd < 0 {
-                            // ws64: step 2 closed this row to make room, and
+                            // Step 2 closed this row to make room, and
                             // told its generation; it leaves the table here
                             keep = false
                         } else if wi0 >= 0 && resolver.is_pending(rs, wnames[wi0]) {
-                            // ws13: a PARKED connection is not stepped while its
+                            // A PARKED connection is not stepped while its
                             // name is still in flight — the row rides forward
                             // untouched (its idle clock too: waiting on the
                             // resolver is work, not idleness; resolver_timeout
@@ -3668,7 +3668,7 @@ fn serve_main(
                             n_idle = now
                             n_stream = 0
                         } else if sst != 0 {
-                            // ws49 (lobo#46): a STREAMING row belongs to its stream
+                            // lobo#56 (lobo#46): a STREAMING row belongs to its stream
                             // until the stream's line arrives (step 0b). Until then
                             // the loop neither reads, writes nor closes the socket:
                             // the runtime hands a closed handle out again, and the
@@ -3683,7 +3683,7 @@ fn serve_main(
                                         gens[sgi].state == "draining" &&
                                         gens[sgi].shut_ms > 0 &&
                                         now - gens[sgi].since_ms >= gens[sgi].shut_ms {
-                                        // worker_shutdown_timeout (ws56, lobo#62):
+                                        // worker_shutdown_timeout (lobo#62):
                                         // END the stream. Its write may be parked
                                         // on a client that reads slowly or not at
                                         // all, and a budget armed now would rule
@@ -3694,9 +3694,9 @@ fn serve_main(
                                         // close. `false` is the stream that ran to
                                         // its end in the same instant: its line is
                                         // in the pipe and the row waits for it.
-                                        // ws69: an EXCHANGE is asked to stop first —
+                                        // An EXCHANGE is asked to stop first —
                                         // one byte on its job socket, which every wait
-                                        // of its proc watches (since ws68 those waits
+                                        // of its proc watches (since lobo#103 those waits
                                         // are polls, which a kill cannot reach: the
                                         // kill's join held this loop for the poll's
                                         // budget, proxy_read_timeout) — and its line
@@ -3722,10 +3722,10 @@ fn serve_main(
                                     }
                                 }
                                 if sst >= 10 && !killed {
-                                    // ws69: a stop that has not landed in
+                                    // A stop that has not landed in
                                     // `px_stop_ms` is a proc parked where no byte
                                     // reaches it (a write to a client that does
-                                    // not read): it is killed, as ws67 killed
+                                    // not read): it is killed, as lobo#98 killed
                                     // every exchange, and the job socket and any
                                     // upstream its proc left open (its own notes
                                     // say which) are the loop's
@@ -3751,7 +3751,7 @@ fn serve_main(
                                 }
                             } else {
                                 let sr = budget.stream_line(sline[di])
-                                // ws56: the stream reported, so its file is closed
+                                // The stream reported, so its file is closed
                                 // and its slot freed here (the loop owns both)
                                 let pi = px_of(pxs, fd, sr.4)
                                 let pxw = if pi >= 0 { pxs[pi].jw } else { -1 }
@@ -3764,10 +3764,10 @@ fn serve_main(
                                 let scls = sr.1
                                 let swc = sr.2
                                 let srt = sr.3
-                                // ws67 (lobo#81): an EXCHANGE reported. Its
+                                // lobo#98 (lobo#81): an EXCHANGE reported. Its
                                 // account is on the job socket (written before
                                 // the line); the request is logged and counted
-                                // now, as nginx logs it, at its end. ws69: its
+                                // now, as nginx logs it, at its end. lobo#107: its
                                 // proc is idle again, its job socket kept
                                 var px_close = false
                                 var px_carry = ""
@@ -3782,7 +3782,7 @@ fn serve_main(
                                     let d = px_account(rep)
                                     px_close = d.close || !d.ok
                                     px_carry = d.carry
-                                    // ws69 (lobo#105): the request ends where the
+                                    // lobo#107 (lobo#105): the request ends where the
                                     // exchange's own clock read its end — the reply
                                     // written or the client's close seen — not at
                                     // this pass, which may have begun before it
@@ -3792,9 +3792,9 @@ fn serve_main(
                                     if span < 0 {
                                         span = 0
                                     }
-                                    // ws69: a stopped exchange (497) is not a
+                                    // A stopped exchange (497) is not a
                                     // request served: nothing logged or counted,
-                                    // as ws67's kill logged nothing
+                                    // as lobo#98's kill logged nothing
                                     let px_logs = d.ok && d.status != 497
                                     // lobo#142: an owed body's read that refused
                                     // the request asked no upstream: logged as
@@ -3840,7 +3840,7 @@ fn serve_main(
                                         a3.body_bytes = d.body_bytes
                                         a3.proxied = via
                                         a3.up_addr = d.addr
-                                        // ws68 (lobo#99): 499, the client gone: no upstream status (`-`)
+                                        // lobo#103 (lobo#99): 499, the client gone: no upstream status (`-`)
                                         a3.up_status = if d.status == 499 || !via {
                                             0
                                         } else {
@@ -3852,7 +3852,7 @@ fn serve_main(
                                         (mut pass_accs).push(take AccRow { a: a3 })
                                     }
                                 }
-                                // ws12: the stream's measured region high water
+                                // The stream's measured region high water
                                 // joins its generation's, as the inline write's
                                 // always did
                                 if note_needed(gens, cg, 0, srt, false) {
@@ -3872,7 +3872,7 @@ fn serve_main(
                                     n_wait = -1
                                     n_stream = 0
                                     if !px_carry.is_empty() {
-                                        // ws69 (lobo#104): what the client
+                                        // lobo#107 (lobo#104): what the client
                                         // pipelined while its exchange waited,
                                         // behind what the row already carried
                                         let was = if clen0 == 0 {
@@ -3887,15 +3887,15 @@ fn serve_main(
                                 }
                             }
                         } else {
-                            // ws17: a connection is STEPPED only when the wait named
+                            // A connection is STEPPED only when the wait named
                             // it. A socket the poll did not name has nothing to read,
-                            // so ws16's 12 ms deadline-and-read on it was the loop
+                            // so `3a9462d`'s 12 ms deadline-and-read on it was the loop
                             // paying to learn what it already knew — a hand holding
                             // twelve idle keepalive connections spent 144 ms of every
                             // pass on them. The row still rides the idle and drain
                             // clocks below, which is the work a timer, not a socket,
                             // has to do.
-                            // ws17: a connection is stepped when the wait named it —
+                            // A connection is stepped when the wait named it —
                             // OR when it has work that no incoming byte will announce.
                             // Two such rows, and BOTH were hangs before they were
                             // measured (tests/resolver/proxy_e2e.lu found the first
@@ -3908,9 +3908,9 @@ fn serve_main(
                             //   * a connection whose CARRY already holds a whole head
                             //     (the pipelined request) is waiting on lobo, not on
                             //     its client, and a poll will never name it again.
-                            // ws16 never met either, because ws16 stepped every
+                            // `3a9462d` never met either, because `3a9462d` stepped every
                             // connection every pass and paid 12 ms each for the
-                            // privilege. ws57: whether the carry holds a head is
+                            // privilege. lobo#71: whether the carry holds a head is
                             // the row's own flag, set when the carry was stored.
                             let must_step = wi0 >= 0 || hh0 == 1
                             var close_it = false
@@ -3920,7 +3920,7 @@ fn serve_main(
                             var proxying_now = false
                             var px_job = ""
                             var px_tail = ""
-                            // ws69 (lobo#105): where this row's request started:
+                            // lobo#107 (lobo#105): where this row's request started:
                             // a row with no carry read its first bytes in this
                             // pass's wait
                             let cs_eff = if clen0 == 0 { tw } else { cs0 }
@@ -3935,7 +3935,7 @@ fn serve_main(
                             } else if !(must_step || ready_has(ready, fd)) {
                                 // nothing to read and nothing owed: the row keeps
                                 // its carry and its counters, and only the timers
-                                // look at it (ws57: no step value is built for it)
+                                // look at it (lobo#71: no step value is built for it)
                                 n_wait = -1
                                 if clen0 == 0 {
                                     n_start = now
@@ -3944,7 +3944,7 @@ fn serve_main(
                                     close_it = true
                                 }
                             } else {
-                                // ws57 (lobo#66): THE STEP'S REGION. Everything the
+                                // lobo#71 (lobo#66): THE STEP'S REGION. Everything the
                                 // step allocates — the bytes it reads, the parsed
                                 // request, the response head, the file's body in
                                 // `region resp` inside it — is freed at this brace;
@@ -3956,7 +3956,7 @@ fn serve_main(
                                     } else {
                                         carry_str(cbufs[cbuf0], clen0)
                                     }
-                                    // ws62 (px25 (a)): the row's listener
+                                    // lobo#80 (finding (a)): the row's listener
                                     let lport = if cl0 == 0 { hport } else { xport[cl0 - 1] }
                                     let laddr = if cl0 == 0 { lkey } else { xaddr[cl0 - 1] }
                                     // lobo#142: a TLS row steps its handshake or its
@@ -4082,7 +4082,7 @@ fn serve_main(
                                     }
                                     bound_ctr = bound_ctr + st.rare[0].memo.bounds
                                 }
-                                // ws58 (lobo#67): the file memo's note — a seen
+                                // lobo#73 (lobo#67): the file memo's note — a seen
                                 // mark, a fill or a drop. The path and the body's
                                 // bytes are built here, inside `in memo`, so the
                                 // table never holds a byte of the step's region
@@ -4161,7 +4161,7 @@ fn serve_main(
                                         }
                                     }
                                 }
-                                // ws64 (lobo#84): a file the host would not open
+                                // lobo#86 (lobo#84): a file the host would not open
                                 // for want of a descriptor was answered 500;
                                 // nginx's `[crit] open() "<path>" failed (24: Too
                                 // many open files)`, one line a request
@@ -4182,10 +4182,10 @@ fn serve_main(
                                 n_dst = st.disc_st
                                 n_dn = st.disc_n
                                 n_dt = st.disc_t
-                                // ws13: serve asked to WAIT on a name — park the row
+                                // Serve asked to WAIT on a name — park the row
                                 // and make sure a query is in flight (start is a
                                 // no-op while one is, or while the cache is fresh).
-                                // ws57: the name is kept as its index in `wnames`,
+                                // The name is kept as its index in `wnames`,
                                 // which grows once per name never parked on before,
                                 // and the query starts on a copy of the resolver
                                 // that is kept when it changed
@@ -4217,11 +4217,11 @@ fn serve_main(
                                         }
                                     }
                                 }
-                                // ws12: the admin endpoint's SECOND PHASE. serve
+                                // The admin endpoint's SECOND PHASE. serve
                                 // recognised /metrics or /status.json and handed the
                                 // request back unanswered because the numbers live
                                 // here; this is where the body is rendered and
-                                // written. Every fence and every ws10 budget site
+                                // written. Every fence and every `206f5ab` budget site
                                 // already ran inside serve, and the generated body
                                 // takes the `file` site's rule — a scrape whose
                                 // exposition would blow the budget is a 503 with a
@@ -4281,7 +4281,7 @@ fn serve_main(
                                         }
                                     }
                                 }
-                                // ws09: a served request becomes an access record —
+                                // A served request becomes an access record —
                                 // the entry stamps the times serve cannot know (wall
                                 // clock, and the span since this request's first
                                 // byte)
@@ -4291,14 +4291,14 @@ fn serve_main(
                                         span = 0
                                     }
                                     n_start = tw
-                                    // ws10: the budget observability — a refusal is a
-                                    // LOUD error event (the ws09 seam) and the
+                                    // The budget observability — a refusal is a
+                                    // LOUD error event (the `f283537` seam) and the
                                     // generation's counters move; every served
                                     // request feeds the high-water aggregate
                                     let bsite = if rare { st.rare[0].bud_site } else { "" }
                                     let hit = !bsite.is_empty() || adm_hit
                                     if bsite == "region" {
-                                        // ws13: the runtime's own refusal — the cap
+                                        // The runtime's own refusal — the cap
                                         // in ledger units rides as the appended field
                                         ev_event(
                                             mut elog,
@@ -4343,9 +4343,9 @@ fn serve_main(
                                             gen_note(mut gens, cg, admitted, st.mem_rt, hit)
                                         }
                                     }
-                                    // ws12: the same record that becomes an access
+                                    // The same record that becomes an access
                                     // line becomes counter movement — one fold, no
-                                    // second pass (ws57: the fold takes the record's
+                                    // second pass (lobo#71: the fold takes the record's
                                     // numbers, so nothing of the pass can stay in
                                     // the counters)
                                     in life {
@@ -4360,9 +4360,9 @@ fn serve_main(
                                             admitted,
                                         )
                                     }
-                                    // ws28: with no access output configured nothing
+                                    // With no access output configured nothing
                                     // renders the record, so it is not kept — and
-                                    // since ws57 it does not leave the step's region
+                                    // since lobo#71 it does not leave the step's region
                                     // at all (`serve.step_pack`: copying a record out
                                     // is a copy of every string in it). With an
                                     // output it rides in `rare` and is copied once
@@ -4386,7 +4386,7 @@ fn serve_main(
                                 }
                                 streaming_now = st.streaming
                                 stream_file = st.stream_fd
-                                // ws67 (lobo#81): the step prepared a proxied
+                                // lobo#98 (lobo#81): the step prepared a proxied
                                 // exchange and left it unanswered; with it, the
                                 // access record packed for the account's tail
                                 if st.proxying && rare {
@@ -4411,17 +4411,17 @@ fn serve_main(
                                 }
                             }
                             if proxying_now {
-                                // ws67 (lobo#81): the EXCHANGE leaves the loop. A
+                                // lobo#98 (lobo#81): the EXCHANGE leaves the loop. A
                                 // generation already past its worker_shutdown_timeout
                                 // starts none (nothing was written: the row closes as
-                                // aborted). Otherwise (ws69, lobo#100) an idle proc of
+                                // aborted). Otherwise (lobo#100) an idle proc of
                                 // the pool takes it — else a new one on a new job
                                 // socket (a connect to the loop's own listener, and
                                 // its accept) — and the job and the record go down its
                                 // socket in one write; the row is out of the wait set
                                 // until the proc's line. A pair the host refuses (out
                                 // of descriptors) runs the exchange here, inside the
-                                // step, as every lobo before ws67 did.
+                                // step, as every lobo before lobo#98 did.
                                 if aborted_flag {
                                     net_close(fd) else |_| {}
                                     keep = false
@@ -4519,7 +4519,7 @@ fn serve_main(
                                             a4.body_bytes = d.body_bytes
                                             a4.proxied = via
                                             a4.up_addr = d.addr
-                                            // ws68 (lobo#99): 499, the client gone: no upstream status (`-`)
+                                            // lobo#103 (lobo#99): 499, the client gone: no upstream status (`-`)
                                             a4.up_status = if d.status == 499 || !via {
                                                 0
                                             } else {
@@ -4538,7 +4538,7 @@ fn serve_main(
                                         } else {
                                             n_stream = 0
                                             if !d.carry.is_empty() {
-                                                // ws69 (lobo#104): what was pipelined
+                                                // lobo#107 (lobo#104): what was pipelined
                                                 // during the exchange
                                                 carry_new = "{carry_new}{d.carry}"
                                                 n_head = if serve.carry_has_head(carry_new) {
@@ -4551,9 +4551,9 @@ fn serve_main(
                                     }
                                 }
                             } else if streaming_now {
-                                // ws49 (lobo#46): the body is streaming beside the
+                                // lobo#56 (lobo#46): the body is streaming beside the
                                 // loop; the request is logged, and the close decision
-                                // waits for the stream's report. ws56 (lobo#62): the
+                                // waits for the stream's report. lobo#70 (lobo#62): the
                                 // step handed the open file back and the stream
                                 // starts HERE, in a slot that keeps its proc. A
                                 // generation already past its worker_shutdown_timeout
@@ -4601,7 +4601,7 @@ fn serve_main(
                                 ev_event(mut elog, "notice", shell.ev_connection_retired(cg, nl))
                             }
                         }
-                        // the carry (ws57): bytes in a buffer of the row's own from
+                        // the carry: bytes in a buffer of the row's own from
                         // the pool, written in place; an emptied carry or a closed
                         // row gives its buffer back
                         if keep && carry_set && carry_new.len > 0 {
@@ -4660,9 +4660,9 @@ fn serve_main(
                     crows = w
                     cdead = 0
 
-                    // ws09: pump the pass's records through every access output
+                    // Pump the pass's records through every access output
                     // (ONE bounded append per sink per pass — emit never blocked
-                    // the serve path). ws57: an output's pending text is built here
+                    // the serve path). lobo#71: an output's pending text is built here
                     // and written here, so nothing but its descriptor, its open flag
                     // and its drop total outlives the pass; a pass that served
                     // nothing has nothing to pump.
@@ -4698,7 +4698,7 @@ fn serve_main(
                         }
                     }
 
-                    // 3b. ws06: the renewal daemon's events. Since ws56 (lobo#65)
+                    // 3b. `8fa6be6`: the renewal daemon's events. Since lobo#70 (lobo#65)
                     // the daemon is a proc beside the loop and an event is a line
                     // it wrote down the stream pipe (step 0b gathered them), so
                     // the accept path never waits on a CA — measured 5006 ms per
@@ -4708,10 +4708,10 @@ fn serve_main(
                     // eliminated (the "finally"). Every failure is LOUD (an error
                     // log line per attempt) with the named reason the flow
                     // carries. A host with no stream pipe ticks here, as every
-                    // lobo before ws56 did.
+                    // lobo before lobo#70 did.
                     if have_auto && running && !quitting {
                         if !acme_owner {
-                            // ws57 (lobo#69): not this hand's daemon —
+                            // lobo#71 (lobo#69): not this hand's daemon —
                             // look at the store once a second
                             if now - chain_look_ms >= 1000 {
                                 chain_look_ms = now
@@ -4746,7 +4746,7 @@ fn serve_main(
                         }
                         for aev in aevs {
                             if aev == "issued" {
-                                // ws57: resolved in this pass, and kept (under
+                                // Resolved in this pass, and kept (under
                                 // `in st`, materialized by `copy region`) only
                                 // when the server can load it: one SslConf per
                                 // issuance
@@ -4782,7 +4782,7 @@ fn serve_main(
                         }
                     }
 
-                    // 3c. ws69 (lobo#100): pool procs idle past `px_idle_ms`
+                    // 3c. lobo#107 (lobo#100): pool procs idle past `px_idle_ms`
                     // leave, and their job sockets close
                     if pxs.len > pxlive {
                         in life {
@@ -4790,7 +4790,7 @@ fn serve_main(
                         }
                     }
 
-                    // 4. retire drained generations (ws57: the table is rebuilt
+                    // 4. retire drained generations (lobo#71: the table is rebuilt
                     // only when one has actually drained — it was rebuilt every
                     // pass), 5. finish a quit once empty
                     if gens_retirable(gens) {
@@ -4804,7 +4804,7 @@ fn serve_main(
                         running = false
                     }
 
-                    // ws09: flush the error mirror. ws57: at the END of the pass,
+                    // Flush the error mirror. lobo#71: at the END of the pass,
                     // so every line the pass wrote is on disk when its region is
                     // freed (the flush sat before step 3b, and a line written
                     // after it waited in memory for the next pass)
@@ -4831,7 +4831,7 @@ fn serve_main(
         }
     }
 
-    // ws29 (lobo#8): retire the forwarder — ONE probe raise, the only
+    // lobo#11 (lobo#8): retire the forwarder — ONE probe raise, the only
     // self-raise left in lobo and the last four syscalls this process
     // spends on signals. The root supervisor would kill it at process
     // exit anyway ([conc.proc.root], measured); doing it here makes
@@ -4842,7 +4842,7 @@ fn serve_main(
         net_close(sig_r) else |_| {}
     }
 
-    // shutdown: flush-and-close the log outputs FIRST (the ws09
+    // shutdown: flush-and-close the log outputs FIRST (the `f283537`
     // flush-on-quit rule: the last request of a quit run is in the
     // log), then close connections, listeners, pid
     asinks = reopen_sinks(asinks)
@@ -4856,7 +4856,7 @@ fn serve_main(
         net_close(cfds[xi]) else |_| {}
         xi = xi + 1
     }
-    // ws49: the stream pipe last — a stream still running when `stop`
+    // The stream pipe last — a stream still running when `stop`
     // lands finds its socket closed above and its report goes nowhere
     if stream_r >= 0 {
         net_close(stream_r) else |_| {}
@@ -4865,7 +4865,7 @@ fn serve_main(
     if job_l >= 0 {
         net_close(job_l) else |_| {}
     }
-    // ws69: the exchange pool's idle procs leave with the loop
+    // The exchange pool's idle procs leave with the loop
     px_retire(mut pxs, 0, -1)
     if have_http {
         net_close(hl) else |_| {}
@@ -4893,20 +4893,20 @@ fn serve_main(
     if worker == 0 {
         shell.pid_remove(pidp) else |_| {}
     }
-    // ws57: `life` is the loop's to the end — everything `in life` built
+    // `life` is the loop's to the end — everything `in life` built
     // (the generations, the resolver) was read up to here
     let _st_bytes = region_bytes(life)
     0
 }
 
 // ------------------------------------------------------------------
-// ws17: readiness. The loop stops time-slicing (wolf-lang#127 landed
+// readiness. The loop stops time-slicing (wolf-lang#127 landed
 // `net_wait` at this pin) — one wait over every socket the process
 // owns replaces a deadline on each. Two small helpers say what a
 // wait answered and how long the next one may last.
 // ------------------------------------------------------------------
 
-/// ws32 (lobo#5): bind a listener the way the config asked. With
+/// lobo#15 (lobo#5): bind a listener the way the config asked. With
 /// `reuseport` on the `listen` line the socket is a MEMBER of a
 /// `SO_REUSEPORT` group (`net_listen_with`, [os.net.listen.opts],
 /// wolf-lang#234): N hands bind N members and the kernel wakes ONE of
@@ -4915,11 +4915,11 @@ fn serve_main(
 /// parks through the reactor; a member's queue is never raced). What
 /// the kernel does with the group is the host's: linux spreads it by
 /// 4-tuple hash, macOS hands every SYN to the newest bound member
-/// (s137; tests/serve/reuse_port_posture.lu), and the flag is honored
+/// (wolf-lang#240; tests/serve/reuse_port_posture.lu), and the flag is honored
 /// on both exactly as nginx honors it — documented in docs/WORKERS.md,
 /// never detected. A host whose runtime refuses the option BY NAME
 /// (windows: `unsupported` — aliasing it to SO_REUSEADDR would be a
-/// silent hijack, docs/platforms.md) gets the bind WITHOUT it: ws16's
+/// silent hijack, docs/platforms.md) gets the bind WITHOUT it: `3a9462d`'s
 /// bind-and-stand-by posture, one hand serving and the rest retrying
 /// each pass, and the third answer says so, so the caller can name it
 /// once. Without the flag this is `net_listen`. Answers (fd, bound,
@@ -4965,7 +4965,7 @@ fn bind_listener(addr: str, reuseport: bool) -> (int, bool, bool) {
 }
 
 /// Arm the bounded accept every listener in a many-hands lobo needs
-/// (ws17), and say nothing when the host declines — a listener whose
+///, and say nothing when the host declines — a listener whose
 /// deadline could not be armed still works, it just waits longer on a
 /// lost race.
 ///
@@ -4982,7 +4982,7 @@ fn bind_listener(addr: str, reuseport: bool) -> (int, bool, bool) {
 /// exactly what it saw); it is the thing a program that shares a
 /// listener owes the kernel, and the budget is how it pays.
 ///
-/// **THIS LINE IS WHY ws18 COULD DELETE THE ACCEPT TURN.** At the ws17
+/// **THIS LINE IS WHY `04e0840` COULD DELETE THE ACCEPT TURN.** At the `c893226`
 /// pin the deadline governed only the readiness WAIT, so a losing hand
 /// still parked in a blocking `accept(2)` until the next connection —
 /// alive at 0.0% CPU, answering no control verb, reaped by its own
@@ -4998,9 +4998,9 @@ fn arm_accept(l: int) {
 }
 
 // ------------------------------------------------------------------
-// ws67 (lobo#81): the proxied EXCHANGE beside the loop. The step
+// lobo#98 (lobo#81): the proxied EXCHANGE beside the loop. The step
 // prepares it (`proxy.prepare`) and hands back its job as text; the
-// loop gives it to a proc of its EXCHANGE POOL (ws69, lobo#100: an
+// loop gives it to a proc of its EXCHANGE POOL (lobo#107, lobo#100: an
 // idle one, else a new one on a new JOB SOCKET — a loopback connection
 // to its own job listener, and the accept of it), writing `j <client>
 // <id> <joblen> <taillen>\n<job><tail>` down that proc's socket — the
@@ -5035,15 +5035,15 @@ fn px_pair(jl: int, port: int) -> (int, int) {
     (w, r)
 }
 
-/// One proc of the EXCHANGE POOL (ws69, lobo#100): its handle, its
+/// One proc of the EXCHANGE POOL (lobo#100): its handle, its
 /// job socket's two ends (`jw` the loop's, `jr` the proc's; `jw` < 0
 /// marks a FREE entry, reused by the next proc made), the client of the
 /// exchange it runs (`sock`, -1 idle) and that exchange's id (the
 /// stream line's), when it last started or went idle (`since`), and
-/// when the loop asked it to stop (`stop_at`, 0 none). ws67 made a job
+/// when the loop asked it to stop (`stop_at`, 0 none). lobo#98 made a job
 /// socket and spawned a proc for every proxied request: the connect,
 /// the accept, the two closes, the task and its end were half the
-/// proxied throughput with one client in turn (notes/ws69-contract.md
+/// proxied throughput with one client in turn (lobo#107
 /// §2).
 struct PxSlot {
     w: Proc[int],
@@ -5336,9 +5336,9 @@ fn px_reap(jw: int, jr: int) {
 /// An exchange's account, read back (`px_account`): `ok` false when it
 /// did not arrive whole (the row closes, nothing is logged); the
 /// status relayed, the body's bytes, the upstream leg's ms, whether the
-/// connection closes, the clock where it ended (`end_ms`, ws69),
+/// connection closes, the clock where it ended (`end_ms`, lobo#107),
 /// `$upstream_addr`, what the client pipelined meanwhile (`carry`,
-/// ws69); and from the tail the access record (`has_acc`) and the
+/// lobo#107); and from the tail the access record (`has_acc`) and the
 /// step's two high waters.
 struct PxDone {
     ok: bool,
@@ -5476,7 +5476,7 @@ fn px_account(t: str) -> PxDone {
 }
 
 /// The step's access record and its two high waters as the exchange's
-/// tail (ws67): `<mem_hw>;<mem_rt>;<on>;` and, when `on` (an access
+/// tail: `<mem_hw>;<mem_rt>;<on>;` and, when `on` (an access
 /// output is configured), the fields a proxied line reads that the
 /// account does not carry — the client address, the request line and
 /// the request's headers — each `<len>:<bytes>`. Total.
@@ -5569,7 +5569,7 @@ fn acc_unpack(t: str) -> AccBack {
     AccBack { has: at >= 0, a: a, mem_hw: m1.0, mem_rt: m2.0 }
 }
 
-/// lobo#94 (ws67): what a start that fails after its control bind
+/// lobo#94: what a start that fails after its control bind
 /// takes back, in the reverse of the order it made it: the pid file
 /// (or whatever a failed write of it left), the control endpoint (the
 /// close of a unix listener unlinks its path, `[os.net.unix]`), and
@@ -5588,11 +5588,11 @@ fn start_undo(pidp: str, cl: int, have_ctrl: bool, listeners: List[int]) {
     }
 }
 
-/// lobo#96 (ws67): make this hand the configured user, for good —
+/// lobo#96: make this hand the configured user, for good —
 /// `std.process.set_ids(uid, gid, groups)`, one call (the groups, the
 /// group ids, the user ids, read back; `[os.proc.ids.set]`), with the
 /// ids `config.user_ids_host` resolved at the hand's start: nginx's
-/// worker lines exactly (notes/ws67-contract.md §2). One `[notice]` when it took; one
+/// worker lines exactly (lobo#98). One `[notice]` when it took; one
 /// `[emerg]` and false when it did not (an account gone since the
 /// master's check, or a host that refuses the change). exec and fs
 /// tiers. Total.
@@ -5632,7 +5632,7 @@ fn drop_privileges(ids: config.UserIds, mut el: ELog) -> bool {
     true
 }
 
-/// lobo#96 (ws67): every log file `c` names — each access output and
+/// lobo#96: every log file `c` names — each access output and
 /// the error log — made if absent and given to `uid` (the owner only;
 /// the group stays, nginx's `lw:root` after a reopen), so a hand that
 /// is no longer root can open it for append. nginx's master does this
@@ -5687,22 +5687,22 @@ fn join_ints(xs: List[int]) -> str {
 }
 
 /// Bind a control endpoint, TCP or unix, by the shape of its address
-/// (ws17, wolf-lang#227). The answer is an ordinary net listener
+/// (wolf-lang#227). The answer is an ordinary net listener
 /// either way; `net_port` is `io` on the unix one, which is why the
 /// caller takes the ENDPOINT STRING back rather than a port.
 ///
 /// A unix bind that finds something already at the path is `exists`
 /// and lobo refuses rather than unlinking: the path may be another
 /// master's live socket, or an operator's own file ([os.net.unix]'s
-/// own note). ws67 (lobo#94) takes over ONE case, a stale socket,
+/// own note). lobo#98 (lobo#94) takes over ONE case, a stale socket,
 /// under the rule lobo already applies to a stale pid file
 /// (`stale_control`): a socket nobody answers on, whose pid file
 /// (`pidp`, "" for a hand) names no live process, is removed with one
-/// `[warn]` and bound. Until ws67 a lobo ended by SIGKILL, or a start
+/// `[warn]` and bound. Until lobo#98 a lobo ended by SIGKILL, or a start
 /// that failed after its bind, left the socket and every later start
 /// refused on it until an operator removed it by hand. A host with no
 /// unix family refuses BY NAME here — that is the whole reason the row
-/// is `unsupported` and not a bare `io` (ws15 filed #227 because it
+/// is `unsupported` and not a bare `io` (`e1c9d31` filed #227 because it
 /// could not tell the two apart).
 ///
 /// Answers (fd, endpoint-string) or (-1, reason) — the caller prints
@@ -5740,7 +5740,7 @@ fn bind_control(addr: str, pidp: str) -> (int, str) {
     (l, "127.0.0.1:{port}")
 }
 
-/// lobo#94 (ws67): may a start take over the unix control path `path`,
+/// lobo#94: may a start take over the unix control path `path`,
 /// which its bind found occupied? Only a STALE SOCKET: the path is a
 /// socket (`fs_lstat` kind 5, `[os.fs.stat]` — an ordinary file, a
 /// directory or a link is the operator's and is never removed), a dial
@@ -5748,7 +5748,7 @@ fn bind_control(addr: str, pidp: str) -> (int, str) {
 /// live lobo answers its own socket, so a live lobo's path is never
 /// taken), and the pid file names no live process (`pid_alive`). The
 /// pinned nginx refuses every path that exists at `listen unix:`
-/// (measured, notes/ws67-contract.md §2); this is the rule both servers
+/// (measured, lobo#98); this is the rule both servers
 /// apply to a stale PID FILE, applied to lobo's own endpoint, which
 /// nginx has no twin of. fs, net and exec tiers. Total.
 fn stale_control(path: str, pidp: str) -> bool {
@@ -5776,7 +5776,7 @@ fn stale_control(path: str, pidp: str) -> bool {
     refused && !pid_alive(pidp)
 }
 
-/// lobo#94 (ws67): whether the pid file at `pidp` names a process that
+/// lobo#94: whether the pid file at `pidp` names a process that
 /// is alive. `os_signal_send(pid, 0)` sends nothing and answers whether
 /// the process exists (`[os.signal.send]`, XCU kill's signal 0):
 /// `not_found` is no such process, `denied` a live one of another
@@ -5810,7 +5810,7 @@ fn pid_alive(pidp: str) -> bool {
     alive
 }
 
-/// One unix bind of the control endpoint (ws17, split out at ws67):
+/// One unix bind of the control endpoint (`c893226`, split out at lobo#98):
 /// (fd, endpoint) bound, (-2, reason) when something exists at the
 /// path, (-1, reason) for every other refusal. Total.
 fn bind_control_unix(addr: str, path: str) -> (int, str) {
@@ -5840,7 +5840,7 @@ fn bind_control_unix(addr: str, path: str) -> (int, str) {
             // cannot see: `sun_path` is about a hundred bytes on
             // every unix — 104 on macOS, 108 on linux — and a
             // control socket under a long prefix silently exceeds
-            // it. MEASURED at ws17 with a 126-byte scratch path.
+            // it. MEASURED at `c893226` with a 126-byte scratch path.
             if path.len > 100 {
                 return (
                     -1,
@@ -5861,7 +5861,7 @@ fn accept_pause_ms() -> int {
     500
 }
 
-/// ws64 (lobo#84): one descriptor to hold in reserve — `/dev/null`,
+/// lobo#86 (lobo#84): one descriptor to hold in reserve — `/dev/null`,
 /// or the configuration file itself where the host has no such device
 /// (the file exists: it was just read) — or -1 when neither opens.
 /// Held, never read. fs tier. Total.
@@ -5885,7 +5885,7 @@ fn reserve_take(conf_path: str) -> int {
     -1
 }
 
-/// ws64 (lobo#84): whether the host has a descriptor to give right
+/// lobo#86 (lobo#84): whether the host has a descriptor to give right
 /// now — one is asked for and given straight back. The question the
 /// control accept asks before it accepts. A host with no `/dev/null`
 /// answers no every time, which costs the reserve a round trip an
@@ -5902,7 +5902,7 @@ fn descriptor_free() -> bool {
     got
 }
 
-/// ws64 (lobo#84): WHY the host refused a descriptor just now, as
+/// lobo#86 (lobo#84): WHY the host refused a descriptor just now, as
 /// (number, message) — or (0, "") when it cannot be said. `net_accept`
 /// answers `io` and nothing more, and `os_error` serves the fs family
 /// only at this pin ([os.fs.error]), so the reason is read by asking
@@ -5961,7 +5961,7 @@ fn row_idle_ms(dst: int, opts: serve.ServerOpts) -> int {
     opts.keepalive_timeout_ms
 }
 
-/// ws64 (lobo#84): the rows one round of making room closes — the
+/// lobo#86 (lobo#84): the rows one round of making room closes — the
 /// least recently active of the IDLE rows among the first `rows`
 /// (`shell.reuse_batch` of them; ties go to the older row). A row is
 /// idle when it waits on its client with nothing of a request held:
@@ -6013,19 +6013,19 @@ fn idle_pick(
     out
 }
 
-/// ws49 (lobo#46), ws51: how many streams may be parked beside the
+/// lobo#56 (lobo#46), lobo#59: how many streams may be parked beside the
 /// loop while a budgeted small body still gets its capped proc:
 /// `3·max(cpus, 2) - 2` — 4, 10 and 46 on 1, 4 and 16 cpus, against a
 /// measured 6, 14 and 62 at wolf 0.2.24 (serve_main's note has the
-/// table; ws49's `cpus / 2 - 2` was the 0.2.22 pool's). Since wolf
+/// table; lobo#56's `cpus / 2 - 2` was the 0.2.22 pool's). Since wolf
 /// 0.2.29 the pool has no such limit and this is lobo's own margin
-/// (ws63). Pure and total.
+///. Pure and total.
 fn stream_room(cpus: int) -> int {
     let t = if cpus < 2 { 2 } else { cpus }
     3 * t - 2
 }
 
-/// ws49: where `fd` sits in `xs`, or -1 — the finished-stream lookup
+/// Where `fd` sits in `xs`, or -1 — the finished-stream lookup
 /// (a handful of streams end in one pass). Pure and total.
 fn index_in(xs: List[int], fd: int) -> int {
     var i: int = 0
@@ -6050,7 +6050,7 @@ fn ready_has(ready: List[int], fd: int) -> bool {
     false
 }
 
-/// ws29 (lobo#8): THE SIGNAL FORWARDER. One proc, parked in
+/// lobo#11 (lobo#8): THE SIGNAL FORWARDER. One proc, parked in
 /// `os_signal_wait` for the life of the process, that turns a signal
 /// into READINESS on a socket the poll loop already waits on — so the
 /// loop never asks whether a signal arrived and pays nothing per pass
@@ -6061,9 +6061,9 @@ fn ready_has(ready: List[int], fd: int) -> bool {
 /// pending signal comes back before the probe and the probe bounds the
 /// wait). It was correct and it was not free — `kill` + `getpid` +
 /// `rt_sigreturn` + the runtime's self-pipe `write`, four syscalls
-/// every `sig_poll_ms`, MEASURED at ws27 as ~0.12 syscalls per request
+/// every `sig_poll_ms`, MEASURED at lobo#9 as ~0.12 syscalls per request
 /// at N=4 (docs/PROFILE.md's count table; lobo#8). The clean shape was
-/// blocked at the ws08 pin by wolf-lang#136 — s43's cluster partition
+/// blocked at the `cbf52e7` pin by wolf-lang#136 — the whole-program cluster partition
 /// put a task-entry shim outside its spawner's object and the LLVM
 /// tier refused the address — and the header promised the flip the
 /// sprint after the fix entered the pin. #136 is closed and the pin is
@@ -6105,7 +6105,7 @@ fn sig_forwarder(w: int, mask: int, probe: int) -> int {
 
 /// How long this pass's `net_wait` may block, in milliseconds.
 ///
-/// ws29: there is no signal floor any more. Through ws28 the floor was
+/// There is no signal floor any more. Through lobo#10 the floor was
 /// the SELF-RAISE POLL's 25 ms, and the comment here called it "the
 /// honest limit on how much of #127's win a server that must notice a
 /// SIGHUP can take", because signals had no readiness handle in the
@@ -6146,16 +6146,16 @@ fn held_of(gens: List[GenRow], gen: int) -> int {
 }
 
 // ------------------------------------------------------------------
-// ws16: the master — many hands (D73, D7 kept). With `worker_processes
+// The master — many hands (D7 kept). With `worker_processes
 // N` (N >= 2) the process that ran `lobo serve` binds NO http listener:
 // it starts N workers through `os_spawn` (this executable, `serve`,
 // the same prefix and config, `--worker i --worker-control <ep>`),
 // each of which is today's one spawn-free poll loop in its own os
 // process, and it supervises them over their loopback control
-// endpoints — the ws15 order desk, one per hand. Every operator verb
+// endpoints — the `e1c9d31` order desk, one per hand. Every operator verb
 // the master takes FANS OUT: `reload` rolls through the hands one at
 // a time (each swaps its own generation and drains the old one in
-// place — the ws08 drain, per process), `quit` drains every hand then
+// place — the `cbf52e7` drain, per process), `quit` drains every hand then
 // exits, `stop` stops them fast, `reopen` cycles every hand's outputs,
 // `status` folds each hand's stanza into per-worker rows. A hand that
 // stops answering is reaped and replaced; the count is in its row.
@@ -6189,10 +6189,10 @@ fn held_of(gens: List[GenRow], gen: int) -> int {
 /// The endpoint a hand's control listener will bind, given the
 /// MASTER's own address and the hand's ordinal.
 ///
-/// ws17: when the master's endpoint is a unix socket, so are its
+/// When the master's endpoint is a unix socket, so are its
 /// hands' — `unix:/run/lobo/control.sock` gives each hand
 /// `…/control.sock.wN`, a sibling in the operator's own directory, so
-/// a HAND's order desk is a uid boundary too (ws16 could only offer it
+/// a HAND's order desk is a uid boundary too (`3a9462d` could only offer it
 /// a loopback port, reachable by every local user on the box). The
 /// path is one the master's configuration NAMES, which is exactly the
 /// case `[os.net.unix]` says a program may unlink unconditionally —
@@ -6200,7 +6200,7 @@ fn held_of(gens: List[GenRow], gen: int) -> int {
 /// SIGKILLed predecessor left behind. That removal is the master's,
 /// never a hand's: the process that BOUND a path owns it.
 ///
-/// Otherwise it is ws16's loopback probe, and the release-to-rebind
+/// Otherwise it is `3a9462d`'s loopback probe, and the release-to-rebind
 /// window is real (wolf-lang#121's lesson): a hand whose endpoint was
 /// taken in the gap fails its own bind and exits 1, and the master
 /// replaces it with a fresh one — the supervision path IS the retry.
@@ -6220,7 +6220,7 @@ fn worker_endpoint(master_ctrl: str, i: int, taken: List[int]) -> str {
     free_endpoint(taken)
 }
 
-/// lobo#23 (ws36): remove the socket file of a hand the master has
+/// lobo#23: remove the socket file of a hand the master has
 /// just REAPED, when its endpoint is a `unix:` path.
 ///
 /// A hand's own `net_close` of its control listener unlinks the path,
@@ -6229,7 +6229,7 @@ fn worker_endpoint(master_ctrl: str, i: int, taken: List[int]) -> str {
 /// alive with its `.wN` on disk. The shutdown tail reaps an unreachable
 /// hand at once and a slow one after its 1 s budget, both with
 /// `os_kill`, and either way the kill can land before the unlink —
-/// measured at ws36: 0 in 1,200 lane-runs of `control_unix_e2e.lu` as
+/// measured at lobo#26: 0 in 1,200 lane-runs of `control_unix_e2e.lu` as
 /// the box schedules it, and 285 of 300 checked lane-runs red once the
 /// drop-to-unlink gap is widened to 100 µs. The path is one the master
 /// MINTED (`worker_endpoint`, which already removes a SIGKILLed
@@ -6315,7 +6315,7 @@ fn binary_identity(path: str) -> str ! {not_found, denied, io} {
 
 /// Start worker `i` (1-based): pick its endpoint, spawn this
 /// executable as a hand WITH THE MASTER'S LISTENERS IN ITS INHERIT SET
-/// (ws17), log `worker-started`, and answer the child handle with the
+///, log `worker-started`, and answer the child handle with the
 /// endpoint — or (-1, "") with the reason logged as an error (the loop
 /// retries on its next pass). A replacement whose identity changed returns
 /// (-2, ""): the slot is retired, not retried, so one refusal is one
@@ -6326,7 +6326,7 @@ fn binary_identity(path: str) -> str ! {not_found, denied, io} {
 /// child as descriptors 3, 4, … in that order — the numbering IS the
 /// contract ([os.proc.inherit]), so the hand is told only HOW MANY
 /// rode down, never a descriptor number, and it adopts them by
-/// position. `--hands N` retired with the accept turn at ws18. ws76
+/// position. `--hands N` retired with the accept turn at `04e0840`. lobo#124
 /// adds only a private `--shared-admission` bit when more than one hand
 /// really inherits the set, so a one-hand master never yields to a
 /// nonexistent sibling. Both processes hold their own descriptor for the
@@ -6336,7 +6336,7 @@ fn binary_identity(path: str) -> str ! {not_found, denied, io} {
 ///
 /// A host that answers `unsupported` to a non-empty set (windows —
 /// handle inheritance exists there but a SOCKET is not a small stable
-/// number a parent can name by position) falls back to ws16's shape:
+/// number a parent can name by position) falls back to `3a9462d`'s shape:
 /// `os_spawn` with no descriptors, and the hand binds and stands by.
 /// The fallback is named out loud, once per spawn. Total.
 fn spawn_worker(
@@ -6470,7 +6470,7 @@ fn reap_worker(h: int, i: int, reason: str, mut el: ELog) -> int {
     code
 }
 
-/// ws62 (px25's finding (c)): the port a hand's control endpoint
+/// lobo#80 (finding (c)): the port a hand's control endpoint
 /// rides on, as the master's table keeps it — 0 for a `unix:` sibling
 /// (its path is derived), the TCP port otherwise, -1 for none (a spawn
 /// that found no endpoint). Pure and total.
@@ -6627,8 +6627,8 @@ fn master_stanza(
             }
         }
         sum_bytes = sum_bytes + lb
-        // ws62 (px25's finding (d)): the hand's pid, from its spawn
-        // handle (`os_proc_pid`, s219) — what an operator signals with
+        // lobo#80 (finding (d)): the hand's pid, from its spawn
+        // handle (`os_proc_pid`, wolf-lang#636) — what an operator signals with
         // `kill` where the master's `stop` will not do; -1 for an empty
         // slot
         var hpid: int = -1
@@ -6674,14 +6674,14 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     if !config.user_gate(c0) {
         return 1
     }
-    // ws68: root with no `user` line — the master prints the default's
+    // Root with no `user` line — the master prints the default's
     // one line, once (no account named `nobody`; or, where its hands
     // keep root, why)
     let rn = config.root_note_host(c0)
     if !rn.is_empty() {
         eprint("lobo: [warn] {rn}")
     }
-    // ws64 (lobo#84): as serve_main's — the refusal and the start
+    // lobo#86 (lobo#84): as serve_main's — the refusal and the start
     // warning are the master's to print, once
     let conn_err = config.conn_check(c0)
     if !conn_err.is_empty() {
@@ -6699,7 +6699,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     if !nn.is_empty() {
         eprint("lobo: [warn] {nn}")
     }
-    // ws62 (px25's finding (a)): the named deltas of a many-server
+    // lobo#80 (finding (a)): the named deltas of a many-server
     // config, once, by the master
     for line in config.vhost_notes(c0).lines() {
         eprint("lobo: [warn] {line}")
@@ -6714,7 +6714,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
         eprint("lobo: [emerg] cannot record binary identity at {exe}: {e}; no worker started")
         return 1
     }
-    // ws49 (lobo#54): the master's endpoint under the prefix, as
+    // lobo#56 (lobo#54): the master's endpoint under the prefix, as
     // serve_main's; each hand's `.wN` sibling then lives there too
     let ctrl = shell.control_endpoint(c0, prefix)
     let pidp = shell.pid_path(c0, prefix)
@@ -6765,18 +6765,18 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
         ctrl_ep = cb.1
         have_ctrl = true
     }
-    // ws62 (px25's finding (d)): the master's pid, nginx's format;
-    // ws63: from `os_pid`
+    // lobo#80 (finding (d)): the master's pid, nginx's format;
+    // From `os_pid`
     let mpid = os_pid()
     let mtext = shell.pid_text(mpid, shell.pid_endpoint(ctrl_ep, c0), pid_derived(c0))
     shell.pid_write(pidp, mtext) else |_| {
         eprint("lobo: [emerg] could not write pid file \"{pidp}\"")
-        // ws67 (lobo#94): the master's start takes back what it made
+        // lobo#98 (lobo#94): the master's start takes back what it made
         start_undo(pidp, cl, have_ctrl, List[int]())
         return 1
     }
 
-    // ws17: THE MASTER BINDS THE LISTENERS. This is nginx's shape and
+    // THE MASTER BINDS THE LISTENERS. This is nginx's shape and
     // it is reachable at this pin for the first time: `os_spawn_with`
     // hands a child the master's net handles as descriptors 3, 4, …
     // and `net_adopt_listener` takes them by position
@@ -6789,7 +6789,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     // one port. lobo does NOT take it, and the reason is measured
     // rather than preferred — on macOS a SO_REUSEPORT group hands
     // every SYN to the NEWEST bound socket, so N hands would be one
-    // server and N-1 idle sockets again, exactly ws16's posture with a
+    // server and N-1 idle sockets again, exactly `3a9462d`'s posture with a
     // different cause. linux distributes it by a 4-tuple hash, so
     // there `reuse_port` would work too; a server that picks its
     // architecture per host is a server with two architectures.
@@ -6798,22 +6798,22 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     // The master ACCEPTS on nothing: these handles are never in its
     // wait set. It holds them for its whole life because a REPLACEMENT
     // hand must inherit the same socket — a socket that closed with
-    // its holder is the gap ws16's failover had to cover.
-    // ws62 (px25's finding (a)): every listener of every server — the
+    // its holder is the gap `3a9462d`'s failover had to cover.
+    // lobo#80 (finding (a)): every listener of every server — the
     // plaintext ones, then the TLS ones, in the order the config names
     // them; that order is the descriptor order a hand adopts in, and
     // `lset` tells it which is which
     let mpl = config.listen_plain_addrs(c0)
     let mtl_addrs = config.listen_ssl_addrs(c0)
     let lset = shell.listen_set(mpl, mtl_addrs)
-    // ws32 (lobo#5): `listen … reuseport` is the OTHER shape, taken by
+    // lobo#15 (lobo#5): `listen … reuseport` is the OTHER shape, taken by
     // the operator's flag (nginx's grammar, nginx's default: off). The
     // master then binds NOTHING for the listeners: a group member that
     // never accepts would swallow its hash share of the connections,
     // so every member must be a hand's own (`bind_listener`). The
     // hands are spawned with an empty inherit set and bind for
     // themselves; a replacement binds a fresh member. Measured against
-    // the inherited socket in docs/PROFILE.md's ws32 addendum.
+    // the inherited socket in docs/PROFILE.md's lobo#15 addendum.
     let mreuse = serve.listen_reuseport(c0)
     var lfds = List[int]()
     if !mreuse {
@@ -6842,7 +6842,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
         }
         if !bad.is_empty() {
             eprint("lobo: [emerg] {bad}")
-            // ws67 (lobo#94): until ws67 this took back the listeners
+            // lobo#98 (lobo#94): until lobo#98 this took back the listeners
             // and the pid file and left the control socket
             start_undo(pidp, cl, have_ctrl, lfds)
             return 1
@@ -6882,7 +6882,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
             sig_on = false
         }
     }
-    // ws29 (lobo#8): the master takes its signals the same way a hand
+    // lobo#11 (lobo#8): the master takes its signals the same way a hand
     // does — one parked forwarder, its self-pipe in the wait set. The
     // master polled EVERY pass, so the flip retires a raise-and-wait
     // round trip per supervision pass here too; the operator's
@@ -6918,8 +6918,8 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
 
     // the worker table (parallel primitive lists): child handle (-1 =
     // none yet), control endpoint's port, replacements, start time,
-    // consecutive unreachable passes, reaped-under-quit. ws62 (px25's
-    // finding (c)): the columns are stored IN PLACE by index and never
+    // consecutive unreachable passes, reaped-under-quit. lobo#80 (finding
+    // (c)): the columns are stored IN PLACE by index and never
     // rebuilt — `replace_int` built a new list per column per hand per
     // pass in the master's root region, never freed (+259 kB a minute
     // at four hands idle, 0.2.28). A hand's endpoint is kept as its
@@ -6932,7 +6932,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     var wup = List[int]()
     var wfail = List[int]()
     var wgone = List[bool]()
-    // ws17: when the master last PROBED each hand. The probe is a
+    // When the master last PROBED each hand. The probe is a
     // fresh TCP connection every time (there is no channel between a
     // master and its hands at this pin — nginx has a socketpair;
     // wolf-lang#235's inherited descriptor is what would give lobo
@@ -6943,7 +6943,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     // silence — three of them reap a hand that was serving fine
     // (MEASURED: an e2e run reaped a hand mid-load before this
     // interval existed). 200 ms is the rate a supervisor needs: since
-    // ws17 the hands share one socket, so a dead hand costs no
+    // `c893226` the hands share one socket, so a dead hand costs no
     // availability at all — the survivors are already accepting —
     // and the probe governs how fast the slot is REFILLED, not how
     // fast service returns.
@@ -6964,11 +6964,11 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     var wwstop = List[int]()
     var wowe = List[int]()
     var wping = List[int]()
-    // ws67 (lobo#96): the hands will not be root, so the master — which
+    // lobo#98 (lobo#96): the hands will not be root, so the master — which
     // is — makes every log file the configuration names and gives it to
     // the user before the first hand starts, and again before a reopen
     // reaches them (`give_logs`). The ids were resolved by the gate.
-    // ws68: with no `user` line too, as nginx's default (`hands_drop`)
+    // With no `user` line too, as nginx's default (`hands_drop`)
     let drops = config.hands_drop(c0, config.self_euid())
     var drop_uid = -1
     if drops {
@@ -7021,9 +7021,9 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
 
     var running = true
     var quitting = false
-    // the wait set, built once (it was two lists a pass). ws63: the
+    // the wait set, built once (it was two lists a pass). lobo#83: the
     // forwarder's read end is in it with or without a control
-    // listener. Through ws62 it was added only under `have_ctrl`, and
+    // listener. Through lobo#80 it was added only under `have_ctrl`, and
     // the wait below ran only under it too, so a master whose
     // configuration had no `control` directive never waited: it span a
     // whole core and heard no signal at all (measured at af0fa41 on
@@ -7044,8 +7044,8 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     var ms_n: int = 0
     var ms_was: int = 0
     var ms_buf = List[byte]()
-    // ws62 (px25's finding (c)): THE REGIONS, as the hands have them
-    // since ws57. `life` is where what the master keeps across passes
+    // lobo#80 (finding (c)): THE REGIONS, as the hands have them
+    // since lobo#71. `life` is where what the master keeps across passes
     // is built — a reload's frozen model and log output, bounded by the
     // reloads; a pass runs in `region pass` and everything it allocates
     // (the wait's answer, the probes' endpoints, a command line, a
@@ -7088,7 +7088,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                     List[int]()
                 }
             } else if !cwf.is_empty() {
-                // ws17: the master waits on its sockets the same way a
+                // The master waits on its sockets the same way a
                 // hand waits on its set ([os.net.wait]); the supervision
                 // pass below is this loop's timer work
                 cready = net_wait(cwf, wait_budget(false)) else |_| {
@@ -7158,7 +7158,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                 cc = -1
             }
             if sig_on && cc < 0 && ready_has(cready, sig_r) {
-                // ws29 (lobo#8): the forwarder's byte, read only on the
+                // lobo#11 (lobo#8): the forwarder's byte, read only on the
                 // pass a signal actually arrived
                 let b = net_read(sig_r, 1) else |_| { "" }
                 let m = shell.sig_unwire(b)
@@ -7202,7 +7202,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                     reply(cc, "quit: draining then exiting (generation {mgen}) workers={k}/{n}\n")
                     quitting = true
                 } else if verb == "reopen" {
-                    // ws67 (lobo#96): nginx's order ("Controlling nginx"):
+                    // lobo#98 (lobo#96): nginx's order ("Controlling nginx"):
                     // the master re-opens the logs and gives them to the
                     // workers' user, then the workers re-open them
                     if drops {
@@ -7215,7 +7215,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                     // the error log's pending lines go to the file they
                     // were meant for, then the file is closed so the next
                     // flush reopens it at its configured path (the hands'
-                    // reopen, ws57)
+                    // reopen, lobo#71)
                     if elog.have {
                         let fl = sink_flush_lines(
                             elog_st.s.path,
@@ -7244,7 +7244,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                 } else if verb == "reload" {
                     // the master parses FIRST (D2: the verdict is answered on
                     // the wire, and a rejected config reaches no hand), then
-                    // rolls the verb through the hands one at a time. ws62:
+                    // rolls the verb through the hands one at a time. lobo#80:
                     // what a reload keeps — the new frozen model, the log
                     // output it names, the four events' bodies — is built
                     // under `in life` (the parse in a region of its own), as
@@ -7343,7 +7343,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
             // pause, so a broken config cannot spin the master). Under a
             // quit a gone hand is reaped and NOT replaced; the master
             // exits once every hand is gone.
-            // ws62: every column is stored in place.
+            // Every column is stored in place.
             var polls: int = 0
             var polling = true
             while polling && polls < 2 * n + 8 {
@@ -7549,7 +7549,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                     now - wup[j],
                 )
                 if act == "retire-fatal" {
-                    // ws67 (lobo#96): a hand that could not become its
+                    // lobo#98 (lobo#96): a hand that could not become its
                     // user ended itself with exit 2; another would too
                     ev_log(
                         mut elog,
@@ -7570,7 +7570,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                 if act == "replace-paused" {
                     time_sleep_ms(250)
                 }
-                // ws62 (px25 (b)): the replacement starts at THIS
+                // lobo#80 (finding (b)): the replacement starts at THIS
                 // generation, with its config id, not at 1
                 let s = spawn_worker(
                     exe,
@@ -7648,7 +7648,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
         }
         k = k + 1
     }
-    // ws29 (lobo#8): retire the forwarder before the log closes
+    // lobo#11 (lobo#8): retire the forwarder before the log closes
     if sig_on {
         os_signal_raise(sprobe) else |_| {}
         net_close(sig_r) else |_| {}
@@ -7661,7 +7661,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     if have_ctrl {
         net_close(cl) else |_| {}
     }
-    // ws17: the master owns the listeners it bound; every hand owns
+    // The master owns the listeners it bound; every hand owns
     // its own descriptor for the same socket, so these closes are the
     // master's copies and nothing else's ([os.proc.inherit]'s
     // ownership clause). The hands are already gone by here.
@@ -7675,12 +7675,12 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
 // ------------------------------------------------------------------
 // signal-send — `-s verb` reaches the running master through its
 // control endpoint when the configuration names one, and by a real
-// signal to the pid file's pid when it does not (ws63:
+// signal to the pid file's pid when it does not (lobo#83:
 // `os_signal_send`, wolf 0.2.29 — wolf-lang#126's last half)
 // ------------------------------------------------------------------
 
 /// The client half of the endpoint, shared by `-s`, `status` and
-/// `control` (ws15): resolve the running master's endpoint from the
+/// `control`: resolve the running master's endpoint from the
 /// pid file and the secret to address it with from the configured
 /// token file. Answers ("", "") after printing the diagnostic — the
 /// caller returns 1.
@@ -7690,7 +7690,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
 /// TO — a reply needs a connection — so with no `control` directive
 /// they say exactly that instead of dialling the http port and
 /// printing a 400 at the operator. `-s` does have a fallback since
-/// ws63: `signal_main` sends the verb's signal before it gets here
+/// `signal_main` sends the verb's signal before it gets here
 /// (docs/CONTROL.md, docs/DRAIN.md).
 fn control_target(cli: shell.Cli) -> (str, str) {
     let c = config.load(cli.prefix, cli.conf)
@@ -7713,10 +7713,10 @@ fn control_target(cli: shell.Cli) -> (str, str) {
             return ("", "")
         },
     }
-    // ws62 (px25's finding (d)): the file holds the master's pid; the
+    // lobo#80 (finding (d)): the file holds the master's pid; the
     // endpoint is the one it records (0.1.3's file, or a port-0
     // control's second line), else the configuration's `control`.
-    // ws49 (lobo#54): a `unix:` control is recorded and configured as
+    // lobo#56 (lobo#54): a `unix:` control is recorded and configured as
     // written; a relative path is the prefix's, so this client
     // resolves it under its own `-p`, as the server did to bind it
     let ep = shell.endpoint_under(shell.endpoint_of(raw, shell.control_addr(c)), cli.prefix)
@@ -7744,7 +7744,7 @@ fn control_target(cli: shell.Cli) -> (str, str) {
 /// operator's `&&` never runs on a reload that did not happen; lobo
 /// parses in the MASTER (which is what lets it answer the verdict and
 /// name the generation that kept serving), and this is where that
-/// answer becomes the same exit code — the ws15 control differential
+/// answer becomes the same exit code — the `e1c9d31` control differential
 /// found the gap. A refusal, a rejection, an unknown verb and the
 /// named `upgrade` answer are all exit 1; everything else is 0.
 /// Total.
@@ -7772,8 +7772,8 @@ fn control_dead(ep: str) {
     )
 }
 
-/// ws49 (lobo#47): the diagnostic for an endpoint that took the verb
-/// and gave no answer inside the client's deadline. Until ws49 the
+/// lobo#56 (lobo#47): the diagnostic for an endpoint that took the verb
+/// and gave no answer inside the client's deadline. Until lobo#56 the
 /// three client paths read that silence as an empty reply, printed a
 /// blank line and exited 0, so `lobo status | grep …` could not tell
 /// "no answer" from "an answer with no match" and `lobo -s reload &&
@@ -7792,7 +7792,7 @@ fn control_silent(ep: str) {
 /// print the reply. nginx exit codes: a missing pid file is exit 1
 /// with the open() diagnostic; a refused endpoint (stale file, dead
 /// master) is exit 1. Loads the config first, as nginx does, to
-/// resolve the pid path — and, since ws15, the token file too.
+/// resolve the pid path — and, since `e1c9d31`, the token file too.
 fn signal_main(cli: shell.Cli) -> int {
     let c = config.load(cli.prefix, cli.conf)
     if config.ok(c) && shell.control_addr(c).is_empty() {
@@ -7821,8 +7821,8 @@ fn signal_main(cli: shell.Cli) -> int {
     control_exit(reply)
 }
 
-/// ws63: `-s <verb>` with no `control` directive — nginx's own door.
-/// The pid file names the master (ws62); the verb's MEANING goes to
+/// `-s <verb>` with no `control` directive — nginx's own door.
+/// The pid file names the master; the verb's MEANING goes to
 /// that pid as a real signal (`os_signal_send`, wolf 0.2.29), and the
 /// master takes it through the same verb dispatch a control line
 /// drives. Nothing is printed on success and the exit is 0, as
@@ -7877,7 +7877,7 @@ fn signal_send(cli: shell.Cli, c: config.Conf) -> int {
     0
 }
 
-/// `lobo control <verb>`: the endpoint's own CLI door (ws15). nginx's
+/// `lobo control <verb>`: the endpoint's own CLI door. nginx's
 /// `-s` takes exactly four words and lobo's takes exactly the same
 /// four — the parity `tools/lobo-shell` probes against the oracle — so
 /// the verbs nginx has no word for (`status`, `upgrade`, `ping`) get a
@@ -7912,7 +7912,7 @@ fn control_main(cli: shell.Cli) -> int {
 
 // ------------------------------------------------------------------
 // status — `lobo status [--format json]` reads the drain you can watch
-// off the running master's control channel (ws08)
+// off the running master's control channel
 // ------------------------------------------------------------------
 
 /// `lobo status [--format json]`: read the running master's control
@@ -7952,7 +7952,7 @@ fn status_main(cli: shell.Cli) -> int {
 
 // ------------------------------------------------------------------
 // cert status — `lobo cert status` reads the renewal daemon's own
-// record off the store (ws06 §4): the domain, its certificate expiry,
+// record off the store (`8fa6be6` §4): the domain, its certificate expiry,
 // and the last attempt/result — the operator's one-glance answer.
 // nginx has no analogue; lobo-native. Exit is nonzero (a `-t`-style
 // failure signal) when a cert-auto config's certificate is MISSING or
@@ -8012,7 +8012,7 @@ fn cert_status_main(cli: shell.Cli) -> int {
 // the -g feed and the main dispatch
 // ------------------------------------------------------------------
 
-/// Validate `-g "directives"` through the ws01 parser (same table,
+/// Validate `-g "directives"` through the `874a1f6` parser (same table,
 /// same named errors). v0 delta: the globals are VALIDATED but not
 /// merged into the served model (recorded — a full merge is a later
 /// sprint). Returns 0 when clean, 1 with an nginx-shaped diagnostic
@@ -8029,7 +8029,7 @@ fn check_globals(globals: str) -> int {
     0
 }
 
-/// The ws07 dry-run: `-t --request` answers what the config would DO
+/// The `6ec1806` dry-run: `-t --request` answers what the config would DO
 /// with each probe — matched server, matched location with the
 /// why-it-lost trace, effective directives with provenance, terminal
 /// decision — offline (the ONLY fs is the -t surface itself: config
@@ -8067,7 +8067,7 @@ fn dryrun_main(cli: shell.Cli) -> int {
             return 1
         }
         var tr = http.trace_new()
-        // ws62 (px25's finding (a)): the listener the probe's port names
+        // lobo#80 (finding (a)): the listener the probe's port names
         let listener = dryrun.probe_listener(c, p, plain_addr, tls_addr)
         let v = dryrun.decide(c, p, plain_addr, tls_addr, mut tr)
         var tls_line = ""
@@ -8176,19 +8176,19 @@ fn main() -> int {
                 cli.listeners,
             )
         }
-        // ws16/ws17: how many hands? `worker_processes` off the
+        // How many hands? `worker_processes` off the
         // config — 1 (the default) is today's one process; `auto`
         // resolves through `os_cpus()` (`[os.cpus]`, wolf-lang#233,
         // landed at this pin). The count is SCHEDULABLE cores, not
         // installed ones: it honours a cgroup cpu quota and an
         // affinity mask, so a container given two cpus of quota on a
-        // sixty-four-core host answers 2 — where ws16's
+        // sixty-four-core host answers 2 — where `3a9462d`'s
         // `/proc/cpuinfo` row count answered 64 and started
         // sixty-two hands that would never get a core between them.
         // The `io` row is NOT swallowed into a default: a host that
         // cannot answer says so and lobo runs one worker, which is a
         // different sentence from "this host has one core". macOS's
-        // ws16 notice retires — the call answers there.
+        // `3a9462d` notice retires — the call answers there.
         let c = config.load(cli.prefix, cli.conf)
         var n = 1
         if config.ok(c) {
@@ -8209,11 +8209,11 @@ fn main() -> int {
                 }
             }
         }
-        // ws67 (lobo#96): root with a `user` line is a master and its
+        // lobo#98 (lobo#96): root with a `user` line is a master and its
         // hands, with one hand too — nginx's shape (it has a master
         // unless `master_process off`, which lobo refuses by name): the
         // master keeps root for what needs it and the hands drop
-        // ws68: and root with no `user` line, nginx's default
+        // And root with no `user` line, nginx's default
         // (`hands_drop`: not where the drop cannot be made, nor with
         // `cert auto`)
         if n > 1 || config.ok(c) && config.hands_drop(c, config.self_euid()) {

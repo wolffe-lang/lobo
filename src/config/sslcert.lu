@@ -1,15 +1,15 @@
 //! member: true
-//! config/sslcert — the ssl_* half of the model (ws05): PEM loading,
+//! config/sslcert — the ssl_* half of the model: PEM loading,
 //! PKCS#8 Ed25519 key parsing, the cert/key PAIR check at -t time,
 //! leaf-first fullchain enforcement, and the SslConf value the tls
 //! module serves from. Lives in config/ because -t owns config-time
 //! validation (a cert lobo cannot validate is a NAMED config error,
-//! never a silent accept — the wsc02 honesty post), and because the
+//! never a silent accept — the honesty rule), and because the
 //! resolved cert material rides the same freeze-and-swap generation
 //! discipline the Conf does: reload builds a NEW SslConf and swaps
-//! whole, which is the ws04 keep-serving rule's cert-reload atomicity
+//! whole, which is the `327130e` keep-serving rule's cert-reload atomicity
 //! for free.
-//! Scope, honest (the sc22 ladder): the LEAF must be Ed25519 — lobo
+//! Scope, honest (the TLS ladder): the LEAF must be Ed25519 — lobo
 //! signs CertificateVerify with curve25519.sign and can sign with
 //! nothing else. An RSA/ECDSA leaf or key is a NAMED config error
 //! citing the roadmap row. Chain certificates above the leaf are
@@ -214,7 +214,7 @@ fn pem_blocks(text: str, label: str, mut lens: List[int]) -> List[byte] ! {bad} 
 }
 
 /// Concatenated DER of every CERTIFICATE block in a PEM text — the
-/// upstream-TLS trust-anchor currency (wsm04: std.x.tls.client takes
+/// upstream-TLS trust-anchor currency (`f3dc03a`: std.x.tls.client takes
 /// concatenated DER roots; DER is self-delimiting, so no lengths ride
 /// along). The `bad` row is a malformed block; ZERO blocks decode to
 /// an EMPTY list, the caller's error to name. Total otherwise.
@@ -457,7 +457,7 @@ fn ssl_warn(mut s: SslConf, msg: str) {
     s.warns = "{s.warns}\n{msg}"
 }
 
-/// lobo#38 (ws47): `ssl_dhparam` opens as nginx opens it. nginx's
+/// lobo#38: `ssl_dhparam` opens as nginx opens it. nginx's
 /// `ngx_http_ssl_merge_srv_conf` calls `ngx_ssl_dhparam` for every
 /// server that has a certificate — the server's own row, else the
 /// http one — so an absent or unreadable file is `BIO_new_file("…")
@@ -611,7 +611,7 @@ fn check_ciphers(c: Conf, srv: int, mut s: SslConf) {
 
 /// Load and validate one server's certificate + key pair, appending
 /// the entry to `s` when clean. Named errors for: an unreadable or
-/// non-PEM file, a non-Ed25519 leaf or key (the honest sc22 scope), a
+/// non-PEM file, a non-Ed25519 leaf or key (the honest TLS scope), a
 /// pair mismatch, and a fullchain that is not leaf-first (the classic
 /// operator stumble, named with the reorder). fs half — native +
 /// checked only.
@@ -699,7 +699,7 @@ fn load_pair(
         key_label == "DSA PRIVATE KEY" {
         ssl_err(
             mut s,
-            "certificate key \"{kp}\" is a {key_label} — lobo signs with Ed25519 only at this pin (the sc22 ladder; RSA and ECDSA are std.x.tls roadmap rows), and a key it cannot use is refused by name, never accepted silently",
+            "certificate key \"{kp}\" is a {key_label} — lobo signs with Ed25519 only at this pin (the TLS ladder; RSA and ECDSA are std.x.tls roadmap rows), and a key it cannot use is refused by name, never accepted silently",
             file,
             line,
         )
@@ -736,7 +736,7 @@ fn load_pair(
     if kinfo.alg != "ed25519" {
         ssl_err(
             mut s,
-            "certificate key \"{kp}\" is {kinfo.alg} — lobo signs with Ed25519 only at this pin (the sc22 ladder; RSA and ECDSA are std.x.tls roadmap rows), and a key it cannot use is refused by name, never accepted silently",
+            "certificate key \"{kp}\" is {kinfo.alg} — lobo signs with Ed25519 only at this pin (the TLS ladder; RSA and ECDSA are std.x.tls roadmap rows), and a key it cannot use is refused by name, never accepted silently",
             file,
             line,
         )
@@ -761,7 +761,7 @@ fn load_pair(
     if leaf_alg != "ed25519" {
         ssl_err(
             mut s,
-            "certificate \"{cp}\" carries a {leaf_alg} public key — lobo validates and serves Ed25519 only at this pin (the sc22 ladder; RSA and ECDSA are std.x.tls roadmap rows), and a certificate it cannot validate is refused by name, never accepted silently",
+            "certificate \"{cp}\" carries a {leaf_alg} public key — lobo validates and serves Ed25519 only at this pin (the TLS ladder; RSA and ECDSA are std.x.tls roadmap rows), and a certificate it cannot validate is refused by name, never accepted silently",
             file,
             line,
         )
@@ -890,7 +890,7 @@ fn server_names_of(c: Conf, srv: int) -> str {
 /// Resolve the TLS serving material from a parsed model: one entry
 /// per server block with an `ssl` listen, certificates loaded and the
 /// pair VALIDATED (-t's job — the reload path calls this too, and the
-/// ws04 keep-serving rule holds because a resolve with a named error
+/// `327130e` keep-serving rule holds because a resolve with a named error
 /// never replaces the serving generation's SslConf). `prefix` is the
 /// -p prefix relative paths resolve against. fs half — native +
 /// checked only; a Conf that failed to parse resolves to ssl_none.
@@ -925,7 +925,7 @@ pub fn ssl_resolve(c: Conf, prefix: str) -> SslConf {
                 let cert_arg = nearest_arg(c, srv, "ssl_certificate")
                 let key_arg = nearest_arg(c, srv, "ssl_certificate_key")
                 if cert_arg.1 < 0 && auto_server(c) == srv {
-                    // ws06: a cert-auto block resolves its pair from
+                    // A cert-auto block resolves its pair from
                     // the STORE. Not-yet-issued is PENDING, never a
                     // config error — the server starts, serves the
                     // challenge route, and the issuance's own reload
@@ -998,7 +998,7 @@ pub fn ssl_resolve(c: Conf, prefix: str) -> SslConf {
 
 /// The entry index serving `sni_host`: exact case-insensitive match
 /// against each entry's server_name list (RFC 6125 wildcards are
-/// named residue upstream — sc22's exact-label rule holds here), the
+/// named residue upstream — the exact-label rule holds here), the
 /// default entry for "" or an unmatched name (nginx: SNI selects the
 /// server; an unknown name falls to the default server). -1 when no
 /// ssl entries exist. Total.

@@ -9,14 +9,14 @@
 //! lives in serve/ (the io half); `route`, the path decoders, and the
 //! response templates stay here because they are pure — serve/ imports
 //! http, never the other way (ARCHITECTURE.md's locked direction, and
-//! the ws02 contract's routing-purity rule: route imports no io).
+//! the `003f3cc` contract's routing-purity rule: route imports no io).
 //! File-header note (F-0016): comments never sit directly above a
 //! dotted call in this repo; `wolf fmt` splits the call at the dot.
 
 use config
 
-/// This module's interface version. Bumped from the ws00 stub as
-/// wsc01's first real surface lands. Total; never traps.
+/// This module's interface version. Bumped from the `830eb55` stub as
+/// the first real surface lands. Total; never traps.
 pub fn version() -> str {
     "0.1.0"
 }
@@ -166,12 +166,12 @@ pub fn has_control(s: str) -> bool {
 /// "Request Header Or Cookie Too Large"). `max_headers` caps the
 /// field count, `max_header_total` the header block's bytes. Chunk
 /// framing bounds live with the decoder (`max_chunk_digits`).
-/// `memory_budget` (ws10) is a DIFFERENT instrument riding the same
+/// `memory_budget` is a DIFFERENT instrument riding the same
 /// struct: the per-request admitted-bytes budget (0 = off) — the
 /// fence bounds inputs with input-shaped statuses (400/413/414), the
 /// budget bounds a request's admitted memory with a 503; the fence
 /// fires first at every site (docs/BUDGET.md). serve/ enforces it;
-/// the parser never reads it. `nodelay` (ws24) is the third rider:
+/// the parser never reads it. `nodelay` is the third rider:
 /// `tcp_nodelay` resolved — true (the default, the runtime's own
 /// posture since wolf-lang#254) leaves TCP_NODELAY set on every
 /// accepted stream, false puts Nagle back on accept. The entry's
@@ -330,7 +330,7 @@ fn eq_fold(s: str, lower: str) -> bool {
 /// `s` starts with the already-lowercase ASCII literal `lower` under
 /// an ASCII fold. Total.
 fn starts_with_fold(s: str, lower: str) -> bool {
-    // ws60: `s` is client bytes (a request target) held as a `str`, so
+    // `s` is client bytes (a request target) held as a `str`, so
     // the fixed-offset prefix `s[0..lower.len]` could land inside a
     // multi-byte scalar and fault `bounds` (`[mem.str.get]`). `.get`
     // answers `none` there instead of trapping, and a split is a
@@ -355,7 +355,7 @@ fn contains_fold(s: str, needle: str) -> bool {
     var at: int = 0
     let last = s.len - needle.len
     while at <= last {
-        // ws60: an offset `at` into client bytes may split a scalar;
+        // An offset `at` into client bytes may split a scalar;
         // `.get` answers `none` rather than faulting, and a window that
         // is not a code-point boundary holds a non-ASCII byte, so it
         // can never fold-equal the ASCII `needle` — skip it. (Callers
@@ -374,7 +374,7 @@ fn contains_fold(s: str, needle: str) -> bool {
 /// WITHOUT materializing for the names a static request carries (each
 /// a view into rodata), and by `lower()` (the same bytes, built) for
 /// any other. A name with no uppercase byte is its own lowercase and
-/// never comes here. ws28: the parser materialized every name of
+/// never comes here. lobo#10: the parser materialized every name of
 /// every request (four arena allocations and four `String`s for
 /// `ab`'s four headers); the record then lowered them a second time.
 /// Total.
@@ -420,7 +420,7 @@ fn lower_known(name: str) -> str {
 
 /// Case-insensitive ASCII equality of `s` against an already-lower
 /// literal `lower`. An ASCII `s` is folded through views (no
-/// materialization — ws28); a non-ASCII `s` takes `lower()`, so the
+/// materialization — lobo#10); a non-ASCII `s` takes `lower()`, so the
 /// Unicode mapping it always had (a Kelvin sign lowercases to `k`)
 /// still holds on that path. Total.
 fn eq_ci(s: str, lower: str) -> bool {
@@ -660,7 +660,7 @@ fn end_header_line(
 /// The four-tag row is deliberate (W0602 allowed): each tag is a
 /// distinct status the caller writes, and the doc above is its home.
 ///
-/// ws59 (lobo#68): ONE WALK over the head's bytes. Through ws58 the
+/// lobo#74 (lobo#68): ONE WALK over the head's bytes. Through lobo#73 the
 /// head was split into a list of lines by one byte loop, and each line
 /// was then searched (`find` for the two spaces, the `?`, each colon),
 /// tested (`is_token`, the target's bytes), trimmed and folded by
@@ -1185,7 +1185,7 @@ pub fn decode_chunked(body: str, limits: Limits) -> str ! {malformed, too_large}
         if guard > 1000000 {
             return malformed
         }
-        // read the chunk-size line up to CRLF. ws60: `body` is client
+        // read the chunk-size line up to CRLF. lobo#75: `body` is client
         // bytes held as a `str`; a chunk whose size splits a multi-byte
         // scalar would make a fixed-offset slice fault `bounds`
         // (`[mem.str.get]`). Every slice here is `.get`, and a `none`
@@ -1252,7 +1252,7 @@ pub fn decode_chunked(body: str, limits: Limits) -> str ! {malformed, too_large}
 /// with a distinct cause a caller may log differently.)
 #[allow(w0602)]
 pub fn percent_decode(s: str) -> str ! {malformed, invalid} {
-    // ws28: a target with no `%` decodes to ITSELF — the loop below
+    // A target with no `%` decodes to ITSELF — the loop below
     // would push every byte and validate what is already a `str` —
     // so the answer is the input, a view, and nothing materializes.
     // Exact by the function's own definition (only `%xx` changes a
@@ -1267,7 +1267,7 @@ pub fn percent_decode(s: str) -> str ! {malformed, invalid} {
     if !has_pct {
         return s
     }
-    // ws60: walk the BYTES, never index the `str`. A target may carry
+    // Walk the BYTES, never index the `str`. A target may carry
     // raw non-ASCII octets, so `s[i..i+1]` or the hex slices `s[i+1..
     // i+2]` could land inside a multi-byte scalar and fault `bounds`
     // (`[mem.str.get]`) — the `%`-escape trap. `%XX` is three ASCII
@@ -1323,7 +1323,7 @@ pub fn normalize_path(p: str) -> str ! {malformed} {
     }
     let trailing = p.ends_with("/")
     let n = p.len
-    // ws28: a path that is ALREADY canonical — every `/`-separated
+    // A path that is ALREADY canonical — every `/`-separated
     // segment non-empty and neither `.` nor `..`, with at most one
     // empty segment and only as the last (the preserved trailing
     // slash) — normalizes to itself: the loop below would push each
@@ -1366,7 +1366,7 @@ pub fn normalize_path(p: str) -> str ! {malformed} {
 
 /// Is the rooted path `p` already in normal form — no empty segment
 /// except a trailing one, no `.` and no `..` segment? The scan that
-/// lets `normalize_path` answer its input as a view (ws28). Total.
+/// lets `normalize_path` answer its input as a view. Total.
 fn is_canonical(p: str) -> bool {
     // `start` is the offset of the current segment; a segment ends at
     // a `/` or at the end of `p`
@@ -1418,8 +1418,8 @@ fn apply_segment(mut segs: List[str], seg: str) -> () ! {malformed} {
 
 // ------------------------------------------------------------------
 // routing — a PURE function of the config model and the request meta
-// (ws02 contract §4: touches no socket, no fs, no clock; ws07's
-// dry-run and ws11's replay consume it directly). serve/ EXECUTES the
+// (`003f3cc` contract §4: touches no socket, no fs, no clock; `6ec1806`'s
+// dry-run and `783dda7`'s replay consume it directly). serve/ EXECUTES the
 // decision — the stat, the read, the write — this only decides.
 // ------------------------------------------------------------------
 
@@ -1431,7 +1431,7 @@ fn apply_segment(mut segs: List[str], seg: str) -> () ! {malformed} {
 /// the server root), `is_alias` whether alias replaced the prefix.
 /// `content_type` is left "" here — serve/ maps the extension through
 /// the `types` model, which is io-free but lives with the writer.
-/// `max_ranges` is the `max_ranges` in effect (ws41): -1 unlimited
+/// `max_ranges` is the `max_ranges` in effect: -1 unlimited
 /// (nginx's default), 0 ranges off, else the most ranges honoured.
 pub struct Decision {
     status: int,
@@ -1472,7 +1472,7 @@ fn location_key(c: config.Conf, i: int) -> (str, str) {
     ("", "")
 }
 
-/// The route trace (ws07): every candidate the matcher CONSIDERED,
+/// The route trace: every candidate the matcher CONSIDERED,
 /// with the reason it won or lost — the operator's real question.
 /// Parallel primitive lists on purpose: a List of a bool-mixing
 /// struct is refused on the native tier (wolf-lang#144), and the
@@ -1557,13 +1557,13 @@ fn server_names_join(c: config.Conf, srv: int) -> str {
 /// replaces the matched prefix (the LOBO-L003 slash class applied at
 /// runtime).
 pub fn route(c: config.Conf, path: str) -> Decision {
-    // ws28: the serving path builds NO trace — the first cut delegated
+    // The serving path builds NO trace — the first cut delegated
     // to `route_traced` with a fresh collector, which was seven empty
     // lists per request for a trace nobody read
     decide(c, path, match_location(c, 0, path))
 }
 
-/// `route` in server `s` (ws62, px25's finding (a): the ordinal
+/// `route` in server `s` (lobo#80, finding (a): the ordinal
 /// `config.server_pick` chose for the request; 0 is the first server,
 /// which is all `route` ever read). PURE. Total.
 pub fn route_at(c: config.Conf, s: int, path: str) -> Decision {
@@ -1586,7 +1586,7 @@ struct LocMatch {
 
 /// The location matcher: `=` exact takes precedence, else the longest
 /// plain (or `^~`) prefix; regex modifiers are parse-only at this pin
-/// and never win. Allocation-free. ws62: in server ordinal `s` (its
+/// and never win. Allocation-free. lobo#80: in server ordinal `s` (its
 /// window of the location table and of the route rows). Total.
 fn match_location(c: config.Conf, s: int, path: str) -> LocMatch {
     // lobo#18: `tbl` is the resolved route row this match reads its
@@ -1614,7 +1614,7 @@ fn match_location(c: config.Conf, s: int, path: str) -> LocMatch {
     var best_tbl: int = -1
     var i: int = 0
     // lobo#14: the load-time location table — the same rows in the
-    // same ROW order, so precedence is untouched (ws62: this server's
+    // same ROW order, so precedence is untouched (lobo#80: this server's
     // window of it; `i` counts within the window, so `rat + i` is the
     // location's route row)
     while i < total {
@@ -1628,7 +1628,7 @@ fn match_location(c: config.Conf, s: int, path: str) -> LocMatch {
             }
         } else if modi == "" || modi == "^~" {
             // plain prefix match (regex modifiers are parse-only
-            // at ws02 — they never win a route here)
+            // at `003f3cc` — they never win a route here)
             if path.starts_with(prefix) {
                 if prefix.len > best_len {
                     best_len = prefix.len
@@ -1686,7 +1686,7 @@ fn decide(c: config.Conf, path: str, m: LocMatch) -> Decision {
         if path.starts_with(matched_prefix) {
             remainder = path[matched_prefix.len..path.len]
         }
-        // ws54 (lobo#48): an EMPTY remainder — `location = /hello {
+        // lobo#63 (lobo#48): an EMPTY remainder — `location = /hello {
         // alias html/index.html; }`, or a prefix location asked for
         // exactly — maps to the alias itself, as the oracle serves it
         // (200 with the file). `join_path` would add a `/` between the
@@ -1703,12 +1703,12 @@ fn decide(c: config.Conf, path: str, m: LocMatch) -> Decision {
         }
     }
     d.index = config.route_index(c, t)
-    // ws41: the range filter's knob, resolved at load like the rest
+    // The range filter's knob, resolved at load like the rest
     d.max_ranges = config.route_max_ranges(c, t)
     d
 }
 
-/// `route` with its trace collector exposed (ws07's dry-run seam).
+/// `route` with its trace collector exposed (`6ec1806`'s dry-run seam).
 /// ONE matcher: `match_location` is the same call `route` makes, so
 /// the trace can never disagree with the serving decision. The trace
 /// is filled AFTER the decision, classifying every candidate RELATIVE
@@ -1719,7 +1719,7 @@ pub fn route_traced(c: config.Conf, path: str, mut tr: RouteTrace, want: bool) -
     route_traced_at(c, 0, "first-server", path, mut tr, want)
 }
 
-/// `route_traced` in server `s` (ws62), with `why` the reason
+/// `route_traced` in server `s`, with `why` the reason
 /// `config.server_pick` chose it (`host-match`, `default-server`,
 /// `only-server`; `first-server` is `route_traced`'s own): the winner's
 /// trace row carries it, every other server is `not-selected`. PURE.
@@ -1740,11 +1740,11 @@ pub fn route_traced_at(
     let matched_prefix = m.matched
     let total = c.names.len
 
-    // ---- the trace (ws07): explain every candidate the matcher saw,
+    // ---- the trace: explain every candidate the matcher saw,
     // relative to the decision ABOVE — the winner is the matcher's,
     // never re-derived here. Skipped entirely on the serving path.
     if want && srv >= 0 {
-        // server candidates (ws62): the one the caller's pick chose
+        // server candidates: the one the caller's pick chose
         // wins, with its reason; every other is not selected
         var si: int = 0
         while si < total {

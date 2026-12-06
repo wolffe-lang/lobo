@@ -318,7 +318,7 @@ restored-readability acknowledgements. The fixture explicitly supplies
 root's supplementary group instead of depending on the container engine's
 default; no identity assertion is weakened.
 
-### Worker replacement after a binary install (ws72, lobo#110)
+### Worker replacement after a binary install (lobo#110)
 
 The mixed-version worker window listed under 0.1.5's known issues is
 fixed in 0.1.6. A master records its executable's device, inode, size
@@ -336,7 +336,7 @@ this is a named delta, not a binary-upgrade implementation. See
 `docs/WORKERS.md` and the `binary identity` row in `docs/PARITY.md`.
 
 
-### Proxied regression witnesses and CPU-counted memory census (ws73)
+### Proxied regression witnesses and CPU-counted memory census
 
 Proxied serving keeps the existing persistent exchange pool. No new
 throughput recovery is claimed: the single-client gap remains lobo#100.
@@ -357,7 +357,7 @@ fixture alone; `LOBO_MEMBUDGET_PROXY_REQUESTS` permits the same drive
 through 60,000 requests. The 512 KiB RSS-growth bound is unchanged, and
 is witnessed at 4, 8 and 16 CPUs. A new end-to-end test carries 128 large
 POSTs and responses through the job pool on one keepalive connection.
-See `docs/PROFILE.md`, `docs/BUDGET.md` and the ws73 note for the measured
+See `docs/PROFILE.md`, `docs/BUDGET.md` and the lobo#113 note for the measured
 ceiling, the older pre-pool memory regression and the rejected candidates.
 
 
@@ -370,7 +370,7 @@ exchange ends when its client goes away, pipelined requests are
 answered at once, `$request_time` is the request's own, and the binary
 is built with wolf 0.2.33. The command line and the configuration
 format are 0.1.4's; `user` is newly accepted as root. The lane entries
-below (ws66 to ws70) have each change's numbers.
+below have each change's numbers.
 
 ### Upgrading from 0.1.4
 
@@ -379,7 +379,7 @@ this before you upgrade a root deployment.** 0.1.0 to 0.1.4 refused a
 `user` line as root, so every root deployment of a release has none and
 ran one root process. nginx, as root with no `user` line, runs its
 workers as its default user, `nobody nobody`; from 0.1.5 lobo does the
-same (ws68, the default ruled "match nginx"): the process that ran
+same (lobo#103, the default ruled "match nginx"): the process that ran
 `lobo serve` is a master that keeps root (it binds port 80 and 443 as
 before), and its workers — one with `worker_processes 1` — run as the
 account named `nobody` (uid 65534 on Debian, Ubuntu and Arch) and the
@@ -410,14 +410,14 @@ Four smaller changes an operator may notice:
   count): at `worker_connections 16` with one `listen`, seven are held
   and the eighth is closed with nginx's `[alert]`.
 - Proxied requests a second **with one client at a time** are below
-  0.1.4's — 0.77x and 0.96x in two shapes on a quiet kasumi, the two
-  released binaries side by side (ws70; ws69 read 0.82x and 0.96x
-  against 0.1.4's tree, 0.62x and 0.88x under load; ws67's first shape
+  0.1.4's — 0.77x and 0.96x in two shapes on a quiet 16-cpu Linux host, the two
+  released binaries side by side (lobo#109; lobo#107 read 0.82x and 0.96x
+  against 0.1.4's tree, 0.62x and 0.88x under load; lobo#98's first shape
   was half) — and above it with many clients at once (1.06x at 32,
   nginx's own number): each exchange
   runs in a proc beside the serving loop, the price of a silent upstream
   no longer holding the process (lobo#100).
-- `$request_time` is the request's own time (ws69, lobo#105): through
+- `$request_time` is the request's own time (lobo#105): through
   0.1.4 a request on a keepalive connection that had been idle logged
   up to 0.25 s more than it took (0.250 for a static GET nginx logs
   0.000). A log pipeline that alarmed on those numbers will see them
@@ -519,67 +519,67 @@ records it.
 
 ### What changed since 0.1.4
 
-- **Root with no `user` line drops to nginx's default** (ws68). Above.
+- **Root with no `user` line drops to nginx's default**. Above.
   The ids are resolved as the pinned nginx 1.30.4 was measured to
   resolve them, as root in containers: the account named `nobody`; the
   group named `nobody`, else `nogroup` (nginx's default group is its
   build's: arch's `nobody`, ubuntu's `nogroup`); that gid and every
   group listing `nobody`. Through 0.1.4 lobo kept one root process and,
-  from ws67, warned.
-- **`user` drops privilege, as nginx** (ws67, lobo#96). Through 0.1.4
+  from lobo#98, warned.
+- **`user` drops privilege, as nginx** (lobo#96). Through 0.1.4
   root with a `user` line refused to start. Now the master keeps root
   and each worker becomes the user before it serves (`user lw lwx;`:
   `Uid: 1500 ×4`, `Gid: 1600 ×4`, `Groups: 1600`, nginx's worker
   lines), with the group named like the user when none is given and
   every group listing the user; an unknown account is `getpwnam("x")
   failed` at `-t`, start and reload; not root, nginx's `[warn]`.
-- **A proxied request holds only itself** (ws67, lobo#81). Through
+- **A proxied request holds only itself** (lobo#81). Through
   0.1.4 a silent upstream held the whole serving process for
   `proxy_read_timeout`: no other client was answered and `-s stop` was
   not obeyed. Now each exchange runs beside the loop: every other
   client is served (179,588 answered and none missed in 10 s beside
-  one silent upstream, ws67) and `-s stop` ends the process at once.
+  one silent upstream, lobo#98) and `-s stop` ends the process at once.
   A drain past `worker_shutdown_timeout` ends an exchange that still
   waits — the upstream connection closed, the client's closed with
-  nothing written — as nginx does (ws69; nginx logs it `000 0`, lobo
+  nothing written — as nginx does (lobo#107; nginx logs it `000 0`, lobo
   does not log it).
-- **Proxied throughput: ws67's halving undone where it can be** (ws69,
-  lobo#100). ws67's exchange made a job socket and a proc for every
+- **Proxied throughput: lobo#98's halving undone where it can be** (lobo#107,
+  lobo#100). lobo#98's exchange made a job socket and a proc for every
   proxied request (44.6 system calls a request against the inline
   exchange's 9.25); the serving loop now keeps a pool of exchange procs,
   each on its own job socket, across exchanges (24.7 calls; a proc idle
-  five seconds leaves). On a quiet kasumi, against the tree before
-  ws67: 0.82x and 0.96x with one client in turn (ws67's shape: 0.51x,
+  five seconds leaves). On a quiet 16-cpu Linux host, against the tree before
+  0.82x and 0.96x with one client in turn (lobo#98's shape: 0.51x,
   0.79x), 1.06x with 32 clients (nginx's own number); under load 0.62x
   and 0.88x. What is left with one client is the cost of an exchange
   beside the loop — two thread wakes a request, and the runtime's
   compensation for each wait — measured, with its cause, in
-  `notes/ws69-contract.md`.
-- **A client that closes ends its exchange** (ws68, lobo#99; ws69,
+  lobo#107.
+- **A client that closes ends its exchange** (lobo#103, lobo#99; lobo#107,
   lobo#104). nginx drops a proxied exchange the moment its client
   closes or half-closes (`proxy_ignore_client_abort off`): the upstream
   connection closed at once, the request logged `499` with no upstream
   status. lobo does the same now, while it waits for the head and while
-  the body comes — for an `https` upstream too since ws69, from the
+  the body comes — for an `https` upstream too since lobo#107, from the
   wait for the server's first flight on.
-- **A request pipelined while a proxied one waits is answered** (ws69,
+- **A request pipelined while a proxied one waits is answered** (lobo#107,
   lobo#104), right after the proxied reply and with the connection
-  kept, as nginx; ws68's exchange closed the connection instead.
-- **Pipelined requests are answered at once** (ws69). Through 0.1.4
+  kept, as nginx; lobo#103's exchange closed the connection instead.
+- **Pipelined requests are answered at once**. Through 0.1.4
   each request after the first in one segment waited out the serving
   loop's 250 ms wait before it was answered: three pipelined GETs took
   500 ms. Now 0.1 ms, as nginx.
 - **A failed start leaves nothing; a stale control socket is taken
-  over** (ws67, lobo#94). A start that fails after binding its `unix:`
+  over** (lobo#94). A start that fails after binding its `unix:`
   control socket removes what it made, and a lobo ended by `kill -9`
   restarts (the socket nobody answers on is removed with one
   `[warn]`); a live lobo's socket is never touched.
 - **A start with too few descriptors for the runtime is refused in one
-  line** (ws66, lobo#92): `wolf: the runtime could not make its
+  line** (lobo#92): `wolf: the runtime could not make its
   readiness set …; the program did not start`, exit 71, nothing left
   behind. The startup park 0.1.4 used for lobo#90 is retired: the
   runtime makes its readiness set before `main`.
-- **Built with wolf 0.2.33** (ws66: 0.2.32; ws68: 0.2.33), lupin
+- **Built with wolf 0.2.33** (lobo#93: 0.2.32; lobo#103: 0.2.33), lupin
   0.1.54, wolf-std `cceda63` (0.1.4: 0.2.29, 0.1.52, `9e5bd6b`).
 
 ### Against nginx
@@ -589,7 +589,7 @@ records it.
 under is parity, and under 1.00 lobo answered more requests than
 nginx. The release row, at four workers on a GitHub hosted runner
 (4 vcpus), linux x86-64, nginx 1.30.4, the 0.1.5 tree built with wolf
-0.2.33 beside the `v0.1.4` tag built with its own wolf 0.2.29 (ws70,
+0.2.33 beside the `v0.1.4` tag built with its own wolf 0.2.29 (lobo#109,
 run 39656019826, VALID):
 
 | shape | nginx ÷ 0.1.5 | nginx ÷ 0.1.4 | 0.1.5 ÷ 0.1.4 |
@@ -598,8 +598,8 @@ run 39656019826, VALID):
 | keepalive | **0.933x** [0.928, 0.952] | 0.937x | 1.002x [0.991, 1.007] |
 
 Both shapes are inside the bar, and 0.1.5 serves static files as 0.1.4
-did. Proxied requests are not in the bar; on kasumi, the two released
-binaries and the pinned nginx in turn, five rounds (ws70): one client
+did. Proxied requests are not in the bar; on the 16-cpu Linux host, the two released
+binaries and the pinned nginx in turn, five rounds: one client
 in turn 0.77x and 0.96x of 0.1.4's requests a second, 32 clients 1.06x;
 nginx as the proxy 1.01x of 0.1.4's with one client and 1.06x with 32. Resident memory of one
 process after 400,000 keepalive requests: 4,664–4,740 kB against
@@ -625,7 +625,7 @@ The hosts are 0.1.4's: `x86_64-unknown-linux-gnu` and
 - **Per-server limits, logs and metrics** (lobo#82) and the **limits
   follow-ups** (lobo#87), as 0.1.4.
 - **A proxied exchange's memory**: each exchange's allocations live in
-  a region of their own (ws67) because a proc's allocations outside one
+  a region of their own because a proc's allocations outside one
   are kept by the runtime (wolf-lang#804).
 - An idle lobo makes about 2,100 system calls a second across a master
   and four workers (wolf-lang#710); `memory_budget` keeps a word for
@@ -777,7 +777,7 @@ records it.
 ### What changed since 0.1.3
 
 - **A process at its descriptor limit keeps serving and no longer
-  ends** (ws64, lobo#84/#87). See Security above. The readiness set is
+  ends** (lobo#84/#87). See Security above. The readiness set is
   built once at startup. Out of descriptors, lobo does what nginx
   does: a failed accept logs `[crit] accept() failed (24: Too many
   open files)` and the process sits out half a second (so the line
@@ -789,7 +789,7 @@ records it.
   in reserve. `tests/shell/control_exhausted_e2e.lu` and
   `tests/serve/worker_connections_e2e.lu` hold this against a live
   lobo, red at 0.1.3.
-- **`worker_connections` is applied** (ws64, lobo#84). See Upgrading
+- **`worker_connections` is applied** (lobo#84). See Upgrading
   above: default 512, nginx's rule to the connection (closing idle
   ones least-recently-used first, an eighth at a time, with nginx's
   `[warn]`; accepting and closing with nginx's `[alert]` when none is
@@ -797,25 +797,25 @@ records it.
   against a live lobo. `worker_rlimit_nofile` stays refused by name
   (wolf cannot set a resource limit); its reason line says where to
   set the limit.
-- **A master with no `control` directive hears its signals** (ws63,
+- **A master with no `control` directive hears its signals** (lobo#83,
   lobo#85). See Security above. The master waits on its signal pipe
   whether or not a `control` endpoint is configured: idle-quiet, and
   `kill -HUP`/`-TERM` reach it and fan out to its workers.
-- **`-s` reaches a lobo with no `control` directive, by signal**
-  (ws63). `lobo -s stop|quit|reload|reopen` sends the verb's signal to
+- **`-s` reaches a lobo with no `control` directive, by signal**.
+  `lobo -s stop|quit|reload|reopen` sends the verb's signal to
   the pid in the pid file, as nginx's does, and exits 0; 0.1.3 refused
   and exited 1. A stale pid and a pid file with no pid are nginx's two
   diagnostics. `SIGUSR1` reopens the logs. With a `control` directive
   the endpoint is still used; `status` and `control <verb>` need it.
-- **No ceiling on downloads parked on slow clients** (ws63; wolf's
-  s231, wolf-lang#713). Built with wolf 0.2.24 to 0.2.28 (lobo 0.1.2
+- **No ceiling on downloads parked on slow clients** (lobo#83; wolf's
+  wolf-lang#716, wolf-lang#713). Built with wolf 0.2.24 to 0.2.28 (lobo 0.1.2
   and 0.1.3) a process streamed at most `4·max(cpus, 2) - 1` downloads
   beside the loop (15 on 4 cpus); the next got its head and its body
   waited. Built with wolf 0.2.29 the runtime grows its pool a worker
   per parked task, so what bounds a process is descriptors, threads
   and memory (about two descriptors, two threads and 150 KB a parked
   download). 900 were served in one process.
-- **Every `server` block is served** (ws62, px25). Through 0.1.3 lobo
+- **Every `server` block is served**. Through 0.1.3 lobo
   bound the first plaintext and the first TLS `listen` of the whole
   configuration and routed every request in the first server. Now
   every distinct `listen` of every server binds, and a request is
@@ -826,15 +826,15 @@ records it.
   `client_max_body_size`, `large_client_header_buffers`,
   `memory_budget`, `tcp_nodelay`, `access_log`, `metrics` (lobo#82); a
   regex `server_name` never matches; a reload opens no new address.
-- **A replaced worker starts at its master's generation** (ws62,
-  px25). 0.1.3 brought a replacement back at generation 1.
-- **The master's memory is flat** (ws62, px25). Four idle workers over
+- **A replaced worker starts at its master's generation** (lobo#80).
+  0.1.3 brought a replacement back at generation 1.
+- **The master's memory is flat**. Four idle workers over
   five minutes grew about 260 KB a minute through 0.1.3; 0 now.
-- **The pid file holds the pid** (ws62/ws63, px25, wolf-lang#126):
+- **The pid file holds the pid** (wolf-lang#126):
   `<pid>\n`, so `kill -HUP "$(cat logs/lobo.pid)"` works. 0.1.3's
   file held only the control endpoint. 0.1.4 reads both its own and
   0.1.3's file.
-- **Built with wolf 0.2.29** (ws62, ws63; 0.1.3 was built with
+- **Built with wolf 0.2.29** (lobo#80, lobo#83; 0.1.3 was built with
   0.2.27). lupin 0.1.52; wolf-std moves `14f0ab2` → `9e5bd6b` for
   `std.signal`.
 
@@ -848,10 +848,10 @@ built with wolf 0.2.29:
 
 | measured | connection-per-request | keepalive |
 |---|---|---|
-| a GitHub hosted runner, 4 vcpus (ws65, the release tree against 0.1.3's, run 38503723305) | **1.034x** | **0.920x** |
-| a GitHub hosted runner, 4 vcpus (ws64, run 38495258325) | **1.048x** | **0.938x** |
-| a GitHub hosted runner, 4 vcpus (ws63, run 38352428270) | **1.016x** | **0.916x** |
-| kasumi, 4 of 16 cpus under taskset (ws63) | 1.019x | 1.002x |
+| a GitHub hosted runner, 4 vcpus (lobo#88, the release tree against 0.1.3's, run 38503723305) | **1.034x** | **0.920x** |
+| a GitHub hosted runner, 4 vcpus (run 38495258325) | **1.048x** | **0.938x** |
+| a GitHub hosted runner, 4 vcpus (run 38352428270) | **1.016x** | **0.916x** |
+| the 16-cpu Linux host, 4 of 16 cpus under taskset | 1.019x | 1.002x |
 
 Every runner row is inside the bar and on keepalive lobo answers more
 requests than nginx. On the release VM, 0.1.4 answered 1.009x the
@@ -1008,14 +1008,14 @@ records it.
 
 ### What changed since 0.1.2
 
-- **A request whose bytes split a UTF-8 scalar is answered 400**
-  (ws60). See Security above. Where the request is malformed the
+- **A request whose bytes split a UTF-8 scalar is answered 400**.
+  See Security above. Where the request is malformed the
   answer is 400 and the connection is closed; where it is well-formed
   it is served as any other request. The worker keeps serving either
   way. A byte-level sweep of the request path
   (`tests/http/scalar_fuzz.lu`, 1,881 runs on three machines) and an
   end-to-end survival test hold it in CI.
-- **A serving lobo's memory is flat** (ws57, lobo#66). 0.1.2 kept
+- **A serving lobo's memory is flat** (lobo#66). 0.1.2 kept
   about 2 KB for every keepalive request it had answered and 10 KB
   for every connection, and never returned them. A pass of the serving loop
   and a connection's step now run in regions that are freed when they
@@ -1026,7 +1026,7 @@ records it.
   connections of one request each, 1.80 GB and 11.1 MB.
   `tools/lobo-membudget` is a gate that fails on growth, where in
   0.1.2 it printed a named skip.
-- **A small static file costs one file call a request** (ws58,
+- **A small static file costs one file call a request** (lobo#73,
   lobo#67). A regular file of at most 32 KiB that has not changed for
   three seconds is answered from bytes each worker keeps, after one
   `stat` that must match the file's device, inode, size, modification
@@ -1036,46 +1036,46 @@ records it.
   read per request as before. What this leans on is under "still
   known wrong or limited" below.
 - **`worker_shutdown_timeout` ends a streamed download on time**
-  (ws56, lobo#62). With a 2 s timeout, a download to a client
+  (lobo#62). With a 2 s timeout, a download to a client
   reading 32 KB/s was ended after 26.8 s, and one to a client that
   read nothing was never ended. Both are ended within 2.03 s now
   (nginx: 2.15 s).
-- **An ACME transaction no longer holds the server** (ws56, lobo#65;
-  ws55). While `cert auto` waited on a certificate authority that did
+- **An ACME transaction no longer holds the server** (lobo#70, lobo#65;
+  lobo#64). While `cert auto` waited on a certificate authority that did
   not answer, a static GET waited 5 s; it answers in under 10 ms. The
   renewal daemon also waits out the backoff it prints, where it
   retried at once into a busy authority.
-- **One process owns certificate renewal** (ws57, lobo#69). With
+- **One process owns certificate renewal** (lobo#69). With
   `worker_processes N` every worker ran its own renewal and placed
   its own order for the same certificate. Worker 1 renews; the others
   take the new certificate up from the store within a second.
-- **A relative `root` or `alias` resolves against `-p`** (ws52,
+- **A relative `root` or `alias` resolves against `-p`** (lobo#60,
   lobo#55), as `pid`, the logs, the control socket and the
   certificate paths already did.
-- **Five fixes against nginx's behaviour** (ws54): an exact location
+- **Five fixes against nginx's behaviour**: an exact location
   aliased to a file serves it (lobo#48); `-t -q` prints nothing on
   success (lobo#49); a draining generation keeps the
   `worker_shutdown_timeout` it was loaded with and a reload's new
   value governs the next one (lobo#50); a finished drain stays
   counted in `/metrics` (lobo#51); `user` loads with nginx's warning
   on macOS when lobo is unprivileged (lobo#52).
-- **More downloads stream beside the loop** (ws51). Built with wolf
+- **More downloads stream beside the loop**. Built with wolf
   0.2.23, 0.1.2 wrote a small body under `memory_budget` without its
   capped proc as soon as `cpus / 2 - 2` downloads were parked on slow
   clients. The room is `3·max(cpus, 2) - 2` now: 4 on one cpu, 10 on
   four, 46 on sixteen.
-- **Fewer instructions a request** (ws58, ws59). The request parser
+- **Fewer instructions a request**. The request parser
   and the head cut each walk their input once, and the serving step
   reads the clock once a pass: 18,046 user instructions a keepalive
   request became 15,866 (nginx: 13,598), on top of what the kept
   file and wolf 0.2.27's allocator saved. System calls a request:
   3.04 on keepalive and 6.08 with a connection per request, where
   nginx makes 6.03 and 10.00.
-- **Built with wolf 0.2.27** (ws51, ws53, ws55, ws58; 0.1.2 was built
-  with 0.2.23). The release tier is built with wolf's mid-end on
-  (ws52). lobo's manifest now lives beside its source and declares
+- **Built with wolf 0.2.27** (lobo#59, lobo#61, lobo#64, lobo#73; 0.1.2 was built
+  with 0.2.23). The release tier is built with wolf's mid-end on.
+  lobo's manifest now lives beside its source and declares
   the four capabilities the code reaches, `env`, `exec`, `fs` and
-  `net`; `docs/CAPABILITIES.md` argues each (ws55).
+  `net`; `docs/CAPABILITIES.md` argues each.
 
 ### Against nginx
 
@@ -1088,17 +1088,17 @@ x86-64:
 | measured | what was measured | connection-per-request | keepalive |
 |---|---|---|---|
 | a GitHub hosted runner, 4 vcpus (run 38155999607) | this release's tree, with 0.1.2's tree beside it on the same VM | **1.020x** (0.1.2: 1.132x) | **0.921x** (0.1.2: 1.161x) |
-| kasumi, 8 of its 16 cpus, load 1.4 at the start and about 6 during | this release's tree built on kasumi, with 0.1.2's published binary beside it | 1.010x (0.1.2: 1.087x) | 1.108x (0.1.2: 1.395x) |
-| a hosted runner (run 38122969213) | ws59's head, before ws60's fix | 1.030x | 0.913x |
-| four hosted runners (runs 38114237409, 38115586226, 38116620581, 38116627609) | ws58's head | 1.022x to 1.038x | 0.914x to 0.934x |
+| the 16-cpu Linux host, 8 of its 16 cpus, load 1.4 at the start and about 6 during | this release's tree built on the 16-cpu Linux host, with 0.1.2's published binary beside it | 1.010x (0.1.2: 1.087x) | 1.108x (0.1.2: 1.395x) |
+| a hosted runner (run 38122969213) | lobo#74's head, before lobo#75's fix | 1.030x | 0.913x |
+| four hosted runners (runs 38114237409, 38115586226, 38116620581, 38116627609) | lobo#73's head | 1.022x to 1.038x | 0.914x to 0.934x |
 
 On the hosted runners both shapes are inside the bar and on keepalive
 lobo answers more requests than nginx. On the same VM 0.1.3 answered
 1.099x the requests 0.1.2 did with a connection per request and
-1.261x on keepalive; on kasumi 1.059x and 1.259x. The kasumi
+1.261x on keepalive; on the 16-cpu Linux host 1.059x and 1.259x. The 16-cpu Linux host
 keepalive cell is outside the bar by 0.008, on a box other work was
 loading while the set ran. Not measured: any host at more than four
-workers (kasumi has never produced a valid sixteen-worker set), and
+workers (the 16-cpu Linux host has never produced a valid sixteen-worker set), and
 macOS since 2026-10-02 (1.031x and 1.037x, built with wolf 0.2.20).
 
 ### The hosts, and what is still known wrong or limited
@@ -1202,34 +1202,34 @@ records it.
 
 ### What changed since 0.1.1
 
-- **A slow download no longer holds the server** (ws49, lobo#46). In
+- **A slow download no longer holds the server** (lobo#46). In
   0.1.1 a plaintext body over 64 KiB was written inside the event
   loop, so one slow client held every other request and control verb
   until the rest of the file fitted the kernel's socket buffers: on
-  kasumi, a GET issued beside a 64 KB/s download of a 24 MiB file
+  the 16-cpu Linux host, a GET issued beside a 64 KB/s download of a 24 MiB file
   waited more than 30 s. The body now streams beside the loop, and the
   same GET answers in 8 to 10 ms. TLS bodies are still written inline.
   The limit this carries is under "still refused or limited" below.
-- **A master that does not answer is an error** (ws49, lobo#47).
+- **A master that does not answer is an error** (lobo#47).
   `lobo status`, `lobo control <verb>` and `lobo -s <verb>` printed a
   blank line and exited 0 when the control socket took the request
   and answered nothing in 2000 ms. They print `the master at … did not
   answer within 2000 ms` and exit 1.
-- **`-p` reaches the control socket** (ws49, lobo#54). A relative
+- **`-p` reaches the control socket** (lobo#54). A relative
   `control unix:logs/control.sock;` was bound and dialled against the
   current folder. It resolves under the prefix now, for the server
   and for every client, as nginx resolves a relative `pid`.
-- **Byte ranges** (ws41). A static GET or HEAD with `Range` is
+- **Byte ranges**. A static GET or HEAD with `Range` is
   answered as nginx 1.30.4 answers it: 206 with `Content-Range`,
   `multipart/byteranges` for several parts, 416 for an unsatisfiable
   range, `If-Range` by ETag or Last-Modified, and `max_ranges`
   (0 turns ranges off). The differential carries nineteen range cases.
-- **`user` loads** (ws41). Unprivileged, lobo prints nginx's own
+- **`user` loads**. Unprivileged, lobo prints nginx's own
   warning and loads the config. As root, or on a host with no
   `/proc/self/status` (macOS), it refuses by name, because lobo cannot
   drop privileges and would keep running as root.
 - **Thirteen more directives are refused by name, and a refusal now
-  stops the start and the reload too** (ws41): `deny`, `allow`,
+  stops the start and the reload too**: `deny`, `allow`,
   `uwsgi_pass`, `uwsgi_param`, `uwsgi_read_timeout`, `charset_types`,
   `http2`, `http2_max_concurrent_streams`, `proxy_buffer_size`,
   `proxy_buffers`, `ssl_ecdh_curve`, `ssl_session_tickets` and
@@ -1238,39 +1238,39 @@ records it.
   file under `deny all` with a 200, so the server refuses those rows
   at start and reload as well. `docs/directives.md` now has 122 rows:
   48 implemented, 49 planned and 25 refused by name.
-- **Three config fixes** (ws47): a `)` right after a closing quote
+- **Three config fixes**: a `)` right after a closing quote
   starts a new word, so `if ($x ~ "re")` loads (lobo#36);
   `client_max_body_size` takes nginx's `k`, `m` and `g` (lobo#37); a
   `map` naming a variable no module defines, and an unreadable or
   empty `ssl_dhparam`, are refused at load as nginx refuses them
   (lobo#38).
-- **`kill -QUIT` reaches a lobo started with SIGQUIT blocked** (ws46,
+- **`kill -QUIT` reaches a lobo started with SIGQUIT blocked** (lobo#44,
   wolf-lang#483, fixed in wolf 0.2.20's runtime). A lobo launched from
   a shell that blocked SIGQUIT never answered it.
 - **Memory retained per request: 19 KB, unchanged** on
   `tools/lobo-membudget`. With an access log configured it is 0.6
   KB/req less than in 0.1.1: the logged record is no longer copied
-  twice (ws42).
-- **Built with wolf 0.2.23** (ws42, ws43, ws44, ws46, ws49, ws50; 0.1.1
+  twice.
+- **Built with wolf 0.2.23** (lobo#41, lobo#42, lobo#43, lobo#44, lobo#56, lobo#57; 0.1.1
   was built with 0.2.16). The wolf-lang#449 workarounds 0.1.1 carried
-  are gone (ten shapes back in their natural spelling, ws42), and no
-  later pin needed a source change: ws43, ws44, ws46, ws49 and ws50
+  are gone (ten shapes back in their natural spelling, lobo#41), and no
+  later pin needed a source change: lobo#42, lobo#43, lobo#44, lobo#56 and lobo#57
   each built trunk's source at the new wolf with zero diagnostics.
 
 ### Against nginx
 
 `docs/PARITY.md` defines the comparison: nginx ÷ lobo, workers equal
 to cpus, c = 32, the median of five interleaved pairs; within 1.10 is
-parity. The current ledger, re-taken by ws47 on 2026-10-02 with lobo
+parity. The current ledger, re-taken by lobo#45 on 2026-10-02 with lobo
 built by wolf 0.2.20:
 
 | host | close | keepalive |
 |---|---|---|
 | macOS arm64, 18 cpus | 1.031x | 1.037x |
 | linux x86-64, the CI runner, 4 cpus (run 37056568350) | 1.151x | 1.240x |
-| linux x86-64, kasumi, 16 cpus | no valid set (~1.84x) | no valid set (~2.04x) |
+| linux x86-64, the 16-cpu Linux host, 16 cpus | no valid set (~1.84x) | no valid set (~2.04x) |
 
-Parity is met on macOS and not on linux. kasumi's three sets were
+Parity is met on macOS and not on linux. The 16-cpu Linux host's three sets were
 refused because nginx's own runs spread more than the definition
 allows; `docs/PROFILE.md` has where the time goes.
 
@@ -1280,7 +1280,7 @@ allows; `docs/PROFILE.md` has where the time goes.
 |---|---|
 | `x86_64-unknown-linux-gnu` | yes |
 | `aarch64-apple-darwin` | yes |
-| `x86_64-pc-windows-msvc` | no: wolf's release tier refuses it by name (upstream s60c) |
+| `x86_64-pc-windows-msvc` | no: wolf's release tier refuses it by name |
 | `aarch64-unknown-linux-gnu` | no: wolf's native tier does not serve it |
 
 - **Streaming is bounded by the runtime's pool** (wolf-lang#570, open).
@@ -1289,7 +1289,7 @@ allows; `docs/PROFILE.md` has where the time goes.
   that room a download still leaves the loop and gets its head while
   its body waits for a worker, and under `memory_budget` a small body
   is written without its capped proc.
-  *Restated by ws51 (2026-10-06):* the room bounds when a budgeted
+  *Restated by lobo#59 (2026-10-06):* the room bounds when a budgeted
   small body stops getting its capped proc, not how many downloads
   stream; at 0.2.23 the bodies of the first `4·max(cpus, 2) - 1`
   downloads start. wolf-lang#570 is fixed in wolf 0.2.24, and trunk at
@@ -1351,18 +1351,18 @@ records it.
 
 ### What changed since 0.1.0
 
-- **The linux keepalive stall is gone** (ws23, lobo#3). 0.1.0 wrote a
+- **The linux keepalive stall is gone** (lobo#3). 0.1.0 wrote a
   small response as two segments, and on linux the second waited for
   the peer's 40 ms delayed ACK: about one request every 41 ms per
   connection, 781 req/s over 32 connections. A small response is one
   write now. On the CI runner (4 cpus, run 34296065145) the keepalive
-  ratio to nginx went from 110.7x to 3.3x in that one change. Since
-  ws24 the write is a single gathered `writev` rather than a copy.
-- **`tcp_nodelay` is served** (ws24). On by default, as in nginx; lobo
+  ratio to nginx went from 110.7x to 3.3x in that one change. Later
+  the write became a single gathered `writev` rather than a copy.
+- **`tcp_nodelay` is served**. On by default, as in nginx; lobo
   applies it to every accepted connection where nginx applies it to
   keepalive connections only, and `docs/directives.md` names the
   difference.
-- **`listen … reuseport`** (ws32, lobo#5), nginx's flag with
+- **`listen … reuseport`** (lobo#5), nginx's flag with
   nginx's default (off). With it each worker binds its own
   `SO_REUSEPORT` socket and the kernel wakes one worker per connection
   instead of all of them. On the CI runner at four workers it took the
@@ -1371,25 +1371,25 @@ records it.
   each host.
 - **Fewer syscalls and fewer bytes per request.** A static request
   opens the file once and reads its kind, size and mtime off the open
-  handle (ws25, ws30): 10.20 syscalls per connection on the close
-  shape against nginx's 10.13 in ws31's count, where ws30 counted
+  handle: 10.20 syscalls per connection on the close
+  shape against nginx's 10.13 in lobo#13's count, where lobo#12 counted
   12.27 before its change. The serving path stopped building strings
-  it did not need (ws28): the bytes a keepalive request leaves behind
-  went from 6,373 to 2,315 on `tools/lobo-strings` (2,393 when ws35
+  it did not need: the bytes a keepalive request leaves behind
+  went from 6,373 to 2,315 on `tools/lobo-strings` (2,393 when lobo#22
   re-read it). The routing table is built once when the config loads
-  instead of scanned on every request (ws33, ws34, lobo#14, lobo#18):
+  instead of scanned on every request (lobo#14, lobo#18):
   0.76% of a worker's cpu to under the profiler's 0.3-point floor,
   too small for the parity bar to see.
 - **Memory retained per request: 19 KB** on `tools/lobo-membudget`
-  (ws38, lobo#28), inside the 64 KB ratchet CI enforces. Under wolf
+  (lobo#28), inside the 64 KB ratchet CI enforces. Under wolf
   0.2.16 a plain `push` copies its element; lobo's generation table
   pushed whole configurations, which took the figure to 24 KB at the
   pin bump, and now moves them instead.
-- **A stopped worker leaves no socket file** (ws36, lobo#23). With a
+- **A stopped worker leaves no socket file** (lobo#23). With a
   `unix:` control endpoint, a worker killed during shutdown could
   leave its socket file (the control path plus `.w1`, `.w2`, …)
   behind; the master removes it now.
-- **Built with wolf 0.2.16** (ws37). The new compiler refused 27
+- **Built with wolf 0.2.16**. The new compiler refused 27
   places in lobo's source. Eleven were real: lobo handed out a value
   it had only borrowed, and each is fixed with an explicit move, or a
   copy where the value escapes. Sixteen are a 0.2.16 compiler bug
@@ -1406,8 +1406,8 @@ parity. The current ledger:
 
 | host | date | close | keepalive |
 |---|---|---|---|
-| macOS arm64, nomad-1, 18 cpus (ws26) | 2026-09-09 | 1.033x | 1.072x |
-| linux x86-64, the CI runner, 4 cpus (ws33, run 34631705651) | 2026-09-11 | 1.197x | 1.263x |
+| macOS arm64, the M5 Pro laptop, 18 cpus | 2026-09-09 | 1.033x | 1.072x |
+| linux x86-64, the CI runner, 4 cpus (run 34631705651) | 2026-09-11 | 1.197x | 1.263x |
 
 Parity is met on macOS and not on linux. The first linux set, taken
 on 2026-09-08 with 0.1.0's toolchain (run 34251691870), read 2.27x
@@ -1419,7 +1419,7 @@ and 110.9x.
 |---|---|
 | `x86_64-unknown-linux-gnu` | yes |
 | `aarch64-apple-darwin` | yes |
-| `x86_64-pc-windows-msvc` | no: wolf's release tier refuses it by name (upstream s60c) |
+| `x86_64-pc-windows-msvc` | no: wolf's release tier refuses it by name |
 | `aarch64-unknown-linux-gnu` | no: wolf's native tier does not serve it |
 
 Thirteen nginx directives are refused by name when a config loads,
@@ -1460,12 +1460,12 @@ a clean runner before the release page is published.
 |---|---|
 | `x86_64-unknown-linux-gnu` | yes |
 | `aarch64-apple-darwin` | yes |
-| `x86_64-pc-windows-msvc` | **no** — named refusal until s60c |
-| `aarch64-unknown-linux-gnu` | **no** — named refusal until s60c |
+| `x86_64-pc-windows-msvc` | **no** — named refusal until the compiler targets it |
+| `aarch64-unknown-linux-gnu` | **no** — named refusal until the compiler targets it |
 
 lobo ships the hosts wolf's release tier serves. For the other
-two, wolf's LLVM release tier does not build them yet (upstream
-s60c), and `tools/lobo-dist` refuses
+two, wolf's LLVM release tier does not build them yet,
+and `tools/lobo-dist` refuses
 to produce an archive for a host whose binary would not run. The gap
 closes when the tier does.
 
@@ -1506,19 +1506,19 @@ config dry-run that answers *what would this config actually do*.
 `docs/directives.md` is the directive-by-directive table, and every
 place lobo differs from nginx is a named delta in it.
 
-### Erratum (2026-10-02, ws47, lobo#32)
+### Erratum (2026-10-02, lobo#32)
 
 "What is in it" above names nginx's `try_files` resolution. 0.1.0 did
-not serve `try_files`: its table row was `planned(ws02)` at v0.1.0 and
+not serve `try_files`: its table row was `planned` at v0.1.0 and
 still is (`src/config/table.lu`), a config naming it loads without it,
 and `docs/directives.md` has always said so. The static resolution
 0.1.0 shipped is `root`/`alias` and `index`. The sentence above is the
 release's text as published and is left as it was.
 
-## ws71 — 2026-10-21 — built with wolf 0.2.34; nothing refused, lobo's own code compiles to the same instructions, the numbers unmoved
+## 2026-10-21 — built with wolf 0.2.34; nothing refused, lobo's own code compiles to the same instructions, the numbers unmoved
 
 Unreleased (trunk). Contract, inputs, the prediction and the measurement:
-`notes/ws71-contract.md`.
+lobo#111.
 
 - **The pin**: wolf 0.2.33 → **0.2.34** (`9da7bdc`), lupin 0.1.54 →
   **0.1.55** (`e642f26`; wolf 0.2.34 declares it), from the release
@@ -1539,7 +1539,7 @@ Unreleased (trunk). Contract, inputs, the prediction and the measurement:
   707 functions in the release binary (1,522 in dev), instruction for
   instruction once addresses are taken out; the release `.text` grows
   3,840 bytes, all of it wolf_rt's (the pool, the signal hub's reader,
-  the reactor: s247's fork protocol), and the file 423,008 bytes, nearly
+  the reactor: wolf-lang#803's fork protocol), and the file 423,008 bytes, nearly
   all the runtime's debug info. The std move adds seven functions to
   the dev binary (+6,568 bytes) and none to release, whose
   whole-program pass inlines 32 of lobo's functions differently (+1,632
@@ -1555,8 +1555,8 @@ Unreleased (trunk). Contract, inputs, the prediction and the measurement:
   smoked. lupin 0.1.55 changes no test's lanes.
 - **The numbers do not move.** On a runner VM (parity run 39686889778,
   `ref_tree=v0.1.5`): nginx ÷ this tree 1.068x close, 0.977x keepalive
-  (bar 1.10x, met), and this tree ÷ 0.1.5 1.003x and 1.001x. On kasumi
-  (ws70's rig, five rounds): static keepalive and close 0.975x and
+  (bar 1.10x, met), and this tree ÷ 0.1.5 1.003x and 1.001x. On the 16-cpu Linux host
+  (lobo#109's rig, five rounds): static keepalive and close 0.975x and
   0.986x of the published 0.1.5, proxied 1.19x (one client in turn, a
   bimodal row), 0.992x and 0.996x (`ab -c 1`, `-c 32`); against the same
   source built at 0.2.33 on the same box every row is 0.989–1.08x.
@@ -1566,38 +1566,38 @@ Unreleased (trunk). Contract, inputs, the prediction and the measurement:
   kB beside them, the same anonymous memory and fewer file-backed pages
   (it was built on the release runner).
 
-## ws70 — 2026-10-21 — lobo 0.1.5: the release stamp, the entry completed and measured on the released binaries, the macOS root start in the release smoke
+## 2026-10-21 — lobo 0.1.5: the release stamp, the entry completed and measured on the released binaries, the macOS root start in the release smoke
 
-- **The entry was written ahead** by ws68 and ws69; 117 commits lie
+- **The entry was written ahead** by lobo#103 and lobo#107; 117 commits lie
   between `v0.1.4` and the release tree, exactly those of six pull
   requests (#89, #93, #97, #98, #103, #107), and every user-visible
   change among them has its line. This lane dated it, put the lead,
   Install and `lobo -v` in, and measured the rest on the release
   workflow's binaries. The pin does not move: wolf 0.2.33 (`85dab5d`),
-  lupin 0.1.54 (`0e536e8`), std `cceda63`, staged on kasumi from the
+  lupin 0.1.54 (`0e536e8`), std `cceda63`, staged on the 16-cpu Linux host from the
   release archives by digest (`4f955e8d…`, `175df238…`, each read
   twice).
 - **The release stamp**: `src/wolf.pkg`, `release_version`, the
   channel `""`, the wire token, `shell.lu`'s doc example and the four
   `version_text.lu` literals in one commit; the README's `-v` line
-  (stale at 0.2.29 since ws66) and upgrade note; GETTING-STARTED.
+  (stale at 0.2.29 since lobo#93) and upgrade note; GETTING-STARTED.
 - **The release workflow's one addition**: the macOS learner smoke
   starts the archive as root with no `user` line (the hosted runner's
   sudo) and asserts one root process, no workers and the one
   cannot-drop `[warn]` — the only place a root start on macOS runs.
   Its first run went red on the step's own `pgrep` under `pipefail`
   (run 39654225786), fixed; seen red on a plant whose `src/` does not
-  print the line (`ws70-plant-macwarn`, run 39655455898: "printed 0
+  print the line (run 39655455898: "printed 0
   copies"), green at the release tree.
 - **The archives are the workflow's.** linux about 3.99 MB and macOS
   about 3.88 MB (0.1.4: 3,850,272 and 3,776,230 bytes), each packed
   twice, identical; the rehearsal at the release tree's head, its run
   and its digests are in the pull request (the archive carries this
   file, so no digest can be written in it). The linux binary
-  (14,636,104 bytes) differs from kasumi's
-  build of the same tree (14,838,976), as ws61 found: the release tier
+  (14,636,104 bytes) differs from the 16-cpu Linux host's
+  build of the same tree (14,838,976), as lobo#77 found: the release tier
   links with the host's C toolchain.
-- **The gates on the packed linux binary** (kasumi, `taskset -c 0-3`,
+- **The gates on the packed linux binary** (the 16-cpu Linux host, `taskset -c 0-3`,
   0 SKIP lines): the archive smoke; the fourteen e2e tests that take
   `LOBO_BIN`, native and checked, 28/28 lane-runs; `tools/lobo-membudget`
   25/25; `tools/lobo-user` 25/25 in `ubuntu:24.04` and in
@@ -1605,12 +1605,12 @@ Unreleased (trunk). Contract, inputs, the prediction and the measurement:
   each row.
 - **The upgrade**, the restart, the window in which a replaced worker
   is the new binary, the new default and the warnings: in `## 0.1.5`
-  above, and `notes/ws70-contract.md` §3.
+  above, and lobo#109.
 
-## ws68 — 2026-10-20 — built with wolf 0.2.33; as root with no `user` line the hands drop to nginx's default (the `user` default, ruled at audit); a client that closes ends its exchange (lobo#99)
+## 2026-10-20 — built with wolf 0.2.33; as root with no `user` line the hands drop to nginx's default (the `user` default, ruled at audit); a client that closes ends its exchange (lobo#99)
 
 Unreleased (trunk). Contract, inputs, the oracle's measurements and the
-prediction: `notes/ws68-contract.md`.
+prediction: lobo#103.
 
 - **The pin**: wolf 0.2.32 → **0.2.33** (`85dab5d`), from the release
   archive by digest; lupin stays **0.1.54** (`0e536e8`; wolf 0.2.33
@@ -1618,7 +1618,7 @@ prediction: `notes/ws68-contract.md`.
   archive bundles. Nothing is refused: both tiers build with zero
   diagnostics against both std trees, and none of the five prelude
   names 0.2.33 adds is declared here. What moves for lobo: a `SIGSEGV`
-  another process sends ends it at the first (s246's #784; measured in
+  another process sends ends it at the first (wolf-lang#789's #784; measured in
   a container, 0.2.32 lived through the first and ended at the second);
   nothing else: at rest it still holds 20 descriptors (lobo names no
   `os_signal_wait_fd`, so 0.2.33's shared wake pipe is not made), and
@@ -1652,7 +1652,7 @@ prediction: `notes/ws68-contract.md`.
   plaintext exchange waits on both while it reads the upstream's head
   and body; a client that closes or half-closes ends it at once — the
   upstream connection closed (+0.000 s, as nginx), nothing written,
-  `499 0 … ust=-` in the access log (nginx's line; through ws67 the
+  `499 0 … ust=-` in the access log (nginx's line; through lobo#98 the
   request was logged with the upstream's later `200`). Bytes from the
   client meanwhile (a pipelined request) stop the watch and the reply
   closes the connection: a named delta (nginx answers it). Not watched:
@@ -1672,10 +1672,10 @@ prediction: `notes/ws68-contract.md`.
   once in CI (the macOS renewal row, `subject=CN=M2`). A planted tag in
   the key (`acmeca --csr-check`, a `lobo-acme` row) holds it.
 
-## ws67 — 2026-10-19 — a silent upstream holds only its own request (lobo#81); `user` drops privilege (lobo#96); a stale control socket is taken over (lobo#94)
+## 2026-10-19 — a silent upstream holds only its own request (lobo#81); `user` drops privilege (lobo#96); a stale control socket is taken over (lobo#94)
 
 Unreleased (trunk). Contract, inputs, the oracle's measurements and the
-prediction: `notes/ws67-contract.md`. The pins do not move (wolf 0.2.32,
+prediction: lobo#98. The pins do not move (wolf 0.2.32,
 lupin 0.1.54, wolf-std `d37c911`).
 
 - **A proxied request no longer holds its process** (lobo#81). Through
@@ -1712,7 +1712,7 @@ lupin 0.1.54, wolf-std `d37c911`).
   root may read is refused by every hand.
 - **A failed start leaves nothing; a stale control socket is taken
   over** (lobo#94). A start that fails after binding its `unix:`
-  control socket (at the pid file, as ws66 found under `ulimit -n 11`)
+  control socket (at the pid file, as lobo#93 found under `ulimit -n 11`)
   removes the pid file, the socket and its listeners before it exits,
   and a start that finds a socket nobody answers on, whose pid file
   names no live process, removes it with one `[warn]` and binds: a lobo
@@ -1720,23 +1720,23 @@ lupin 0.1.54, wolf-std `d37c911`).
   file names a live process, and an ordinary file are refused as
   before (`tests/shell/stale_socket_e2e.lu`).
 
-## ws66 — 2026-10-18 — built with wolf 0.2.32; the park at start retired (lobo#92); a start at the descriptor limit refused in one line
+## 2026-10-18 — built with wolf 0.2.32; the park at start retired (lobo#92); a start at the descriptor limit refused in one line
 
 Unreleased (trunk). Contract, inputs and the prediction:
-`notes/ws66-contract.md`.
+lobo#93.
 
 - **The pin**: wolf 0.2.29 → **0.2.32** (`72de141`), lupin 0.1.52 →
   **0.1.54** (`0e536e8`), from the release archives by digest; wolf-std
   `9e5bd6b` → **`d37c911`**, the std 0.2.32's archive bundles. Nothing
   is refused: both tiers build with zero diagnostics, and none of the
   eighteen prelude names 0.2.30 and 0.2.31 add is declared here. What
-  the three releases move for lobo: s239 and s243 make the readiness
+  the three releases move for lobo: wolf-lang#760 and wolf-lang#772 make the readiness
   set and the signal hub before `main`, refusing to start with exit 71
-  when the host has no descriptor for them; s245 keeps the runtime's
-  descriptors off 0–2 and decides from what is reached; s237's shift
-  rule finds lobo's shifts all `wrapping`; s233's must-join rule
+  when the host has no descriptor for them; wolf-lang#779 keeps the runtime's
+  descriptors off 0–2 and decides from what is reached; wolf-lang#748's shift
+  rule finds lobo's shifts all `wrapping`; wolf-lang#727's must-join rule
   compiles lobo unchanged. lupin 0.1.54 changes no test's lanes.
-- **The park at start is retired** (lobo#92). ws64 parked once at
+- **The park at start is retired** (lobo#92). lobo#86 parked once at
   start so that the runtime's readiness set existed before a client
   could drive the process to its descriptor limit (lobo#90); the
   runtime makes it before `main` now. `tests/serve/park_at_limit_e2e.lu`
@@ -1762,14 +1762,14 @@ Unreleased (trunk). Contract, inputs and the prediction:
   at 0.2.29 the same tree at 6 to 14 wrote its pid file, bound its
   sockets and ended with SIGABRT in the runtime.
 
-## ws64 — 2026-10-13 — `worker_connections` applied; out of descriptors lobo logs, keeps answering its control endpoint and no longer ends (lobo#84)
+## 2026-10-13 — `worker_connections` applied; out of descriptors lobo logs, keeps answering its control endpoint and no longer ends (lobo#84)
 
 Unreleased (trunk). Through 0.1.3 `worker_connections` was parsed and
 ignored, and a process that ran out of descriptors went silent.
 lobo now does at both limits what nginx does, measured on the pinned
 nginx 1.30.4 run as a black box (its source was not read). Contract,
 the oracle's measurements and the prediction:
-`notes/ws64-contract.md`.
+lobo#86.
 
 - **`worker_connections` is applied**, per process, default 512.
   A process serves `worker_connections - listeners - 1` clients at
@@ -1824,7 +1824,7 @@ the oracle's measurements and the prediction:
   set the limit instead.
 - **Parity rows.** `tools/lobo-shell` drives both servers with one
   client (`tests/rig/climit.lu`) at each limit: 41 probes, 40 parity,
-  1 named delta (22 and 21 at ws63). At trunk 17 are red.
+  1 named delta (22 and 21 at lobo#83). At trunk 17 are red.
 
 Named deltas: lobo's line says `accept()` where nginx's says
 `accept4()`; its `open()` line stops at the reason; an upstream
@@ -1833,36 +1833,36 @@ connection and a TLS connection being served are not counted against
 processes; nginx prints the start warning only when `error_log`
 admits a `warn`, lobo's stderr always.
 
-Measured (kasumi, linux x86-64, other lanes loading it to 14–24):
+Measured (the 16-cpu Linux host, linux x86-64, other lanes loading it to 14–24):
 a process holds 20 descriptors at rest where trunk held 16 (the two
 in reserve, the readiness set and its wake descriptor, which trunk
 took at its first slow download) and 21 threads where trunk had 20;
 4,820 kB resident at start (trunk in the same minute: 4,776) and
 5,108 kB after 400,000 keepalive requests (trunk: 5,064). Membudget
 24/24, the master flat at 4,356 kB. The gauntlet is green with 0 SKIP
-lines under `taskset -c 0-3` (`kasumi:~/lanes/ws64/logs/g-w1.log`,
-364 corpus lane-runs). A parity set on kasumi was refused by its own
+lines under `taskset -c 0-3` (`logs/g-w1.log`,
+364 corpus lane-runs). A parity set on the 16-cpu Linux host was refused by its own
 validity rule (load 14 before the set); the runner VM's is in the PR.
 Two descriptors, two threads and about 150 KB a parked download are
-ws63's figures, not re-measured.
+lobo#83's figures, not re-measured.
 
 Not taken: a setting of the descriptor limit (`worker_rlimit_nofile`);
 counters for refused and evicted connections in `/metrics`; lobo#81
 and lobo#82.
 
-## ws63 — 2026-10-13 — built with wolf 0.2.29; no ceiling on parked downloads; `-s` by signal; `SIGUSR1` reopens; a master with no `control` hears its signals
+## 2026-10-13 — built with wolf 0.2.29; no ceiling on parked downloads; `-s` by signal; `SIGUSR1` reopens; a master with no `control` hears its signals
 
 Unreleased (trunk). lobo moves to wolf 0.2.29 / lupin 0.1.52 and takes
 what that release changes for it. Contract and measurements:
-`notes/ws63-contract.md`.
+lobo#83.
 
 - **The pin.** wolf 0.2.29 (`6ffe7c6`), lupin 0.1.52 (`025428b`), from
   the release archives by digest, each checked twice. Zero diagnostics
   on both tiers and the gauntlet's verdicts unchanged at the pin
-  commit. std moves for the first time since ws42, `14f0ab2` →
+  commit. std moves for the first time since lobo#41, `14f0ab2` →
   `9e5bd6b` (wolf-std at 0.2.29), for `std.signal`; trunk's source
   built against either is the same bytes.
-- **No ceiling on parked downloads** (wolf's s231, wolf-lang#713).
+- **No ceiling on parked downloads** (wolf's wolf-lang#716, wolf-lang#713).
   Built with wolf 0.2.24 to 0.2.28, one lobo process served the body
   of at most `4·max(cpus, 2) - 1` downloads parked on slow clients
   (15 on 4 cpus); the next got its head and waited for one to finish.
@@ -1877,7 +1877,7 @@ what that release changes for it. Contract and measurements:
   unanswered with nothing logged, and answer again when a download
   ends; out of threads, a body waits and nothing stops. `stream_room`
   is unchanged and is now lobo's own margin.
-- **The pid file's pid is `os_pid()`** (wolf-lang#126). ws62 read
+- **The pid file's pid is `os_pid()`** (wolf-lang#126). lobo#80 read
   `/proc/self/status` or asked a child shell for `$PPID`; both are
   gone, on linux and macOS. The file's bytes do not change. The start
   notice reads `(pid N)`.
@@ -1898,12 +1898,12 @@ what that release changes for it. Contract and measurements:
   `af0fa41`: 500 cpu ticks in 5 s idle). Now 0 ticks, and a signal
   fans out to the workers. Found while testing `-s`.
 - **Signals by name.** RELOAD, TERMINATE, QUIT, USER and UPGRADE are
-  `std.signal`'s functions everywhere; through ws62 `shell.lu` wrote
+  `std.signal`'s functions everywhere; through lobo#80 `shell.lu` wrote
   1, 2, 4, 7 and 8. A meaning's bit is permanent in wolf since 0.2.29
   and lobo writes none, nor any host signal number; the gauntlet's
   `signal names` step refuses one in `src/` or `tests/`.
 
-Measured (kasumi, linux x86-64, 4 cpus of 16 under `taskset`, load
+Measured (the 16-cpu Linux host, linux x86-64, 4 cpus of 16 under `taskset`, load
 2.4 to 4.3 from other work): parity at four workers, nginx ÷ lobo,
 close **1.019x**, keepalive **1.002x** (bar 1.10); lobo ÷ trunk
 0.999x / 0.991x. One process after 400,000 keepalive requests:
@@ -1912,20 +1912,20 @@ close **1.019x**, keepalive **1.002x** (bar 1.10); lobo ÷ trunk
 makes about 2,100 system calls a second built with 0.2.29 (1,550 with
 0.2.28): each process's signal wait reads its self-pipe every 5 ms.
 The gauntlet is green with 0 SKIP lines
-(`kasumi:~/lanes/ws63/logs/g-h2.log`). Runner-VM parity: see the PR.
+(`logs/g-h2.log`). Runner-VM parity: see the PR.
 
 Not taken: lobo#81 (the proxy inside the loop; 0.2.29 removes the
 pool limit that stood in the way of a proc per upstream exchange, and
 the move is a lane of its own) and lobo#82 (nothing in 0.2.29 touches
 its three deltas).
 
-## ws62 — 2026-10-12 — built with wolf 0.2.28; every server block served; a replaced worker at its generation; a flat master; a pid in the pid file
+## 2026-10-12 — built with wolf 0.2.28; every server block served; a replaced worker at its generation; a flat master; a pid in the pid file
 
 Unreleased (trunk). lobo moves to wolf 0.2.28 / lupin 0.1.51 and
-fixes the four lobo findings px25 made running lobo on PAX, each
+fixes the four lobo findings from running lobo on PAX, each
 reproduced on linux at trunk first and each under a test that is red
 at trunk (`944edc1` on its own pin). Contract and measurements:
-`notes/ws62-contract.md`.
+lobo#80.
 
 - **The pin.** wolf 0.2.28 (`f71ece8`), lupin 0.1.51 (`f72e78d`),
   from the release archives by digest; std holds at `14f0ab2`
@@ -1933,11 +1933,11 @@ at trunk (`944edc1` on its own pin). Contract and measurements:
   diagnostics on both tiers; none of 0.2.28's four new E1010 shapes is
   in lobo. `conn.sock_read` and its three private twins are gone: the
   reads are `net_read` again, which 0.2.28 places in the caller's
-  region (s228). The checked machine runs procs at 0.2.28 (s226):
+  region. The checked machine runs procs at 0.2.28:
   `cap_shape.lu` declares it; `budget_cap.lu` (its ledger units differ)
   and `body_join_kill.lu` (it met the runner's 60 s ceiling once) do
   not, and say why.
-- **Every `server` block is served** (px25's finding (a)). Through
+- **Every `server` block is served** (finding (a)). Through
   0.1.3 lobo bound the first plaintext and the first TLS `listen` of
   the whole configuration and routed every request in the first
   server. Now every distinct `listen` address of every server binds
@@ -1957,73 +1957,73 @@ at trunk (`944edc1` on its own pin). Contract and measurements:
   `access_log` and `metrics` are still read from the first server only
   (warned at `-t` and at start); a regular-expression `server_name`
   never matches (warned); a reload opens no new address.
-- **A replaced worker starts at its master's generation** (px25's
-  finding (b)): `--generation`/`--generation-id`; trunk brought it
+- **A replaced worker starts at its master's generation** (finding
+  (b)): `--generation`/`--generation-id`; trunk brought it
   back at 1. If the file was edited without a reload since, the
   replacement serves the file and says so in a `warn` line (nginx
   hands it the master's copy: a named delta).
-- **The master stays flat** (px25's finding (c)): its pass runs in a
+- **The master stays flat** (finding (c)): its pass runs in a
   region and its worker table is stored in place. Four idle workers,
   five minutes: +340 KB a minute at 0.2.27 and +259 at 0.2.28 before,
   0 after. With a reload every 10 s it grows about 21 KB a reload
   (trunk on 0.2.28: about 92), bounded by the reloads. A membudget row
   holds it (392 KB in 60 s at trunk, 0 after).
-- **The pid file holds the pid** (px25's finding (d), wolf-lang#126):
+- **The pid file holds the pid** (finding (d), wolf-lang#126):
   `<pid>\n`, so `kill -HUP "$(cat logs/lobo.pid)"` works. 0.2.28 has
   no `os_pid`; lobo reads `/proc/self/status` (linux, PAX) or asks a
   child shell for `$PPID` (macOS). Clients derive the control endpoint
   from the configuration; a `control` on port 0 rides a second line.
   The master's status rows name each worker's `pid=`.
 
-Measured (kasumi, linux x86-64, 4 cpus of 16 under `taskset`, load
+Measured (the 16-cpu Linux host, linux x86-64, 4 cpus of 16 under `taskset`, load
 2.2): parity at four workers, nginx ÷ lobo, close **1.026x**,
 keepalive **0.981x** (bar 1.10); lobo ÷ trunk 0.990x / 1.003x. One
 process after 400,000 keepalive requests: 4.98 MB resident. The
-gauntlet is green with 0 SKIP lines (`kasumi:~/lanes/ws62/g-ga10.log`).
+gauntlet is green with 0 SKIP lines (`g-ga10.log`).
 Runner-VM parity: see the PR.
 
 Not taken: lobo#68's remaining levers, lobo#72. Drafted for filing
 (the orchestrator's): a proxied request to a silent upstream holds its
 whole process for `proxy_read_timeout`.
 
-## ws61 — 2026-10-11 — lobo 0.1.3: the release stamp, the entry derived from the commits, the release measured against 0.1.2
+## 2026-10-11 — lobo 0.1.3: the release stamp, the entry derived from the commits, the release measured against 0.1.2
 
 - **The entry was derived from the commits.** Eleven pull requests
   lie between `v0.1.2` and the release tree (#58 to #61, #63, #64,
-  #70, #71, #73 to #75). This file had a lane entry for ws51 to ws58
-  and none for ws59 or ws60, so the two below were written here from
+  #70, #71, #73 to #75). This file had a lane entry for lobo#59 to lobo#73
+  and none for lobo#74 or lobo#75, so the two below were written here from
   their commits and pull requests, and `## 0.1.3` names all eleven.
   The pin does not move: wolf 0.2.27 (`0ddda6b`), lupin 0.1.50
-  (`32b970d`), std `14f0ab2`, staged on kasumi from the release
+  (`32b970d`), std `14f0ab2`, staged on the 16-cpu Linux host from the release
   archives by digest (`5e17eebe…`, `e2867a35…`, each read twice).
 - **The release stamp**: `src/wolf.pkg`, `release_version`, the wire
   token and the four `version_text.lu` literals to 0.1.3 in one
   commit (`847882f`), the channel `""`; the version lines in the
   README and GETTING-STARTED. The README's known-issues line still
-  listed lobo#48 to #52 and #55, all fixed since ws52 and ws54; it now
+  listed lobo#48 to #52 and #55, all fixed since lobo#60 and lobo#63; it now
   lists what is open. The reel (`demo/reel/`) is left at its 0.1.2
   rehearsal: its preflight needs `REEL_LOBO_VERSION=lobo/0.1.3` once
   Homebrew serves 0.1.3.
-- **The gauntlet at the stamp** (`847882f`, kasumi): GREEN, exit 0,
+- **The gauntlet at the stamp** (`847882f`, the 16-cpu Linux host): GREEN, exit 0,
   338 corpus lane-runs, no skip line.
 - **The archive is the workflow's, not a dev box's.** The same tree
-  built on kasumi and on the release workflow's linux runner gives
+  built on the 16-cpu Linux host and on the release workflow's linux runner gives
   two different binaries (text 1,694,252 and 1,689,698 bytes; the
   archives 3,971,528 and 3,630,468): the release tier links with the
-  host's C toolchain (GCC 16 and LLD 23 on kasumi, Ubuntu's GCC 13 on
+  host's C toolchain (GCC 16 and LLD 23 on the 16-cpu Linux host, Ubuntu's GCC 13 on
   the runner). The gates below were run on the workflow's archives
   from the rehearsal (run 38155997579, `847882f`: linux
   `cb58f70e…`, 3,630,468 bytes; macOS `22427a80…`, 3,448,862 bytes;
   0.1.2's were 3,328,968 and 3,240,415), and the release entry says
   which binary each figure is from.
-- **The gates on the workflow's binaries.** linux (kasumi) and macOS
-  arm64 (nomad-1), each on the binary unpacked from its archive: the
+- **The gates on the workflow's binaries.** linux (the 16-cpu Linux host) and macOS
+  arm64 (the M5 Pro laptop), each on the binary unpacked from its archive: the
   dist smoke (`-v` against `BUILD`, `-t`, the stock page
   byte-compared, the `Server` header, `-s stop`) green; the four
   split-scalar shapes answered with every pid kept;
   `tools/lobo-membudget` 23/23 on each. `tests/http/scalar_fuzz.lu`,
   `split_scalar.lu` and `tests/serve/split_scalar_e2e.lu` are source
-  tests and ran from the tree on kasumi (seven lane-runs green); on
+  tests and ran from the tree on the 16-cpu Linux host (seven lane-runs green); on
   macOS they run in CI's gauntlet.
 - **Against 0.1.2, measured.** Memory, the upgrade, the 45
   configurations and the parity set against the `v0.1.2` tree are in
@@ -2033,12 +2033,12 @@ whole process for `proxy_read_timeout`.
   workers with two, on linux and on macOS; the 0.1.3 binary answers
   400, 404, 400 and 400, keeps every pid and logs no worker exit.
 - **wolf-lang#713, measured.** The issue's program, built with the
-  pinned wolf on kasumi, times out at 8 connections on one cpu and at
+  pinned wolf on the 16-cpu Linux host, times out at 8 connections on one cpu and at
   16 on four, as the issue says. lobo held to one cpu and to four,
   with one process, `worker_processes 1` and `worker_processes 2`:
   idle keepalive connections and half-sent requests up to 256, and
   parked downloads up to 128, each left a new request answered
-  within 3 ms and `lobo status` within 50 ms (84 rows, the kasumi
+  within 3 ms and `lobo status` within 50 ms (84 rows, the 16-cpu Linux host
   build of this tree). Parked downloads past
   `4·max(cpus, 2) - 1` wait for a pool worker and then complete (16
   opened on one cpu: 7 bodies started, the other 9 completed once
@@ -2060,7 +2060,7 @@ whole process for `proxy_read_timeout`.
   and a rehearsal record; left), and silent on the README's stale
   known-issues line and on the proxy.
 
-## ws60 — 2026-10-11 — the request path slices client bytes only on code-point boundaries
+## 2026-10-11 — the request path slices client bytes only on code-point boundaries
 
 - **The fault.** lobo held a request's bytes as a `str` and sliced at
   byte offsets it computed. A slice that lands inside a multi-byte
@@ -2081,10 +2081,10 @@ whole process for `proxy_read_timeout`.
 - Not a wolf defect: `str` slicing is defined to fault off a
   boundary, and `str.get` is its recoverable twin.
 
-## ws59 — 2026-10-11 — the request parser in one walk (lobo#68)
+## 2026-10-11 — the request parser in one walk (lobo#68)
 
 - **Three levers, each its own commit, measured alone** (user
-  instructions a keepalive request, one process, kasumi): the head
+  instructions a keepalive request, one process, the 16-cpu Linux host): the head
   cut finds the blank line in one byte walk (`12ef27e`, 18,046 →
   17,016); `parse_request` walks the head once with no line split
   (`f769541`, → 16,207); the serving step takes the pass's clock
@@ -2101,7 +2101,7 @@ whole process for `proxy_read_timeout`.
   loop. An idle lobo makes 1,727 system calls a second against
   nginx's 23, nearly all the runtime's (wolf-lang#710).
 
-## ws58 — 2026-10-11 — the pin at 0.2.27; the file memo (lobo#67): one stat a request where there were four file calls; keepalive at four hands inside the bar on every host measured
+## 2026-10-11 — the pin at 0.2.27; the file memo (lobo#67): one stat a request where there were four file calls; keepalive at four hands inside the bar on every host measured
 
 - **The pin: wolf 0.2.27 (`0ddda6b`), lupin 0.1.50 (`32b970d`), std
   holds at `14f0ab2`.** Archives by digest (`5e17eebe…`,
@@ -2112,7 +2112,7 @@ whole process for `proxy_read_timeout`.
   builds `wolf` from source, so no mixed tree arises
   (`wolf-toolchain.toml` says what to do if that ever changes); lobo
   built against either tree is byte-identical. The pin alone, same
-  source, on kasumi (`taskset -c 0-3`, 4 × `ab -c 8`, the parity
+  source, on the 16-cpu Linux host (`taskset -c 0-3`, 4 × `ab -c 8`, the parity
   file; counts, so the box's load does not move them much):
 
   | | wolf 0.2.26 | wolf 0.2.27 |
@@ -2124,9 +2124,9 @@ whole process for `proxy_read_timeout`.
   | RSS after 400,000 keepalive requests | 6.1 MB | 6.0 MB |
   | release binary (text) | 12,804,744 B (1,661,106) | 13,495,664 B (1,667,954) |
 
-  s222's arena is worth about 7 % of lobo's user instructions on
+  wolf-lang#649's arena is worth about 7 % of lobo's user instructions on
   both shapes, not the 10–13 %
-  predicted (ws57's regions had already taken what the arena's lock
+  predicted (lobo#71's regions had already taken what the arena's lock
   cost on this path). On a CI runner VM the pin alone reads nginx ÷
   lobo **1.090x** keepalive and **1.062x** connection-per-request at
   four hands, against 1.173x and 1.076x for the 0.2.26 tree beside it
@@ -2170,14 +2170,14 @@ whole process for `proxy_read_timeout`.
     first sees the page dirtied, not at every store, so it can be
     answered from bytes as old as the writeback interval. Publish a
     file by writing beside it and renaming.
-  - *Counted* (kasumi, one process and four hands, `strace -c` by
+  - *Counted* (the 16-cpu Linux host, one process and four hands, `strace -c` by
     difference of two drives; the CI runner agrees: 3.24–3.27 against
     nginx's 6.14 on keepalive, 7.37 against 10.13 on
     connection-per-request, runs 38114237409 and 38115586226; the
     box had other lanes building on it, so the microseconds are as
     taken, one server after another):
 
-    | | the pin alone | ws58 | nginx |
+    | | the pin alone | lobo#73 | nginx |
     |---|---|---|---|
     | syscalls a keepalive request (1 / 4) | 6.05 / 6.31 | **3.04 / 3.25** | 6.03 / 6.16 |
     | syscalls a connection-per-request request | 9.09 / 9.94 | **6.08 / 7.12** | 10.00 / 10.13 |
@@ -2247,7 +2247,7 @@ whole process for `proxy_read_timeout`.
   four hands is inside the bar on every host measured, with the pin
   alone beside it on the same box each time:
 
-  | host | hands | keepalive: ws58 (the pin alone) | connection-per-request: ws58 (the pin alone) |
+  | host | hands | keepalive: lobo#73 (the pin alone) | connection-per-request: lobo#73 (the pin alone) |
   |---|---|---|---|
   | CI runner VM, run 38114237409, load 1.83 | 4 | **0.918x** (1.101x) | **1.022x** (1.069x) |
   | CI runner VM, run 38115586226, load 1.77 | 4 | **0.934x** (1.113x) | **1.031x** (1.075x) |
@@ -2255,29 +2255,29 @@ whole process for `proxy_read_timeout`.
   | CI runner VM, run 38116627609, load 1.58 | 4 | **0.914x** (1.097x) | **1.027x** (1.060x) |
   | CI runner VM, runs 38115586226 and 38116627609 | 2 | **0.821x, 0.842x** (1.079x, 1.076x) | **0.964x, 0.965x** (1.005x, 1.006x) |
   | CI runner VM, the six one-hand cells | 1 | 0.808x–0.894x (1.004x–1.072x) | 0.702x–0.723x (0.808x–0.831x) |
-  | kasumi, four of 16 cpus, load 2.4 and 2.3 at the start, other lanes building | 4 | **1.025x, 1.004x** (1.104x, 1.097x) | **1.026x, 1.015x** (1.067x, 1.038x) |
-  | kasumi, load 2.4 at the start | 2 | **0.955x** (1.086x) | **0.969x** (0.999x) |
-  | kasumi | 1 | 0.895x–0.904x (1.051x–1.053x) | 0.806x–0.820x (0.882x–0.895x) |
+  | the 16-cpu Linux host, four of 16 cpus, load 2.4 and 2.3 at the start, other lanes building | 4 | **1.025x, 1.004x** (1.104x, 1.097x) | **1.026x, 1.015x** (1.067x, 1.038x) |
+  | the 16-cpu Linux host, load 2.4 at the start | 2 | **0.955x** (1.086x) | **0.969x** (0.999x) |
+  | the 16-cpu Linux host | 1 | 0.895x–0.904x (1.051x–1.053x) | 0.806x–0.820x (0.882x–0.895x) |
 
   Every set is five interleaved pairs, three fresh servers a pair
   (this branch, the pin alone, nginx) on one box. Two sets were
   refused and are not rows: a two-hand set on one runner VM (the
-  oracle's own spread, 1.167) and a two-hand set on kasumi (the
+  oracle's own spread, 1.167) and a two-hand set on the 16-cpu Linux host (the
   box's load, 5.04). The pin alone, against the 0.2.26 tree on a
   fifth VM (run 38112700746): 1.090x and 1.062x, where 0.2.26 read
   1.173x and 1.076x. macOS was not measured (the gauntlet runs there
   in CI; no parity set was taken).
 
 - `sock_read` stays: `net_read` copying into the caller's region is
-  on wolf-lang trunk (s228) and not in 0.2.27; `src/conn/conn.lu`
+  on wolf-lang trunk and not in 0.2.27; `src/conn/conn.lu`
   carries a dated note naming the pin that removes it.
 - Tools: the bench file ages four seconds before a drive
   (`lobo-parity`, `lobo-syscalls`, `lobo-profile`,
   `lobo-prefork-bench`), because a file written a moment ago is
   served the old way; the CI parity leg takes `parity_n` (a list of
   hand counts, one set each on one VM).
-- Found on the way: `tests/serve/carry_e2e.lu` (ws57's) is red about
-  one run in ten on a loaded box at ws57's code as at this head
+- Found on the way: `tests/serve/carry_e2e.lu` is red about
+  one run in ten on a loaded box at lobo#71's code as at this head
   (22 green of 25 at each): a `status` asked before the last close
   is counted, fixed here by asking until it settles; and a server
   that stops answering its control socket (one hang in 40 runs at
@@ -2288,9 +2288,9 @@ whole process for `proxy_read_timeout`.
   took from it on the way is `classify` on a kept file and most of
   `head_warm`'s fold (6.1 % of user instructions → 2.7 %).
 
-## ws57 — 2026-10-10 — the returned memory (lobo#66), one owner for the renewal daemon (lobo#69)
+## 2026-10-10 — the returned memory (lobo#66), one owner for the renewal daemon (lobo#69)
 
-- **lobo#66: a serving lobo's memory is flat.** Through ws56 the
+- **lobo#66: a serving lobo's memory is flat.** Through lobo#70 the
   serving loop built everything in a region that lives as long as
   the process: 2,060 bytes of RSS a keepalive request, 9,940 a
   connection, 4.3 KB an idle pass (819 MB after 400,000 requests;
@@ -2303,10 +2303,10 @@ whole process for `proxy_read_timeout`.
   from a pool, the head-and-date memo lives in a region that is let
   go when it passes 1 MiB, and a request reads the memo and the
   resolver and hands back what it would have stored
-  (`serve.MemoUpd`, `serve.StepOut`). Measured on kasumi (linux
+  (`serve.MemoUpd`, `serve.StepOut`). Measured on the 16-cpu Linux host (linux
   x86-64, `taskset -c 0-3`, 4 × `ab -c 8`, the parity file):
 
-  | | ws56's trunk | ws57 |
+  | | lobo#70's trunk | lobo#71 |
   |---|---|---|
   | RSS growth, a keepalive request (1 process / 4 hands) | 2,060 / 3,515 B | **4.6 / 6.6 B** |
   | RSS growth, a connection | 9,940 / 12,386 B | **70 / 63 B** |
@@ -2325,7 +2325,7 @@ whole process for `proxy_read_timeout`.
   differential and the control rows hold as they were.
 - **The memory gate can fail.** `tools/lobo-membudget`'s named skip
   ("full O(1) is upstream-gated — wolf-lang#191", printed on every run
-  since ws10 and never red; #191 closed on 2026-09-13) is three hard
+  since `206f5ab` and never red; #191 closed on 2026-09-13) is three hard
   rows: RSS growth under 512 KB over 4,000 keepalive requests, under
   512 KB over 2,000 connections, under 128 KB over 10 idle seconds
   with 16 connections attached. Red at trunk's code on linux and
@@ -2354,15 +2354,15 @@ whole process for `proxy_read_timeout`.
   traps), wolf-lang#661, wolf-lang#662 (a spawned, monitored and
   joined proc leaves about 280 bytes: what a budgeted response still
   costs), and lobo's numbers on wolf-lang#374.
-- Parity (nginx ÷ lobo, bar 1.10): three valid sets on three CI runner VMs, trunk beside this branch on each (runs 38085780224, 38088570687, 38089299844), at four workers: connection-per-request **1.104x, 1.062x, 1.075x** (trunk 1.211x, 1.125x, 1.134x) — inside the bar on two VMs, four thousandths outside on the third; keepalive **1.130x, 1.082x, 1.111x** (trunk 1.247x, 1.144x, 1.196x) — inside on one, outside on two. On a quiet kasumi, four cpus: 1.142x → **1.034x** (met there) and 1.263x → **1.130x**; at one process 1.142x → 0.929x and 1.210x → 1.099x. The connection-per-request shape is at the bar; keepalive is not yet.
+- Parity (nginx ÷ lobo, bar 1.10): three valid sets on three CI runner VMs, trunk beside this branch on each (runs 38085780224, 38088570687, 38089299844), at four workers: connection-per-request **1.104x, 1.062x, 1.075x** (trunk 1.211x, 1.125x, 1.134x) — inside the bar on two VMs, four thousandths outside on the third; keepalive **1.130x, 1.082x, 1.111x** (trunk 1.247x, 1.144x, 1.196x) — inside on one, outside on two. On a quiet 16-cpu Linux host, four cpus: 1.142x → **1.034x** (met there) and 1.263x → **1.130x**; at one process 1.142x → 0.929x and 1.210x → 1.099x. The connection-per-request shape is at the bar; keepalive is not yet.
 - Left for the next lane: lobo#67 (the static file's four calls a
   request). At 0.2.26 a path stat is two calls (`fs_size`,
   `fs_modified_ms`) and answers neither the inode nor the kind, so a
   memo validated by it could serve a replaced file; the one-call
-  `fs_stat` record with the inode is in wolf-lang trunk (s218) and
+  `fs_stat` record with the inode is in wolf-lang trunk and
   arrives with the next pin.
 
-## ws56 — 2026-10-10 — the open two (lobo#62, lobo#65), and the gap after s222: kernel time, from memory never returned
+## 2026-10-10 — the open two (lobo#62, lobo#65), and the gap after wolf-lang#649: kernel time, from memory never returned
 
 - **lobo#62: `worker_shutdown_timeout` ends a streamed response on
   time.** A stream parked in a write to a slow client could not be
@@ -2380,7 +2380,7 @@ whole process for `proxy_read_timeout`.
   line cannot be read as a newer stream's. Witnesses:
   `tests/serve/stream_abort_e2e.lu` and control-differential row 8
   (nginx beside lobo), red at `6f4920c` (CI run 38077091798;
-  `kasumi:~/lanes/ws56/corp-red-corp.log`, `rig-red-ctl.log`) and
+  `corp-red-corp.log`, `rig-red-ctl.log`) and
   green from `31614a8`.
 - **lobo#65: an ACME transaction no longer holds the serve loop.**
   The renewal daemon runs in one proc beside the loop
@@ -2395,7 +2395,7 @@ whole process for `proxy_read_timeout`.
   `0-3` and all cores and on macOS. The daemon takes one place in the
   stream room. A host with no stream pipe keeps the tick in the loop
   and says so at start.
-- **The profile on wolf-lang trunk (`76436101`, s222; kasumi, four
+- **The profile on wolf-lang trunk (`76436101`, wolf-lang#649; the 16-cpu Linux host, four
   cpus for server and generators).** lobo spends 16,990 user
   instructions a keepalive request (19,564 at the 0.2.26 pin) against
   nginx's 13,605, and makes the same system calls as nginx (6.06
@@ -2415,25 +2415,25 @@ whole process for `proxy_read_timeout`.
   own issuance), wolf-lang#655 (`List[Proc[T]]` and `spawn proc
   module.f` refused where their wrappers compile), wolf-lang#656 (a
   parked write can only be ended by a kill).
-- Gauntlet GREEN on kasumi at `0374b1c` (corpus 318/318, four more
+- Gauntlet GREEN on the 16-cpu Linux host at `0374b1c` (corpus 318/318, four more
   lane-runs than trunk, all this lane's; control 20/20, one more row;
   the same 2 named SKIP lines; `g-head1.log` 02a58dca…). CI green on
   linux and macOS at `45b7052` (run 38078339632).
 
-## ws55 — 2026-10-09 — the pin at 0.2.26 (nothing refused; the runtime moves the binaries); the manifest governs src/ with its capabilities; the ACME daemon schedules from the clock after its step
+## 2026-10-09 — the pin at 0.2.26 (nothing refused; the runtime moves the binaries); the manifest governs src/ with its capabilities; the ACME daemon schedules from the clock after its step
 
 - **The pin moves to wolf 0.2.26 (`89dc139`) / lupin 0.1.49
   (`f516a5f`); std holds at `14f0ab2`.** Taken from the release
   archives by digest (linux x86-64 `05acdc5e…` and `84911a35…`; macOS
   arm64 `8ea7ef3b…` and `ad188d58…`), members by name in
-  `wolf-toolchain.toml`. 0.2.26 carries five compiler lanes (s200's
-  byte surface, s213's papercuts, s215's descriptor map and pipe,
-  s216's `copy region` and P0 #618, s217's derived capabilities) and
+  `wolf-toolchain.toml`. 0.2.26 carries five compiler changes (the
+  byte surface, the papercuts, the descriptor map and pipe,
+  `copy region` and P0 #618, the derived capabilities) and
   ten new prelude names, none of which lobo declares. std was
   re-derived first (B151): trunk's source at 0.2.26 against `14f0ab2`
   and wolf-std trunk `0f74ec5` builds with zero diagnostics on both
   tiers and gives byte-identical binaries, so the std pin holds.
-  Measured on kasumi at one tree (trunk's source, `92d860f`):
+  Measured on the 16-cpu Linux host at one tree (trunk's source, `92d860f`):
 
   | | wolf 0.2.25 | wolf 0.2.26 |
   |---|---|---|
@@ -2445,19 +2445,19 @@ whole process for `proxy_read_timeout`.
   | diagnostics, both tiers, `--error-limit=0` | 0 | 0 |
 
   The growth is the runtime, not lobo's code: `libwolf_rt.a` was
-  rebuilt (s200 routes descriptors 0–2 through the host's streams under
-  `print`'s lock, s215 adds the spawn-with-map and pipe symbols; the
+  rebuilt (the byte surface routes descriptors 0–2 through the host's streams under
+  `print`'s lock, the descriptor map adds the spawn-with-map and pipe symbols; the
   crate's hash, and so every runtime symbol's mangling, changed).
-  `kasumi:~/lanes/ws55/builds-trunk.log` 57a3ccdc….
+  `builds-trunk.log` 57a3ccdc….
 - **The manifest moves to `src/wolf.pkg` and declares
-  `capabilities: [env, exec, fs, net]`** (s217's derivation met). `wolf
+  `capabilities: [env, exec, fs, net]`** (the derived capabilities met). `wolf
   build` reads the manifest beside the entry, and lobo builds
   `./src/main.lu`, so the root `wolf.pkg` governed no build and
   `wolf audit --ci` refused it ("the package root has no wolf source
   files"). Beside the entry it governs both tiers: with no
   capabilities both are refused with one E1504 per capability, with
   any one of the four dropped both are refused naming it, with all
-  four the build is clean (`kasumi:~/lanes/ws55/mf.log` 46ea177b…, the release refusals appended).
+  four the build is clean (`mf.log` 46ea177b…, the release refusals appended).
   The gauntlet's manifest step now runs `wolf audit --ci --dir src`.
   `docs/CAPABILITIES.md` argues each capability call by call (fs 87
   calls, net 156 and six import reaches, exec 11, env 4; of the std
@@ -2466,7 +2466,7 @@ whole process for `proxy_read_timeout`.
   both ways) and no `.wolfi`; the debug binary's bytes move (same size)
   because every file index shifts by one and the debug tier names its
   per-file path symbols `_W.site.<file index>`
-  (`kasumi:~/lanes/ws55/mfd.log` 1cee4cad…; the build interns the
+  (`mfd.log` 1cee4cad…; the build interns the
   manifest into the source map before the entry).
 - **The ACME daemon schedules from the clock after its step**
   (`src/acme/flow.lu`). `tick` scheduled the next action from the
@@ -2484,14 +2484,14 @@ whole process for `proxy_read_timeout`.
   5 s transaction deadline). Witness `tests/acme/tick_clock.lu`: a CA
   that takes the connection and never answers; RED before the fix (the
   second tick retried at once, 10 s), GREEN after
-  (`kasumi:~/lanes/ws55/tickw.log`). With the fix the macOS case is
+  (`tickw.log`). With the fix the macOS case is
   green in CI (run 37995891208) and in three diagnostic repeats at
   0.2.26 (run 37995901836), where every first attempt now validates. Linux never showed the red, under
   any of `taskset -c 0`, `0-1`, `0-2`, `0-3`, `0-15` at either pin
-  (`kasumi:~/lanes/ws55/acmets.log` 633e111b…). What remains is filed
+  (`acmets.log` 633e111b…). What remains is filed
   as lobo#65: each ACME transaction still blocks the serve loop up to
   its deadline, and the rig's coexistence case is a timing race.
-- **The gauntlet, on kasumi** (strict env,
+- **The gauntlet, on the 16-cpu Linux host** (strict env,
   `WOLF_PAIRING_REQUIRE_SIBLING=1`, stdout and stderr together, mask
   SigBlk 0x10000 / SigIgn 0x7): trunk at 0.2.25, the pin commit
   `468ffac` and the manifest head `17ade8e` at 0.2.26 are all GREEN
@@ -2518,7 +2518,7 @@ whole process for `proxy_read_timeout`.
   `src/wolf.pkg`) red at the manifest step on linux and macOS in run
   37979239121, reverted at `e109715`.
 
-## ws54 — 2026-10-09 — the open five (lobo#48–#52) and the gap to nginx, measured (two lobo-side costs taken; the rest is the runtime's)
+## 2026-10-09 — the open five (lobo#48–#52) and the gap to nginx, measured (two lobo-side costs taken; the rest is the runtime's)
 
 - **lobo#48 — `alias` to a file in an exact location serves it.** An
   empty remainder after the matched prefix maps to the alias itself
@@ -2558,19 +2558,19 @@ whole process for `proxy_read_timeout`.
   Rows: a NEW `gauntlet-macos` CI job (the pinned toolchain built from
   source on macos-latest, the oracle against Homebrew's openssl@3, GNU
   coreutils for the rig's `timeout`), RED at confcheck on trunk's
-  source with ws48's five configs (run 37948755649: `identical loads
+  source with lobo#53's five configs (run 37948755649: `identical loads
   moved: 2 vs ratchet 4`), GREEN at the fix: the whole gauntlet on
   macOS arm64 in CI for the first time (run 37956609778 at `d7b9223`,
   confcheck 27 exit-parity with 4 identical loads, 0 red).
 - **The parity gap, profiled before anything changed**
-  (`notes/ws54-contract.md` §3b, `docs/PROFILE.md`'s ws54 addendum):
+  (lobo#63, `docs/PROFILE.md`'s lobo#63 addendum):
   on the runner lobo's user space is a fifth of a request and the whole
   keepalive gap; its largest leaf is the runtime's string arena lock
   (**wolf-lang#635**, with zeroed read buffers and a growing writev
   buffer); the herd is the close cell's +2.78 calls a connection; the
   keepalive spread at N=4 is 1.01x (the 4.1x was sixteen hands). Two
   lobo-side costs measured with `perf stat -e instructions:u`
-  (`kasumi:~/lanes/ws54/st-*.log`): **F0** — lobo#48's first spelling
+  (`st-*.log`): **F0** — lobo#48's first spelling
   cost +645 user instructions a keepalive request; the memo check now
   tries `ends_with` first (back to trunk's 20,098); **F1** —
   `proxy.resolve_need` answers at once on a server with no
@@ -2581,10 +2581,10 @@ whole process for `proxy_read_timeout`.
   nginx ÷ head **1.140x / 1.260x** — the bar stays NOT MET. trunk's
   source alone on a fast VM the day before (run 37779490101): 1.166x /
   1.185x. Both rows are in `docs/PARITY.md`; README's table, which
-  stopped at ws47, carries them.
-- **The gauntlet** on kasumi (strict env, `WOLF_PAIRING_REQUIRE_SIBLING=1`,
+  stopped at lobo#45, carries them.
+- **The gauntlet** on the 16-cpu Linux host (strict env, `WOLF_PAIRING_REQUIRE_SIBLING=1`,
   stdout and stderr together, SigBlk 0x10000 / SigIgn 0x7) GREEN at
-  trunk and at every step of the branch (`kasumi:~/lanes/ws54/g-base.log`
+  trunk and at every step of the branch (`g-base.log`
   72e132a4…, `g-w4849.log` 205ad601…, `g-w505152.log` 79301ded…,
   `g-wperf.log` 963a963f…): corpus 313/313, differential 24/24, control
   19/19, shell 18 probes 0 red, signal 21/21, metrics green, the same
@@ -2597,7 +2597,7 @@ whole process for `proxy_read_timeout`.
   37956466421 (linux job 113908130761: 2 probes red), reverted at
   `d7b9223`.
 
-## ws53 — 2026-10-07 — the pin at 0.2.25 (nothing refused, nothing to revert; both binaries change by reloads)
+## 2026-10-07 — the pin at 0.2.25 (nothing refused, nothing to revert; both binaries change by reloads)
 
 - **The pin moves to wolf 0.2.25 (`6710f9e`) / lupin 0.1.48
   (`531bf05`); std holds at `14f0ab2`.** Taken from the release
@@ -2612,7 +2612,7 @@ whole process for `proxy_read_timeout`.
   re-derived first (B151): trunk's source at 0.2.25 against `14f0ab2`
   and wolf-std trunk `2f389a7` builds with zero diagnostics on both
   tiers and gives byte-identical binaries, so the std pin holds.
-  Measured on kasumi at one tree (trunk's source, `21c6f8e`):
+  Measured on the 16-cpu Linux host at one tree (trunk's source, `21c6f8e`):
 
   | | wolf 0.2.24 | wolf 0.2.25 |
   |---|---|---|
@@ -2623,10 +2623,10 @@ whole process for `proxy_read_timeout`.
   | the same at std `2f389a7` | — | `ef15e652…` / `f1dbe21b…`, the same bytes |
   | diagnostics, both tiers, `--error-limit=0` | 0 | 0 |
 
-  The growth is reloads after calls (s214 counted lobo native 1/1 and
+  The growth is reloads after calls (wolf-lang#607 counted lobo native 1/1 and
   release 2/2 objects changed, by added loads only). At the head the
   stamp strings change the bytes again (`b3507b98…` release).
-- **The gauntlet at the bump, both ways on kasumi** (strict env,
+- **The gauntlet at the bump, both ways on the 16-cpu Linux host** (strict env,
   `WOLF_PAIRING_REQUIRE_SIBLING=1`, stdout and stderr together, mask
   SigBlk 0x10000 / SigIgn 0x7): trunk at 0.2.24 and the pin commit
   `0fc57e1` at 0.2.25 are both GREEN with the same counts: corpus
@@ -2635,17 +2635,17 @@ whole process for `proxy_read_timeout`.
   membudget 17/17, resolver 9/9, dryrun, metrics, replay, TLS and ACME
   green, the census clean, and the same two named SKIP lines (signal's
   linux-only header, membudget's wolf-lang#191 gate).
-  `kasumi:~/lanes/ws53/g-before.log` 219e4aa7…, `g-pin.log` 1743edd6….
+  `g-before.log` 219e4aa7…, `g-pin.log` 1743edd6….
 - **membudget**: retention **19 / 20 KB a request** (plain / capped)
   at both pins; growth plain 7904 / 7964 KB at both pins (the same
   numbers), capped 8144 / 8160 KB -> 8016 / 8096 KB (−1.6 % / −0.8 %).
-- **The stream-cap witness** (`tests/serve/stream_cap_e2e.lu`, ws51)
+- **The stream-cap witness** (`tests/serve/stream_cap_e2e.lu`, lobo#59)
   run outside the corpus under `taskset -c 0`, `0-3` and `0-15`,
   against the debug and the release binary, at both pins: green in all
   twelve runs, rooms 4 / 10 / 46, every body inside the room started
   (3/3, 9/9, 45/45) and past the pool the probe and `status` answered
   in 0–1 ms with 7/12, 15/20 and 63/68 bodies started, the same numbers
-  at both pins. `kasumi:~/lanes/ws53/cap-before.log` e4857f31…,
+  at both pins. `cap-before.log` e4857f31…,
   `cap-pin.log` a270543e….
 - **Runner parity** (run 37701293832, two trees on one VM, VALID): 0.2.25
   ÷ 0.2.24 is **0.999x** close and **1.000x** keepalive at N = 4; the bar
@@ -2655,18 +2655,18 @@ whole process for `proxy_read_timeout`.
   break (`781873a`, the stamp constants left at 0.2.24) red at
   `lobo-stamp` in run 37702325002, reverted at `56b44c4`.
 
-## ws52 — 2026-10-07 — the release tier with wolf's mid-end on; a relative root and alias resolve against -p (lobo#55)
+## 2026-10-07 — the release tier with wolf's mid-end on; a relative root and alias resolve against -p (lobo#55)
 
 - **The release tier runs wolf's mid-end** (the #146 flip-back, owed
   since wolf-lang#146 closed on 2026-09-15). `tools/lobo-gauntlet`,
   `tools/lobo-dist` and `ci.yml` no longer pass `WOLF_MIDEND=0`, and
-  they clear an inherited one, so `--release` runs the s42 mid-end and
-  the s43 whole-program phase as wolf ships it (wolf's driver at 0.2.24
+  they clear an inherited one, so `--release` runs the mid-end and
+  the whole-program phase as wolf ships it (wolf's driver at 0.2.24
   calls `WOLF_MIDEND=0` a measurement mode, never a supported build
   mode). The pin does not move (wolf 0.2.24, lupin 0.1.47, std
-  14f0ab2). Measured on kasumi at one tree (`07ad3d6`, trunk's source):
+  14f0ab2). Measured on the 16-cpu Linux host at one tree (`07ad3d6`, trunk's source):
 
-  | | `WOLF_MIDEND=0` (through ws51) | mid-end on (now) |
+  | | `WOLF_MIDEND=0` (through lobo#59) | mid-end on (now) |
   |---|---|---|
   | release binary | `3330959c…`, 12,472,648 bytes | `e8d2ff85…`, 12,444,936 bytes (−0.22 %) |
   | text / data / bss | 1,610,434 / 25,832 / 1,347 | 1,625,358 / 25,832 / 2,819 (text +0.93 %) |
@@ -2677,12 +2677,12 @@ whole process for `proxy_read_timeout`.
   | membudget growth, plain (A / B) and capped (A / B) | 7904 / 7964 KB, 8152 / 8104 KB | 7904 / 7964 KB, 8016 / 8288 KB |
   | retention, plain / capped | 19 / 20 KB a request | 19 / 20 KB a request |
 
-  Logs (kasumi:~/lanes/ws52/): `builds-base.log` 7d5ea79d…,
+  Logs: `builds-base.log` 7d5ea79d…,
   `g-base.log` e2c8b82b…, `g-flip.log` b593e1c3…. The bench, as
-  ws25's two-tree delta on the CI runner (run 37683057126, VALID,
+  the two-tree delta on the CI runner (run 37683057126, VALID,
   `docs/PARITY.md`): mid-end on ÷ off is **1.004x** on close and
   **1.025x** on keepalive at N = 4, 1.011x and 0.998x at N = 1; the bar
-  stays NOT MET (nginx ÷ lobo 1.151x / 1.255x). Two kasumi sets were
+  stays NOT MET (nginx ÷ lobo 1.151x / 1.255x). Two 16-cpu Linux host sets were
   refused by the tool on load and on nginx's spread (indicative deltas
   0.997x / 1.006x and 0.990x / 1.020x).
   `lobo -V`'s tier line no longer says `WOLF_MIDEND=0`.
@@ -2721,7 +2721,7 @@ whole process for `proxy_read_timeout`.
   A planted break (the resolution skipped) went red in CI, run
   37682188234; its revert is green, run 37683050295.
 
-## ws51 — 2026-10-06 — the pin at 0.2.24; the stream room re-measured after wolf-lang#570
+## 2026-10-06 — the pin at 0.2.24; the stream room re-measured after wolf-lang#570
 
 - **The pin**: wolf 0.2.24 (294d626, release 404332628) and lupin
   0.1.47 (b3228cb, release 404283632), from the release archives by
@@ -2730,9 +2730,9 @@ whole process for `proxy_read_timeout`.
   both tiers, zero diagnostics). The stamp constants and every `.wolfi`
   header follow; no export hash moves.
 - **The stream room rises.** 0.2.24 fixes wolf-lang#570 in the
-  runtime's pool (s210: an idle extra worker retires only out of
+  runtime's pool (wolf-lang#588: an idle extra worker retires only out of
   surplus unblocked workers). `stream_room` goes from `cpus / 2 - 2` to
-  `3·max(cpus, 2) - 2`. Measured on kasumi with
+  `3·max(cpus, 2) - 2`. Measured on the 16-cpu Linux host with
   `tests/serve/stream_cap_e2e.lu`'s sweep (`LOBO_STREAMS=N`): N
   downloads of a 24 MiB file read at 64 KB/s under `memory_budget
   128k`, then a GET / (its small body in a capped proc while the loop's
@@ -2750,13 +2750,13 @@ whole process for `proxy_read_timeout`.
   "Opened" is the build with `stream_room` answering 100000, so every
   budgeted small body gets its proc and the pool alone decides. At
   0.2.24 the probe's proc runs beside exactly `4·t - 2` streams, which
-  is s210's derived figure, and a download's body starts for the first
+  is wolf-lang#588's derived figure, and a download's body starts for the first
   `4·t - 1` at either pin. The room leaves a quarter of that in hand
   (it counts streams strictly below it, so the probe's proc runs beside
   at most `3·t - 3`). The shipped builds (trunk at 0.2.23 with its
   room, and this head at 0.2.24 with the new one) answer GET / and
   `status` within 1000 ms at every N swept on all three cpu counts.
-  Logs (kasumi:~/lanes/ws51/): `sweep-trunk-open.log` 7c0c2d25…,
+  Logs: `sweep-trunk-open.log` 7c0c2d25…,
   `sweep-bump-open.log` d8c1bdcf…, `sweep-trunk.log` f54365bc…,
   `sweep-head.log` 89790824….
 - **The witness** (`tests/serve/stream_cap_e2e.lu`, native and
@@ -2787,9 +2787,9 @@ whole process for `proxy_read_timeout`.
   been closed since 2026-09-15, and the WOLF_MIDEND flip-back it gates
   is still owed and not taken here.
 
-## ws50 — 2026-10-04 — lobo 0.1.2: the pin at 0.2.23, the release stamp, the reel at 0.1.2
+## 2026-10-04 — lobo 0.1.2: the pin at 0.2.23, the release stamp, the reel at 0.1.2
 
-- **The pin**, from the release archives by digest on kasumi: wolf
+- **The pin**, from the release archives by digest on the 16-cpu Linux host: wolf
   **0.2.23** (`8edac3e`, release 403069562, linux x86-64 `6f505eb5…`)
   and lupin **0.1.46** (`f9269e3`, release 403040421, `d13a0379…`).
   Members by name: `wolf` `97b5404b…`, `libwolf_rt.a` `5af08d0e…`,
@@ -2798,16 +2798,16 @@ whole process for `proxy_read_timeout`.
   v0.2.22, so the lane gap stays one release.
 - **Nothing in lobo moved.** Trunk's `src/` (`e814513`) built at 0.2.23
   on both tiers with zero diagnostics at `--error-limit=0`, and the
-  probe was seen to fire: ruling #34's shape (an else-less `if` whose
+  probe was seen to fire: the shape (an else-less `if` whose
   then-block raises by a call, at a fallible fn's tail) planted into
   `main.lu` is silent at 0.2.22 and `W0601` at 0.2.23
-  (`kasumi:~/lanes/ws50/plant-tc-0222.log`, `plant-tc-0223.log`).
+  (`plant-tc-0222.log`, `plant-tc-0223.log`).
   wolf-std holds at **`14f0ab2`** (B151): against trunk `6a0df5e` the
   same source gives byte-identical binaries at 0.2.23 (debug
   `2cb64daa…`, release `0726de4a…`). The bump is stamps only: the pin
   file, fourteen `.wolfi` stamps (re-emitted by `tools/lobo-interface
   --emit`; no hash moved) and two `shell.lu` constants.
-- **The gauntlet at the bump** (`d7900b3`, kasumi, 278 s): GREEN,
+- **The gauntlet at the bump** (`d7900b3`, the 16-cpu Linux host, 278 s): GREEN,
   309/309 corpus lane-runs, the differential 22/22, the proxy
   differential 8/8, the control differential 10/10, the log
   differential 4/4, the signal witness 21/21, prefork 38/38,
@@ -2818,8 +2818,8 @@ whole process for `proxy_read_timeout`.
 - **wolf-lang#570 is still in 0.2.23.** Its repro (`p6.lu`, the issue
   body verbatim) under `taskset -c 0-3`: one or two parked procs and the
   next proc runs; three or four and it never runs in 5 s, at 0.2.22
-  and at 0.2.23 alike (`kasumi:~/lanes/ws50/p570/result.txt`). The
-  `cpus / 2 - 2` room ws49 measured stands, and the "at the 0.2.22
+  and at 0.2.23 alike (`p570/result.txt`). The
+  `cpus / 2 - 2` room lobo#56 measured stands, and the "at the 0.2.22
   pin" notes in `src/` and `docs/` stay true.
 - **The release stamp**: `wolf.pkg`, `release_version`, the wire token
   and the four `version_text.lu` literals to 0.1.2 in one commit, the
@@ -2830,9 +2830,9 @@ whole process for `proxy_read_timeout`.
   preflight default is `lobo/0.1.2` (`REEL_LOBO_VERSION` still
   overrides it).
 
-## ws49 — 2026-10-04 — the pin at 0.2.22; the three bugs the demo reel worked around (lobo#46, #47, #54)
+## 2026-10-04 — the pin at 0.2.22; the three bugs the demo reel worked around (lobo#46, #47, #54)
 
-- **The pin**, from the release archives by digest on kasumi: wolf
+- **The pin**, from the release archives by digest on the 16-cpu Linux host: wolf
   **0.2.22** (`8e36bc1`, release 402696856, linux x86-64 `df0f2fea…`)
   and lupin **0.1.45** (`9f4e4a1`, release 402670966, `907cfb1a…`).
   Members by name: `wolf` `56f90a92…`, `libwolf_rt.a` `dbf8ccb5…`,
@@ -2841,7 +2841,7 @@ whole process for `proxy_read_timeout`.
   trunk's `src/` built at 0.2.22 on both tiers with zero diagnostics
   at `--error-limit=0`, and the gauntlet at the bump (`cf03734`) was
   green, 303/303 corpus lane-runs. wolf-std stays at **`14f0ab2`**:
-  its trunk has moved to `6a0df5e` (sc53), and lobo built against
+  its trunk has moved to `6a0df5e`, and lobo built against
   each tree gives byte-identical binaries (debug `a2d77fed…`, release
   `28d8f68b…`). The bump is stamps only: the pin file, fourteen
   `.wolfi` stamps, three `shell.lu` lines.
@@ -2851,7 +2851,7 @@ whole process for `proxy_read_timeout`.
   socket buffers or the write budget fired. It now streams beside the
   loop (`budget.start_stream`: one proc writes the chunks and reports
   one line down a second self-pipe in the loop's wait set), budgeted
-  or not; TLS keeps the inline write. Measured on kasumi (`lobo-release`,
+  or not; TLS keeps the inline write. Measured on the 16-cpu Linux host (`lobo-release`,
   5 runs each, GET / issued 0.5 s after a 64 KB/s `curl` starts): a
   24 MiB file, **more than 30,008 ms** at trunk (curl's 30 s cap;
   `lobo status` empty, exit 0, at 2003 ms) against **8 to 10 ms** at head (status 1 to 7 ms). A
@@ -2902,22 +2902,22 @@ whole process for `proxy_read_timeout`.
   `root` still resolves against the start folder; the differential
   prints it as named delta D5.
 - **The reel** (`demo/reel/`): scene 4 needs no wait and scenes 4 to 6
-  no `cd` with a ws49 lobo; the 0.1.1 workarounds stay, named, and
-  `REEL_PORT` moves a rehearsal copy off 8088. Rehearsed on kasumi on
+  no `cd` with a lobo#56 lobo; the 0.1.1 workarounds stay, named, and
+  `REEL_PORT` moves a rehearsal copy off 8088. Rehearsed on the 16-cpu Linux host on
   port 18088 (scenes 0 to 6, every command from another folder): 4.3
   ran 502 ms after 4.2 began and took 21 ms; the download arrived
   whole. Preflight, scene 7 and teardown need the Mac's tunnel.
 
 ### The predictions (the contract commit `05d6897`, §3)
 
-- Held: zero diagnostics at 0.2.22; no E0817, no E1010; ruling #34
+- Held: zero diagnostics at 0.2.22; no E0817, no E1010; the else-less `if` rule
   absent from 0.2.22; stamps only; gauntlet green at the pin; the 1.3 MB
   file does not stall on linux; the 24 MiB stall at trunk past every
   probe's bound and under 50 ms at head; #47 and #54 red at trunk as
   predicted.
 - Wrong, and caught by CI: the first #46 design (a watch proc and a
   body proc per stream, the body under the region cap) passed every
-  run on kasumi's 16 cpus and stalled the budgeted server on the
+  run on the 16-cpu Linux host's 16 cpus and stalled the budgeted server on the
   runner's 4 (wolf-lang#570, above). The contract did not predict the
   pool at all.
 - Wrong, and caught before a commit: the first #54 design made the
@@ -2928,22 +2928,22 @@ whole process for `proxy_read_timeout`.
   file keeps the configured address, and every reader resolves it
   under its own `-p`, nginx's model.
 
-## ws47 — 2026-10-02 — the parity ledger at wolf 0.2.20; six issues (lobo#32–#34, #36–#38)
+## 2026-10-02 — the parity ledger at wolf 0.2.20; six issues (lobo#32–#34, #36–#38)
 
 - **The bar re-taken at the pin** (`docs/PARITY.md`, three entries).
   The CI runner (4 cpus, slow class, run 37056568350): **NOT MET**,
-  close **1.151x**, keepalive **1.240x** (ws31 at 0.2.11: 1.139x /
+  close **1.151x**, keepalive **1.240x** (lobo#13 at 0.2.11: 1.139x /
   1.282x). This Mac (18 cpus, load 2.80, shared): **MET**, close
-  **1.031x**, keepalive **1.037x** (ws26 at 0.2.8: 1.033x / 1.072x).
-  kasumi (16 cpus, new to the ledger): three sets **refused** on
+  **1.031x**, keepalive **1.037x** (lobo#7 at 0.2.8: 1.033x / 1.072x).
+  the 16-cpu Linux host (16 cpus, new to the ledger): three sets **refused** on
   nginx's own spread at N=16; indicative ~1.84x / ~2.04x there and
   ~1.17x / ~1.20x at one hand. README's table carries the new rows and
   keeps the old ones as history.
-- **Where the time goes** (`docs/PROFILE.md`, ws47's addendum): on the
+- **Where the time goes** (`docs/PROFILE.md`, lobo#45's addendum): on the
   runner the one-hand keepalive gap is still 5.2 µs a request of lobo's
   user space (dso split 75.1 / 17.7 / 6.8, unchanged since 0.2.9;
   syscalls a request 6.30 vs 6.14), and four hands pay what one does
-  not. On kasumi, at sixteen hands, close costs 66 µs of cpu a
+  not. On the 16-cpu Linux host, at sixteen hands, close costs 66 µs of cpu a
   connection against nginx's 17 (the herd, lobo#5), and keepalive
   hands sit idle three quarters of the time with connections spread
   4.1x unevenly.
@@ -2966,9 +2966,9 @@ whole process for `proxy_read_timeout`.
   plain `curl` and no token; the header says lobo is public.
 - **lobo#32**: an erratum under 0.1.0: `try_files` was never served.
 
-## ws46 — 2026-10-02 — the pin at 0.2.20 (nothing refused, nothing to revert; `kill -QUIT` under a blocked mask arrives)
+## 2026-10-02 — the pin at 0.2.20 (nothing refused, nothing to revert; `kill -QUIT` under a blocked mask arrives)
 
-- **The pin**, from the release archives by digest on kasumi: wolf
+- **The pin**, from the release archives by digest on the 16-cpu Linux host: wolf
   **0.2.20** (`cdde128`, release 401498582, linux x86-64
   `24855d5e…`) and lupin **0.1.43** (`6d6cde5`, release 401010971,
   `e957c8de…`). wolf-std stays at **`14f0ab2`**. Members by name:
@@ -2979,10 +2979,10 @@ whole process for `proxy_read_timeout`.
 - **The std pin was re-derived at 0.2.20 before the bump (B151).**
   `14f0ab2` is still wolf-std's trunk. Trunk's source built against it
   at 0.2.20 exits 0 on both tiers with zero diagnostics at
-  `--error-limit=0`, and the same tree at 0.2.19 reproduces ws44's
+  `--error-limit=0`, and the same tree at 0.2.19 reproduces lobo#43's
   release binary `46565129…` byte for byte.
 - **What 0.2.20 newly refuses, in lobo: nothing — 0 new diagnostics,
-  as s186, s190 and s192 measured upstream.** Trunk's `src/` compiles
+  as wolf-lang#485, wolf-lang#488 and wolf-lang#495 measured upstream.** Trunk's `src/` compiles
   with zero diagnostics on both tiers, and the gauntlet's 299 corpus
   lane-runs are green, lupin 0.1.43's lane included. The release
   refuses four shapes 0.2.19 compiled: a write, move, re-claim or lend
@@ -2995,13 +2995,13 @@ whole process for `proxy_read_timeout`.
   `recv` E1002 ("`xs` is the call's `mut` receiver here"), `shorthand`
   E1001, `nested` E1007, `fnval` exit 4 ("cannot compile this yet — a
   fn with `mut` or `take` parameters used as a value").
-- **What 0.2.20 newly accepts, for lobo: nothing waiting.** Ruling #17
+- **What 0.2.20 newly accepts, for lobo: nothing waiting.** 0.2.20 now
   makes a direct read of a claimed place in a later argument legal
   (`grow(mut xs, xs.len)`, E1002 through 0.2.19) and EG3 proves an
   offset pair distinct (`add2(mut xs[i], mut xs[i + 1])`). Both plants
   are E1002 at 0.2.19 and compile at 0.2.20. lobo's nine two-phase
   read sites (`src/main.lu:1013`, eight in `src/acme/flow.lu`) were
-  already in their natural spelling (ws45 stood down on the ruling),
+  already in their natural spelling (restored once the rule was settled),
   so there is nothing to revert. Portable searches, each seen to fire
   on a planted line: **0** element claims, **0** nested `fn`, **0**
   struct-literal shorthands (the one match is a comment at
@@ -3009,13 +3009,13 @@ whole process for `proxy_read_timeout`.
 - **The bump is stamps only.** It is the pin file, fourteen `.wolfi`
   stamps (no hash moved) and two `shell.lu` constants (`std_rev`
   holds). The gauntlet was GREEN at the bump commit `9a04fc8` on
-  kasumi in 414 s: 299/299 corpus lane-runs, the differential 22/22,
+  the 16-cpu Linux host in 414 s: 299/299 corpus lane-runs, the differential 22/22,
   the proxy differential 8/8, the control differential 9/9, the log
   differential 4/4, the signal witness 21/21, membudget 17/17, TLS
   interop 8 cases with 0 red, `lobo-stamp: ok`.
-- **wolf-lang#483 is fixed for lobo, and the mask says why.** ws44
+- **wolf-lang#483 is fixed for lobo, and the mask says why.** lobo#43
   found that a lobo which inherited SIGQUIT blocked never answered
-  `kill -QUIT`; s188 has the runtime's `wolf-signal` thread unblock
+  `kill -QUIT`; wolf-lang#489 has the runtime's `wolf-signal` thread unblock
   exactly the signals the program arms. Measured as a 2×2 of build ×
   mask on trunk's source, SigBlk recorded for every run
   (`sigctl/summary.txt`, `sigctl/signal-*.threads`):
@@ -3031,8 +3031,8 @@ whole process for `proxy_read_timeout`.
   lobo change was needed and none was made. The head gauntlet,
   launched under the ordinary `setsid` mask (`SigBlk 0x10000`,
   SIGCHLD), is 21/21 as before.
-- **Retention on `tools/lobo-membudget`, five runs per cell, kasumi.**
-  The access-log column is ws42's scratch variant (one `access_log`
+- **Retention on `tools/lobo-membudget`, five runs per cell, the 16-cpu Linux host.**
+  The access-log column is lobo#41's scratch variant (one `access_log`
   line, 900 log lines per run, never committed).
 
   | tree | plain KB/req (round B) | cap KB/req (round B) | access-log variant KB/req (round B) |
@@ -3047,11 +3047,11 @@ whole process for `proxy_read_timeout`.
 - **Named, not changed:** `README.md:25` and
   `docs/GETTING-STARTED.md:41` quote a sample `-v` line at wolf
   0.2.16; the pin does not name it and three pin lanes left it.
-  `replace_int`/`replace_str` (ws44's note) stand. The `WOLF_MIDEND`
-  flip-back is still owed (ws37) and wolf-lang#503 (release IR
+  `replace_int`/`replace_str` (lobo#43's note) stand. The `WOLF_MIDEND`
+  flip-back is still owed and wolf-lang#503 (release IR
   nondeterministic with the mid-end on) is one more reason it waits.
 
-### The predictions (`notes/ws46-contract.md` §3)
+### The predictions (lobo#44)
 
 | # | predicted | measured | verdict |
 |---|---|---|---|
@@ -3063,9 +3063,9 @@ whole process for `proxy_read_timeout`.
 | P6 | 0.2.19 blocked times out, 0.2.20 blocked 21/21; SIGINT stays blocked | exactly that, per thread | right |
 | P7 | the binary moves, the served bytes do not | `6d0fca17…`; every differential green | right |
 
-## ws44 — 2026-09-30 — the pin at 0.2.19 (nothing refused, nothing to revert)
+## 2026-09-30 — the pin at 0.2.19 (nothing refused, nothing to revert)
 
-- **The pin**, from the release archives by digest on kasumi: wolf
+- **The pin**, from the release archives by digest on the 16-cpu Linux host: wolf
   **0.2.19** (`c2401f0`, release 400208356, linux x86-64
   `9f3873d8…`) and lupin **0.1.42** (`8e2516d`, release 400022505,
   `9856335a…`). wolf-std stays at **`14f0ab2`**. Members by name:
@@ -3095,15 +3095,15 @@ whole process for `proxy_read_timeout`.
 - **#470 (a release-tier ICE) could not have reached lobo.** Its
   witness ICEs at 0.2.18 only with the mid-end on and prints `2 12`
   under `WOLF_MIDEND=0`, which is how lobo builds. 0.2.19 prints `2 12`
-  both ways. The flip-back is still owed (ws37) and not taken here.
+  both ways. The flip-back is still owed and not taken here.
 - **The bump is stamps only.** It is the pin file, fourteen `.wolfi`
   stamps (no hash moved) and two `shell.lu` constants (`std_rev` holds).
-  The gauntlet was GREEN at the bump commit `358d1ca` on kasumi in
+  The gauntlet was GREEN at the bump commit `358d1ca` on the 16-cpu Linux host in
   258 s: 299/299 corpus lane-runs, the differential 22/22, the proxy
   differential 8/8, the control differential 9/9, and TLS interop 8
   cases with 0 red.
-- **Retention on `tools/lobo-membudget`, five runs per cell, kasumi.**
-  The access-log column is ws42's scratch variant (one `access_log`
+- **Retention on `tools/lobo-membudget`, five runs per cell, the 16-cpu Linux host.**
+  The access-log column is lobo#41's scratch variant (one `access_log`
   line, 900 log lines per run, never committed).
 
   | tree | plain KB/req (round B) | cap KB/req (round B) | access-log variant KB/req (round B) |
@@ -3125,11 +3125,11 @@ whole process for `proxy_read_timeout`.
   signal without a wolf surface. The head gauntlet was re-run under a
   clean mask, recorded beside its log, and was GREEN.
 - **Named, not changed:** `src/main.lu`'s `replace_int`/`replace_str`
-  still rebuild a list because "index assignment is a one-lane shape"
-  (ws16). That predates this release and is not a pin lane's to
+  still rebuild a list because "index assignment is a one-lane shape".
+  That predates this release and is not a pin bump's to
   rewrite.
 
-### The predictions (`notes/ws44-contract.md` §3)
+### The predictions (lobo#43)
 
 | # | predicted | measured | verdict |
 |---|---|---|---|
@@ -3139,9 +3139,9 @@ whole process for `proxy_read_timeout`.
 | P4 | 19/20/24 KB/req, round B within ±150 KB of 7956/8096/9680 | 19/20/24; within 64 KB | right |
 | P5 | the binary moves, the served bytes do not | `46565129…`; every differential green | right |
 
-## ws43 — 2026-09-28 — the pin at 0.2.18 (nothing refused, nothing to revert)
+## 2026-09-28 — the pin at 0.2.18 (nothing refused, nothing to revert)
 
-- **The pin**, from the release archives by digest on kasumi: wolf
+- **The pin**, from the release archives by digest on the 16-cpu Linux host: wolf
   **0.2.18** (`ec56a08`, release 397723077, linux x86-64
   `da027bf9…`) and lupin **0.1.41** (`0cfc0cf`, release 397709135,
   `18848901…`). wolf-std stays at **`14f0ab2`**. Members by name:
@@ -3154,7 +3154,7 @@ whole process for `proxy_read_timeout`.
   at 0.2.18 exits 0 on both tiers with zero diagnostics at
   `--error-limit=0`.
 - **What 0.2.18 newly refuses, in lobo: nothing.** The release
-  refuses a `mut` parameter left moved-out at a return (#464, s184) and
+  refuses a `mut` parameter left moved-out at a return (#464) and
   an index store that revived a moved sibling element (#460). Trunk's
   `src/` compiles at 0.2.18 with zero diagnostics, and the gauntlet's
   299 corpus lane-runs (every `tests/` file, on every lane it declares)
@@ -3163,18 +3163,18 @@ whole process for `proxy_read_timeout`.
   0.2.18 and compiles at 0.2.17 (#464's with its W1002).
 - **What 0.2.18 newly accepts, for lobo: nothing waiting.** Moves out
   of a literal-index element now leave the siblings readable, and R1/R3
-  revive through any `Copy` key local (eg01b). lobo has no `move`
+  revive through any `Copy` key local. lobo has no `move`
   expression, no element `take`, no `] = take` store, no `Map` and no
   `Pool` (`git grep` over `src/` and `tests/`, each pattern seen to
   match a planted line), so no workaround waited on either. The 21
-  `copy <place>[…]` sites are copies out of a `read` parameter (ws37's
+  `copy <place>[…]` sites are copies out of a `read` parameter (lobo#27's
   lend rule) or of an `int` element, and they stay.
 - **The bump is stamps only.** It is the pin file, fourteen `.wolfi`
   stamps (no hash moved) and two `shell.lu` constants (`std_rev` holds).
-  The gauntlet was GREEN at the bump commit `6699b17` on kasumi, with
+  The gauntlet was GREEN at the bump commit `6699b17` on the 16-cpu Linux host, with
   299/299 corpus lane-runs.
-- **Retention on `tools/lobo-membudget`, five runs per cell, kasumi.**
-  The access-log column is ws42's scratch variant (one `access_log`
+- **Retention on `tools/lobo-membudget`, five runs per cell, the 16-cpu Linux host.**
+  The access-log column is lobo#41's scratch variant (one `access_log`
   line, 900 log lines per run, never committed).
 
   | tree | plain KB/req (round B) | cap KB/req (round B) | access-log variant KB/req (round B) |
@@ -3185,7 +3185,7 @@ whole process for `proxy_read_timeout`.
   Nothing moved. The release binary did (`2db67fbc…` → `932b158d…`),
   and the bytes it serves did not.
 
-### The predictions (`notes/ws43-contract.md` §3)
+### The predictions (lobo#42)
 
 | # | predicted | measured | verdict |
 |---|---|---|---|
@@ -3195,9 +3195,9 @@ whole process for `proxy_read_timeout`.
 | P4 | 19/20/24 KB/req, round B within ±150 KB of 7952/8160/9680 | 19/20/24; within 64 KB | right |
 | P5 | the binary moves, the served bytes do not | `932b158d…`; every differential green | right |
 
-## ws42 — 2026-09-26 — the pin at 0.2.17 (the #449 workarounds come out; the pass record moves)
+## 2026-09-26 — the pin at 0.2.17 (the #449 workarounds come out; the pass record moves)
 
-- **The pin**, from the release archives by digest on kasumi: wolf
+- **The pin**, from the release archives by digest on the 16-cpu Linux host: wolf
   **0.2.17** (`02afce8`, release 397045016, linux x86-64
   `a95d0f0f…`), lupin **0.1.40** (`54f85e6`, release 397033025,
   `509929e6…`), wolf-std **`14f0ab2`**. Members by name: `wolf`
@@ -3211,25 +3211,25 @@ whole process for `proxy_read_timeout`.
 - **The bump itself moved no source for the compiler's sake.** The
   pin file, fourteen `.wolfi` stamps (no hash moved) and three
   `shell.lu` constants. The gauntlet was GREEN at the bump commit
-  `04656b5` on kasumi.
+  `04656b5` on the 16-cpu Linux host.
 - **wolf-lang#449's workarounds are gone — ten shapes, not sixteen
-  sites.** The "16" was a count of diagnostics. ws37's commits hold
+  sites.** The "16" was a count of diagnostics. lobo#27's commits hold
   nine shapes: four in `main.lu` where the message was chosen before
   one claim (`serve_main` and `master_main`'s signal word,
   `spawn_worker`'s two spawn handlers), and five helpers whose `mut`
   parameter moved last (`ev_event`, `write_all`, `fill_req_acc`,
-  `pending_drop`, `apply_segment`). ws41 added a tenth, `put`, whose
+  `pending_drop`, `apply_segment`). lobo#40 added a tenth, `put`, whose
   doc blamed #449's leg. All ten are back in their natural shape, one
   commit each. Each commit builds at 0.2.17 with zero E1002.
   **The same reverted tree built with the 0.2.16 archive is refused:
   30 E1002 at 21 distinct lines**, every one inside a reverted shape.
-  That covers ws37's `main` 5, `serve` 10 (the six `send_err` and four
+  That covers lobo#27's `main` 5, `serve` 10 (the six `send_err` and four
   `req_out` of the #449 comment), `resolver` 4 and `http` 1, plus
   `put`'s 1. The reds only appear once the helpers take `mut` first
   again, because the rotation was the part that hid them. One shape
   was never red: `spawn_worker`'s inherit-set handler is not flagged
   by 0.2.16 in the reverted tree, nor with its sibling handler's
-  workaround put back. ws37 rewrote it because the reports "pair with
+  workaround put back. lobo#27 rewrote it because the reports "pair with
   whichever claim is nearest". It is reverted anyway, and both
   compilers accept it.
 - **The pass record moves (B156).** `pass_accs` took a `copy` of the
@@ -3238,7 +3238,7 @@ whole process for `proxy_read_timeout`.
   folded first, and the row is pushed with `take` and no copy. The
   census of plain pushes of a heap-reaching element in `src/` goes
   from 1 to **0**; all 15 such sites say `take`.
-- **Retention on `tools/lobo-membudget`, five runs per cell, kasumi.**
+- **Retention on `tools/lobo-membudget`, five runs per cell, the 16-cpu Linux host.**
   The instrument itself configures no access log, so it never reached
   `pass_accs`. A scratch copy that adds one `access_log` line (900 log
   lines per run, never committed) is the second column.
@@ -3255,7 +3255,7 @@ whole process for `proxy_read_timeout`.
   retains about 4.3 KB/req, which is the rendered line (#191's
   strings).
 
-### The predictions (`notes/ws42-contract.md` §3)
+### The predictions (lobo#41)
 
 | # | predicted | measured | verdict |
 |---|---|---|---|
@@ -3265,7 +3265,7 @@ whole process for `proxy_read_timeout`.
 | P4 | access-log variant drops 40–400 KB | −240 KB | right |
 | P5 | heap-reaching plain pushes 1 → 0 | 0 | right |
 
-## ws41 — 2026-09-25 — Range as nginx serves it; `user` gated; thirteen blockers refused by name; the sendfile ask carries a number
+## 2026-09-25 — Range as nginx serves it; `user` gated; thirteen blockers refused by name; the sendfile ask carries a number
 
 - **Byte ranges.** A static GET or HEAD with `Range` is answered as
   nginx 1.30.4 answers it: a 206 with `Content-Range` for one part,
@@ -3295,7 +3295,7 @@ whole process for `proxy_read_timeout`.
   `IDENTICAL_LOADS` 2 → 4. The confcheck line is `25 exit-parity (4
   identical loads), 15 named exit deltas (2 lobo-lenient), 0 red`. It
   was seen red first on the ratchet (CI run 36086771893).
-- **Thirteen `named_error` rows** for ws40's next blockers: `deny`,
+- **Thirteen `named_error` rows** for lobo#39's next blockers: `deny`,
   `allow`, `uwsgi_pass`, `uwsgi_param`, `uwsgi_read_timeout`,
   `charset_types`, `http2`, `http2_max_concurrent_streams`,
   `proxy_buffer_size`, `proxy_buffers`, `ssl_ecdh_curve`,
@@ -3312,13 +3312,13 @@ whole process for `proxy_read_timeout`.
   now writes the README's sentence from the generated page and reds
   when the README drifts from it.
 - **The sendfile ask** (wolf-lang#417) now carries a measurement.
-  `tools/lobo-mib-bench` ran on kasumi, five interleaved rounds. A
+  `tools/lobo-mib-bench` ran on the 16-cpu Linux host, five interleaved rounds. A
   1 MiB response costs lobo **187 µs** of server CPU. nginx costs
   **34 µs** with `sendfile on` and **161 µs** with it off. So lobo's
   copy is within 16 % of nginx's own copy loop, and 5.5× what sendfile
   costs. The `sendfile` row now cites the issue.
 
-## ws40 — 2026-09-25 — the configs carry (the real-config corpus from 8 to 40; 2 identical loads, ratcheted; the blocked-directive table)
+## 2026-09-25 — the configs carry (the real-config corpus from 8 to 40; 2 identical loads, ratcheted; the blocked-directive table)
 
 - **The corpus.** `tests/config-corpus/` goes from 8 configs (7 of
   them synthetic) to **40**. The 32 new ones are real configs from
@@ -3356,7 +3356,7 @@ whole process for `proxy_read_timeout`.
   lobo#38 (the two lobo-lenient configs). No directive was implemented
   and nothing in `src/` changed.
 
-## ws38 — 2026-09-24 — the generation table (lobo#28: the rebuilds move their rows; 24 → 19 KB/req)
+## 2026-09-24 — the generation table (lobo#28: the rebuilds move their rows; 24 → 19 KB/req)
 
 - **The fix.** Every `List[GenRow]` rebuild in `src/main.lu` now takes
   its list and moves its rows: `bump_live`, `on_conn_close`,
@@ -3383,7 +3383,7 @@ whole process for `proxy_read_timeout`.
   each pass deep-copied the model, about two copies per request. With
   the change the counts are the same (1,807 / 1,917) and the copies
   are gone.
-- **Measured on lobo's own instrument, five runs each side, kasumi:**
+- **Measured on lobo's own instrument, five runs each side, the 16-cpu Linux host:**
 
   | | trunk `1055f84` | this change |
   |---|---|---|
@@ -3391,27 +3391,27 @@ whole process for `proxy_read_timeout`.
   | …through the capped proc | **26 KB/req** ×5 | **20 KB/req** ×5 |
   | round B growth (plain server) | 9,684–9,692 KB | 7,956 KB |
 
-  This is ws37's pre-pin 19 / 20 again. The ratchet stays 64 KB/req
+  This is lobo#27's pre-pin 19 / 20 again. The ratchet stays 64 KB/req
   and 17/17 checks are green on both sides.
 - **Nothing served changed.** The full gauntlet is green at 28 steps,
   with 282/282 corpus lane-runs and the nginx, proxy, control and log
   differentials all byte-compared against pinned nginx/1.30.4.
-- **The push census, re-run** (ws37's method): 807 `.push(` sites
+- **The push census, re-run** (lobo#27's method): 807 `.push(` sites
   (406 `src/`, 401 `tests/`), of which 15 reach heap storage. Before
   this change **14 of the 15** were plain pushes, so each one copied.
   Now **1** is: the `List[AccRow]` pass record in the serving loop,
   whose element is already spelled `copy`. It only runs when an access
   output is configured, and this change reports it without touching
   it. `push(take …)` sites: 1 → 14.
-- The prediction (`docs/ws38-prediction.md`) was committed before the
+- The prediction was committed before the
   edit. All six parts held: P1 the shape, P2 the 13 sites and the one
   `copy`, P3 19 ± 1 and 20 ± 1, P4 no served byte moved, P5 the call
   counts unchanged, P6 14 → 1.
 
-## ws37 — 2026-09-24 — the pin at 0.2.16 (the push that copies, the lend rule that refuses, and a CI that can no longer green-skip)
+## 2026-09-24 — the pin at 0.2.16 (the push that copies, the lend rule that refuses, and a CI that can no longer green-skip)
 
-Three items. The prediction for all three was written down in
-`docs/ws37-prediction.md` and committed (`4dad50b`) before `.wolf-bin`
+Three items. The prediction for all three was written down
+and committed (`4dad50b`) before `.wolf-bin`
 held the new pair; **two of its five predictions were wrong** and the
 numbers below say by how much.
 
@@ -3420,7 +3420,7 @@ numbers below say by how much.
   r21, release 395302343) and `[lupin]` 6e94436 (0.1.36) → **ba357aa
   (0.1.38**, release 393623352), both staged from the release
   ARCHIVES, hashed by member name, never a clone and never
-  `~/.local/bin`. The x86_64-linux archives measured on kasumi are
+  `~/.local/bin`. The x86_64-linux archives measured on the 16-cpu Linux host are
   `84e30c05…` (wolf) and `828b5c55…` (lupin), each equal to the
   release asset's own digest.
   - **The member hashes, and the trap they carry.** `_wolf` —the zsh
@@ -3431,7 +3431,7 @@ numbers below say by how much.
     `c4c5f670…`), `wolf-cimport-worker` (`d46990be…` → `cf2c47a9…`),
     `wolf.1` and `README.md`. A check that hashes "the first binary it
     finds" reads the same constant at every pin on every platform and
-    cannot go red at any release (sc51's lesson, re-measured here).
+    cannot go red at any release (an earlier lesson, re-measured here).
   - **The pairing gap is ZERO and the lane gap is one release.**
     wolf 0.2.16 declares lupin **0.1.38**; lupin 0.1.38's conformance
     pin is `2e4ca76` = **v0.2.15**, 148 commits behind this `[wolf]`
@@ -3441,8 +3441,8 @@ numbers below say by how much.
     contract's "both halves".** The 2d10219 tree lobo carried **does
     not compile at 0.2.16 at all**: `wolf build` stops with **100
     diagnostics**, the first `E1014` at `std://x/tls/cert/cert.lu:846`
-    under s165's lend rule (wolf-lang#366). wolf-std's own answer is
-    sc51's `9ca0139` and `cccd2fd`, neither of which is in 2d10219, so
+    under wolf-lang#401's lend rule (wolf-lang#366). wolf-std's own answer is
+    commits `9ca0139` and `cccd2fd`, neither of which is in 2d10219, so
     `[std]` moves to trunk **070884c** (whose vendored binary pin is
     wolf 0.2.15 / lupin 0.1.37). Three artifacts moved, not two.
   - **wolf-lang#146 is CLOSED and the twenty-first probe agrees.**
@@ -3465,7 +3465,7 @@ numbers below say by how much.
     — because lobo's sources are `.lu` and a grep scoped to the usual
     extensions cannot reach them (the seventh false-signal shape). A
     third reading was available and also wrong: the planning host's
-    lobo checkout sits at `9a4a9051`, a ws27-era commit still pinning
+    lobo checkout sits at `9a4a9051`, an older commit still pinning
     0.2.9 / 0.1.29.
   - **807 is not the interesting number.** The clause prices a plain
     push at nothing for a scalar, a `str`, or a struct of them, and at
@@ -3492,7 +3492,7 @@ numbers below say by how much.
   - **The one on the serving path is fixed, not shrugged at.**
     `serve.lu`'s `(mut parts).push(body)` feeds `net_writev_head`, so
     at 0.2.16 a plain push would copy **the whole response body, per
-    response**, on exactly the path ws23 and ws35 spent two sprints
+    response**, on exactly the path earlier work and lobo#22 spent two sprints
     clearing of copies. `body` is dead after the push, so it takes
     `take` (`b6a9240`) and costs nothing.
   - **The cost that remains, measured on lobo's own instrument.**
@@ -3505,7 +3505,7 @@ numbers below say by how much.
     copy of the config model per row. Routed as **lobo#28**, not fixed
     here: making the five rebuilds take their list and MOVE their rows
     is a refactor, not a pin bump's side effect.
-  - **wolf-lang#438's index-store ruling is with the maintainer**, so
+  - **wolf-lang#438's index-store question is still open**, so
     lobo's index stores are counted and reported, not changed: there
     is **no `Map` anywhere in `src/`**, and no `xs[i] = v` store of a
     non-`Copy` value.
@@ -3522,7 +3522,7 @@ numbers below say by how much.
     **`lobo-gauntlet` itself**. lobo's only automated gate could be
     switched off by a secret lapsing, and the check mark would look
     exactly like the 6–8 minutes a real run takes.
-  - **The fix is tl10's shape** (wolf-lsp#28): one composite action,
+  - **The fix is wolf-lsp#28's shape**: one composite action,
     `.github/actions/acquire-toolchain`, that reads the three revs from
     `wolf-toolchain.toml`, clones each sibling at its pinned rev,
     **keeps git's stderr on every failure path** and **treats absence
@@ -3588,17 +3588,17 @@ prediction was written from the pin file's own ritual, which has
 described every bump since 0.2.8 as a stamp change — and the ritual
 was true right up until a release changed the lend rules.
 
-## ws36 — 2026-09-15 — the race (lobo#23: the master removes a killed hand's socket; lobo#24: the test's own startup race; lobo#20: the ref tree takes its own pin)
+## 2026-09-15 — the race (lobo#23: the master removes a killed hand's socket; lobo#24: the test's own startup race; lobo#20: the ref tree takes its own pin)
 
 - **lobo#23, measured first.** `control_unix_e2e.lu` was run in a loop
-  on nomad-1 (macOS arm64, v0.2.14): twelve copies of the tree at once
+  on the M5 Pro laptop (macOS arm64, v0.2.14): twelve copies of the tree at once
   beside twelve busy loops, 50 runs each, both lanes. **At trunk
   `cdf9149`: 0 of 1,200 lane-runs red on the race** (20:52:59–20:59:30Z,
   load(1m) rising to 35.4). The 3 reds were native 180 s ceilings, which
   turned out to be lobo#24 below. Pilots agreed: 0 of 40 at 18 spinners,
   0 of 60 in parallel, and 0 races in 480 lane-runs with twelve
   file-churning loops added. So under load alone N is past 1,200
-  lane-runs on this box, and ws35's one red in three gauntlets does not
+  lane-runs on this box, and lobo#22's one red in three gauntlets does not
   reproduce by load alone.
 - **The window, read off the runtime.** `NetTable::close` does
   `drop(listener)` and THEN `remove_file(path)`. From the drop on, the
@@ -3646,9 +3646,9 @@ was true right up until a release changed the lend rules.
   message and accepts an interpolation, **wolf-lang#398**.
 - **lobo#20, the ref tree takes its own pin.** `tools/lobo-stage-ref`
   stages a second tree's `[wolf]`/`[lupin]`/`[std]` from ITS OWN
-  `wolf-toolchain.toml`. Matching pins keep ws25's one link. Otherwise
+  `wolf-toolchain.toml`. Matching pins keep the one link. Otherwise
   it uses the tag's release archive checked against the asset's sha256
-  digest (`--from archive`), or a build at the rev with ci.yml's D57
+  digest (`--from archive`), or a build at the rev with ci.yml's version
   stamp (`--from source`), plus `git archive` for std. The ref's own
   `lib-toolchain.sh` has the last word. ci.yml's ref step calls it with
   `--from source`. **Two CI runs red on the way, both at the step's
@@ -3656,9 +3656,9 @@ was true right up until a release changed the lend rules.
   once the tool printed gh's own error, named the cause: the org forbids
   a fine-grained token with a lifetime over 366 days the REST API, and
   `WOLF_CI_TOKEN` is one, while git over HTTPS still serves it
-  (registered in the ws36 report for the token's owner).
+  (registered in the lobo#26 report for the token's owner).
 - **The proof run: run 35032387634**, keepalive N=1, one hand,
-  `ref_tree=6b74032` (trunk at ws34, **wolf 0.2.12**) against `ws36`
+  `ref_tree=6b74032` (trunk at lobo#19, **wolf 0.2.12**) against lobo#26
   (**wolf 0.2.14**). The ref step printed `the ref tree accepts its
   toolchain — wolf 0.2.12 (wolfgang, pin a7f517e)`, and both legs ran.
   Predicted before dispatch, then measured: syscalls per request
@@ -3668,12 +3668,12 @@ was true right up until a release changed the lend rules.
   other leaf inside the ~0.3-point floor. **The compiler bump is not
   visible on this path.** One prediction was wrong: the dso split moved
   by 1.2–1.3 points on kernel and libc against "within 1 point".
-  docs/PROFILE.md's ws36 addendum has the table.
+  docs/PROFILE.md's lobo#26 addendum has the table.
 - **Filed, not left as sentences:** lobo#24, wolf-lang#398. The token's
   REST refusal goes to the orchestrator in the report; it is the org's
   secret, not lobo's code.
 
-## ws35 — 2026-09-14 — the lobo half (the pin at v0.2.14 with the string runtime; lobo#21's one word; the head enters the gather as a `str`; #298's number re-read and not moved)
+## 2026-09-14 — the lobo half (the pin at v0.2.14 with the string runtime; lobo#21's one word; the head enters the gather as a `str`; #298's number re-read and not moved)
 
 - **The pin moved first and alone.** `[wolf]` a7f517e (v0.2.12) →
   **30731a6 (v0.2.14)**, `[lupin]` 0.1.33 → **0.1.36**, `[std]`
@@ -3717,17 +3717,17 @@ was true right up until a release changed the lend rules.
   `tools/lobo-strings`, keepalive, three trees on one box: trunk @
   0.2.12 **2,386 B/request**, the pin @ 0.2.14 **2,389**, head @ 0.2.14
   **2,393**, nginx 0/8. Against 6,373 / 2,315 that is the same
-  retention ws28 left, and neither of s160's clauses could have moved
+  retention lobo#10 left, and neither of wolf-lang#373's clauses could have moved
   it here: #191 frees `str` work built inside regions, and lobo's
   static path builds none there; #299 removes a region-charged copy
   this number never saw. What still allocates, by leaf, is on #298
   with the run ids: the runtime's list headers and `net_read`'s copy —
   #298's own items 1–3 and #374. The count is not instrumented in this
-  repo; s160's materialization-counter ask stands (registered below).
-  The profile leg ran on the CI runner in ws33/ws34's shape: run
-  34901037713, keepalive N=1, ws35 vs its own pre-item-3 commit
-  `4bf3721` on the same pin (lobo#20's constraint, handled as ws34
-  did); the rows are in docs/PROFILE.md's ws35 addendum.
+  repo; wolf-lang#373's materialization-counter ask stands (registered below).
+  The profile leg ran on the CI runner in the earlier legs' shape: run
+  34901037713, keepalive N=1, lobo#22 vs its own pre-item-3 commit
+  `4bf3721` on the same pin (lobo#20's constraint, handled as lobo#19
+  did); the rows are in docs/PROFILE.md's lobo#22 addendum.
 
 - **W8 not re-run, not re-argued** (B1). Nothing here can move it.
 
@@ -3738,7 +3738,7 @@ was true right up until a release changed the lend rules.
   materialization counter #298 needs before its headline can be
   re-derived — wolf-lang#380.
 
-## ws34 — 2026-09-12 — the residue (the pin at v0.2.12 with the pass B3 owed; the route below the profile's resolution; one fix measured and reverted)
+## 2026-09-12 — the residue (the pin at v0.2.12 with the pass B3 owed; the route below the profile's resolution; one fix measured and reverted)
 
 - **lobo#16 — the pin moved, and the formatter pass finally ran.**
   `[wolf]` c9237c1 (v0.2.11) → **a7f517e (v0.2.12)**, staged from the
@@ -3773,11 +3773,11 @@ was true right up until a release changed the lend rules.
   both the bump and the 30-file re-lay — the first test of #292's
   content-only rule over a layout change, and it holds. #146 is
   **still open** at v0.2.12 (nineteenth measurement): a release build
-  without `WOLF_MIDEND=0` still ICEs on `sc_muladd`. s158's list
-  literals and s157's papercuts are 0.2.13's, not in this tag.
+  without `WOLF_MIDEND=0` still ICEs on `sc_muladd`. wolf-lang#357's list
+  literals and wolf-lang#358's papercuts are 0.2.13's, not in this tag.
 
 - **lobo#18 — half the route's residue taken, half measured and given
-  back.** ws33 left 0.31% of a keepalive hand in two rows, neither a
+  back.** lobo#17 left 0.31% of a keepalive hand in two rows, neither a
   scan. `build_index` now resolves **one route row per location** —
   the effective `alias`/`root`/`index`/`proxy_pass`, under the same
   innermost-wins rule the per-request readers applied — plus a
@@ -3788,7 +3788,7 @@ was true right up until a release changed the lend rules.
   **Measured, two trees on one VM** (profile run 34676662943,
   keepalive N=1): `config.child_row` **0.14% → gone** (under the 0.1%
   cut), the predicted direction. `proxy.plan` **was already under the
-  cut on the base tree** — the row ws33 sized at 0.13% at the 0.2.11
+  cut on the base tree** — the row lobo#17 sized at 0.13% at the 0.2.11
   pin does not read 0.13% at 0.2.12 — and the early-return hoist left
   it at **0.11%**, no better. **The hoist did not pay and was reverted
   (`93babac`)**: `plan` returns `Plan` by value, so every path builds
@@ -3797,22 +3797,22 @@ was true right up until a release changed the lend rules.
   half is reported NOT TAKEN, by measurement.
   **The route is now below this profile's resolution, and that is the
   close of the arc.** `wolf_rt::str::str_find` — which neither tree
-  changed — reads 0.89% on base and 0.61% on ws34 in these same two
+  changed — reads 0.89% on base and 0.61% on lobo#19 in these same two
   windows, so run-to-run noise is ~0.3 points, larger than either
   residue row. No precise delta is claimed and the 0.31% → N
-  arithmetic ws33's table invited is explicitly not done. A further
+  arithmetic lobo#17's table invited is explicitly not done. A further
   lever needs a sharper instrument before it can be priced at all.
   `tests/config/route_row.lu` holds every resolved row against the
   five calls it replaces — each `ref_*` reader is the pre-change code
   verbatim — over eight config shapes including the parity bar's own,
   two live generations and the out-of-range reads; three lanes green.
 
-- **The W8 bar was not re-argued and not re-run** (ws34 item 3). It
+- **The W8 bar was not re-argued and not re-run** (lobo#19 item 3). It
   stays at defaults (B1). Nothing here moves a W8 number: both rows
   sit far under the parity instrument's floor, as lobo#14's did.
 
 - **The profile rig cannot span a pin bump** — filed as **lobo#20**.
-  ws25's ref-tree leg symlinks ONE `.wolf-bin` into a ref worktree
+  The ref-tree leg symlinks ONE `.wolf-bin` into a ref worktree
   whose own `wolf-toolchain.toml` then refuses on identity drift, so
   `ref_tree=1148318` died at "build the ref tree" (run 34676503607).
   The baseline used instead is this branch's own pre-item-2 commit
@@ -3821,13 +3821,13 @@ was true right up until a release changed the lend rules.
   hand. A pin-bump lane is precisely the one that most wants that
   comparison, and it is the one that cannot have it.
 
-## ws33 — 2026-09-11 — the route (the per-request config scan indexed once at load; B1 ruled; B3 measured as a no-op at this pin)
+## 2026-09-11 — the route (the per-request config scan indexed once at load; B1 ruled; B3 measured as a no-op at this pin)
 
 - **lobo#14 — the route stopped re-reading the configuration.**
   `serve.handle_request` ran `proxy.plan(c, norm)` on every request and
   `http.route`'s `match_location` beside it, so a STATIC request walked
   the whole `c.names` arena four ways to learn that nothing proxies it
-  (ws31 priced the printed rows at 0.6–1.0% of a 34.2 µs keepalive
+  (lobo#13 priced the printed rows at 0.6–1.0% of a 34.2 µs keepalive
   request). The fix is a **table built once at load and carried by the
   `Conf`**, not the per-path memo the issue proposed: the model is
   immutable after parse and a reload builds a NEW `Conf`, so the index
@@ -3846,7 +3846,7 @@ was true right up until a release changed the lend rules.
   recovered (PREDICTED "under 0.15%": right on shape, optimistic on
   size; `docs/PROFILE.md` names the two residues and the follow-ups
   they want). No syscall row moved, on either tree. **The parity leg
-  says the change is NOT VISIBLE — ws33 ÷ trunk 0.990x / 0.990x /
+  says the change is NOT VISIBLE — lobo#17 ÷ trunk 0.990x / 0.990x /
   0.992x / 0.983x on the four cells, every median inside the predicted
   [0.98, 1.02] and every bracket at 1.00 — which is what it predicted
   and what it was run to establish: the profile can see this change and
@@ -3877,14 +3877,14 @@ was true right up until a release changed the lend rules.
   three new ones this lane's) on macOS arm64 and on the ubuntu runner
   (run 34631690844).
 
-## ws32 — 2026-09-11 — the herd (the two candidates measured alone; `listen … reuseport` taken as nginx's flag; the cross-hand split; #302 idle held)
+## 2026-09-11 — the herd (the two candidates measured alone; `listen … reuseport` taken as nginx's flag; the cross-hand split; #302 idle held)
 
 lobo#5's two candidates, each ALONE against trunk `d3dec23` on one
-VM, predicted first (`docs/PROFILE.md`'s ws32 addendum).
+VM, predicted first (`docs/PROFILE.md`'s lobo#15 addendum).
 
 - **(a) a zero accept budget is an unbudgeted park**, not a try-once:
   v0.2.11's `set_deadline` clears at `ms <= 0` and `try_then_park`
-  parks unbounded. Probe branch `ws32-a` (never merged): the count
+  parks unbounded. A probe branch (never merged): the count
   moved no per-connection row (`accept4` 1.07, `poll` 1.27); at idle
   ONE hand of four answered the master (three parked mute, `futex`
   784 → 1,373/s — one ~196/s clock per parked wait, posted on
@@ -3901,8 +3901,8 @@ VM, predicted first (`docs/PROFILE.md`'s ws32 addendum).
   Count, close N=4: `accept4` 1.09 → 1.00, `epoll_ctl`/`epoll_wait`/
   the eventfd pair → 0, `futex` 0.35 → 0.12, `poll` 1.27 → 1.58 (the
   probe finds an empty own queue), **10.29 → 9.76 vs nginx 10.13**.
-  Parity (VALID): **N=4 close ws32 ÷ trunk 1.044x** [1.028, 1.053],
-  79.6 → 73.3 µs a connection; **nginx ÷ ws32 1.089x MET** beside
+  Parity (VALID): **N=4 close lobo#15 ÷ trunk 1.044x** [1.028, 1.053],
+  79.6 → 73.3 µs a connection; **nginx ÷ lobo#15 1.089x MET** beside
   nginx ÷ trunk 1.138x; keepalive 1.016x. Profile over all four hands:
   zero EAGAIN, no `wolf-reactor` thread. The default stays nginx's
   (the inherited socket): the bar's gating row is 1.138x NOT MET, the
@@ -3915,7 +3915,7 @@ VM, predicted first (`docs/PROFILE.md`'s ws32 addendum).
   within **1.01x** of each other at 31.6–32.0 µs; **0.35 involuntary
   switches a request** (close 0.04–0.10); the switch/wake rows ~10
   points of the union. The ~6 µs is preemption, paid evenly — named,
-  partly priced, not a row lobo owns; the lever is ws31's user-space
+  partly priced, not a row lobo owns; the lever is lobo#13's user-space
   rows. `--sort cpu` read `-001` until `--sample-cpu` (50bf8ce).
 - **Item 3 — #302 idle at the release pair**: 6,273 `futex` / 8 s,
   784/s, ~196/s per hand, all errors; nginx 0. Holds.
@@ -3925,14 +3925,14 @@ VM, predicted first (`docs/PROFILE.md`'s ws32 addendum).
 - Gates: gauntlet GREEN exit 0 at d3dec23 and 7bd615f (274/274
   lane-runs; macOS arm64); CI gauntlet green; lobo#5 closed.
 
-## ws31 — 2026-09-11 — the gap closed (the release pair by digest; the pairing one release each way; the linux profile that names what remains of W8)
+## 2026-09-11 — the gap closed (the release pair by digest; the pairing one release each way; the linux profile that names what remains of W8)
 
-Three items; the count settled at ws30, so this sprint's deliverable
+Three items; the count settled at lobo#12, so this sprint's deliverable
 is the timing profile — every number was written down before its run.
 
-- **Item 1 — the release pair.** `[wolf]` moves fc07cc5 (the ws30
+- **Item 1 — the release pair.** `[wolf]` moves fc07cc5 (the lobo#12
   dev sha) → **v0.2.11** (`c9237c1`, r16, release run 34596068449)
-  and `[lupin]` 0.1.29 → **0.1.33** (`18de030`, is45), both staged
+  and `[lupin]` 0.1.29 → **0.1.33** (`18de030`), both staged
   from the RELEASE ARCHIVES by digest — darwin `a91b77c0…` /
   `685fa60f…`, x86_64-linux `c638856e…` / `31c2075c…` — and the whole
   archive pair (the driver, `libwolf_rt.a`, `wolf-cimport-worker`),
@@ -3940,43 +3940,43 @@ is the timing profile — every number was written down before its run.
   lanes). The main checkout's `.wolf-bin` is restaged the same way
   (the fc07cc5 pair kept in the lane's scratch), which every lane's
   worktree symlinks; the main checkout at trunk refuses its own tools
-  until fast-forwarded, as ws28–ws30 recorded. `OPENSSL_BIN` was in
-  the lane's shell from the first gauntlet; ws30's red did not recur.
+  until fast-forwarded, as lobo#10–lobo#12 recorded. `OPENSSL_BIN` was in
+  the lane's shell from the first gauntlet; lobo#12's red did not recur.
   - **The pairing shape, stated.** wolf 0.2.11 declares lupin
     **0.1.32** (pin e0ce018 — the release was cut before 0.1.33
-    tagged); lupin 0.1.33 declares wolf **662b14c = v0.2.10** (s149
-    through s155 are past it). **One release each way at the tags**:
-    ws30's gap was two releases at a dev sha; this is narrower, and it
+    tagged); lupin 0.1.33 declares wolf **662b14c = v0.2.10** (wolf-lang#306
+    through wolf-lang#328 are past it). **One release each way at the tags**:
+    lobo#12's gap was two releases at a dev sha; this is narrower, and it
     is NOT called closed. What IS measured: the 63 lupin-lane files of
     this corpus agree with their headers on both machines (272/272
     lane-runs at the release pair, 63 of them lupin's), and nothing in
     `src/` or `tests/` spells a clause on either side of the gap
-    (s150's fn values and channel payloads, s151's `then`, s152's
-    `Map`, s153's built-`str` site, s155's operator dispatch here;
-    is42–is45's leading `else`, range arm, `then`, E0409 either side,
+    (wolf-lang#315's fn values and channel payloads, wolf-lang#317's `then`, wolf-lang#324's
+    `Map`, wolf-lang#322's built-`str` site, wolf-lang#328's operator dispatch here;
+    the leading `else`, range arm, `then`, E0409 either side,
     E0416, one `T` per call, E0206 there — all grepped at the bump). A
     sentence about lobo's corpus, not about the pairing; the pairing
     closes when a lupin tag declares v0.2.11 and a wolf tag declares
     it back.
   - **What the pin carries, classed at the bump and PREDICTED in
-    `docs/PROFILE.md`'s ws31 addendum before `.wolf-bin` held it.**
+    `docs/PROFILE.md`'s lobo#13 addendum before `.wolf-bin` held it.**
     The runtime's delta `crates/wolf_rt/src/` fc07cc5..v0.2.11 is five
-    files — `lib.rs`, `map.rs` (new, s152), `list.rs` (+23:
+    files — `lib.rs`, `map.rs` (new, wolf-lang#324), `list.rs` (+23:
     `alloc_in` widened for the closure seam, `list_from_bytes` for
     `pairs()`), `native.rs` (+18: `__wolf_rt_closure_alloc`),
     `task/chan.rs` (+151: payload boxes) — and NONE of `fs.rs`,
     `net.rs`, `str.rs`, `signal.rs`, `reactor.rs`, `poll.rs`: the
     serving path and the parked signal proc run fc07cc5's code byte
-    for byte. s150 (every fn value a pointer to a callable record;
+    for byte. wolf-lang#315 (every fn value a pointer to a callable record;
     payloads in boxes): ZERO in lobo's source — no fn-typed value, no
-    channel. s151 (`then`): zero — no bare `if`. s152 (`Map`): zero —
+    channel. wolf-lang#317 (`then`): zero — no bare `if`. wolf-lang#324 (`Map`): zero —
     the kind table, the head memo and the connection table are lists.
-    **s153 (`[mem.region.escape]`, the one rule that could red the
+    **wolf-lang#322 (`[mem.region.escape]`, the one rule that could red the
     build)**: read against all four region blocks — `serve.serve_file`'s
     `resp` and `chunkr`, `budget.body_small`'s and `body_stream`'s
     capped pair — each builds `List[byte]` only, every `str` inside
-    is lent from outside, every tail is a scalar (ws10's `wcode =
-    wcode`), so no built-`str` site can escape: PREDICTED ZERO. s155
+    is lent from outside, every tail is a scalar (`206f5ab`'s `wcode =
+    wcode`), so no built-`str` site can escape: PREDICTED ZERO. wolf-lang#328
     (operator dispatch): zero — no trait, no impl. #146 re-probed an
     EIGHTEENTH time at this pin: `WOLF_MIDEND=1` still ICEs on
     `sc_muladd`'s dominance (`%19 is not dominated by its
@@ -3990,19 +3990,19 @@ is the timing profile — every number was written down before its run.
     2/2 byte-identical, membudget 17/17, resolver 9/9, tls-interop 8
     cases 0 red, tls-renewal, acme, dist smoke — only pids, which hand
     a held connection landed on, and the stamp strings differ. E1010:
-    **zero**, both tiers build. fmt: zero (wolf-lang's own s151
+    **zero**, both tiers build. fmt: zero (wolf-lang's own wolf-lang#317
     measurement over this tree, confirmed by the gauntlet's fmt
     step). **The `.wolfi` motion is the first test of #292's
     content-only rule at a pin bump**: predicted fourteen files, one
     line each, every hash unchanged; measured **14 insertions, 14
-    deletions, `toolchain 0.2.10 → 0.2.11` and nothing else** — ws30's
+    deletions, `toolchain 0.2.10 → 0.2.11` and nothing else** — lobo#12's
     "the next pin moves only the header stamp" came true.
   - **The IR, predicted then measured — wrong by one site, not
     lobo's.** Predicted byte-identical modulo stamps (the WIR at
     fc07cc5 carries zero closure records). Measured: WIR of
     `src/main.lu` 174,425 → 174,426 lines, **9 diff lines** — the two
     stamp strings, one length constant, and `std.str.each_word`'s
-    callback call taking s150's record-leading shape (`%138 =
+    callback call taking wolf-lang#315's record-leading shape (`%138 =
     load.ptr %1, %3; call.ind %138(%1, %137)` where fc07cc5 wrote
     `call.ind %1(%137)`): the one `fn`-typed parameter in the PINNED
     STD TREE that this program links, and nothing in lobo calls it.
@@ -4096,7 +4096,7 @@ is the timing profile — every number was written down before its run.
     the pass (1.3–1.5%) is a restructure of the connection table past
     a day; the config scan (~1%, lobo#14) and `head_warm`'s key (0.6%)
     are a morning each but under the parity instrument's floor
-    (ws30's no-op read 1.005x [0.998, 1.006]) — the share table on a
+    (lobo#12's no-op read 1.005x [0.998, 1.006]) — the share table on a
     two-tree run is what would read them, and neither was taken
     blind.
 
@@ -4105,8 +4105,8 @@ is the timing profile — every number was written down before its run.
   nothing in `signal.rs`/`reactor.rs`/`poll.rs`, so the parked proc
   was not re-measured on purpose; the count leg's idle shape ran
   regardless and read **`futex` 6,269 in 8 s over four hands, all
-  errors — ~196/s per hand** (ws30: 6,262), nginx 0, the master's
-  probe 4 calls a probe, 870.5 calls/s in all (ws30: 872). Posted on
+  errors — ~196/s per hand** (lobo#12: 6,262), nginx 0, the master's
+  probe 4 calls a probe, 870.5 calls/s in all (lobo#12: 872). Posted on
   #302 with the profile's price (0.01% of a hand's cpu).
 
 - **Gates.** Local gauntlet at the fc07cc5 pair on trunk (GREEN, exit
@@ -4119,32 +4119,32 @@ is the timing profile — every number was written down before its run.
   (four at `92c373b`, four at `f9f95e7`, two at `cf1141f` — plus four
   the lane mis-dispatched with `profile_shape="keepalive 1"`, which
   the tool refused by name, as designed). `OPENSSL_BIN` in the lane's
-  shell from the first gauntlet; ws30's red did not recur.
+  shell from the first gauntlet; lobo#12's red did not recur.
 
-## ws30 — 2026-09-11 — the router takes the syscalls (wolf pinned at fc07cc5; one open that cannot park; the count and the parked task's futex measured)
+## 2026-09-11 — the router takes the syscalls (wolf pinned at fc07cc5; one open that cannot park; the count and the parked task's futex measured)
 
 Three items; two runtime syscalls become one router site; every
 number was written down before its run.
 
 - **Item 1 — the pin, and the one site.** `[wolf]` moves 4c60946
-  (v0.2.9) → **fc07cc5**, s149 merged on trunk, dev-stamped `wolf
-  0.2.10+dev.fc07cc5 (wolfgang, pin fc07cc5)` — the ws18/ws24 shape,
-  since v0.2.10 is 62 commits behind it and s149 is the reason. Built
+  (v0.2.9) → **fc07cc5**, wolf-lang#306 merged on trunk, dev-stamped `wolf
+  0.2.10+dev.fc07cc5 (wolfgang, pin fc07cc5)` — the dev-stamp shape,
+  since v0.2.10 is 62 commits behind it and wolf-lang#306 is the reason. Built
   with `cargo xtask dist` in a scratch worktree (the archive is named
   0.2.10; the binary says `+dev.fc07cc5`) and staged into the main
   checkout's `.wolf-bin`, which every lane's worktree symlinks; the
   main checkout at trunk therefore refuses its own tools on identity
-  drift until it is re-staged or re-pinned, as ws28/ws29 recorded. The
-  sixty-two commits are classed in `wolf-toolchain.toml`: s149 is the
+  drift until it is re-staged or re-pinned, as recorded before. The
+  sixty-two commits are classed in `wolf-toolchain.toml`: wolf-lang#306 is the
   point (#289 `fs_open_mode` 5, a read open carrying `O_NONBLOCK`;
   #290 `accept4(SOCK_NONBLOCK|SOCK_CLOEXEC)` and `TCP_NODELAY` paid at
-  the write Nagle could hold, not at every accept); s148's #292 makes
+  the write Nagle could hold, not at every accept); wolf-lang#296's #292 makes
   every `.wolfi` hash re-derive ONCE (the hashes are over the
   interface now, not the release string — this is the last pin bump
   that moves them); #293's E0416 (`s[a..b] = …` refused) is zero here,
-  grepped; s146's W0601 (a `!()` tail in a unit context is a warned
+  grepped; wolf-lang#288's W0601 (a `!()` tail in a unit context is a warned
   discard) is measured by the gauntlet, which denies warnings, and it
-  fired nowhere; s147's range arms and #284's two clauses move
+  fired nowhere; the range arms and #284's two clauses move
   nothing. The pairing gap is **two releases, named and not closed**:
   wolf@fc07cc5 declares lupin 0.1.31, `[lupin]` stays at 0.1.29 (this
   lane's contract pins `[wolf]`; the disk held one toolchain build);
@@ -4152,9 +4152,9 @@ number was written down before its run.
   reaches the code the bump moves. #146 re-probed a SEVENTEENTH time
   at this pin: `WOLF_MIDEND=1` still ICEs on `sc_muladd`'s dominance
   (`%19 is not dominated by its definition`); `WOLF_MIDEND=0` stays.
-  - **The site count, read off the tree**: s149's hand-off said one
+  - **The site count, read off the tree**: wolf-lang#306's hand-off said one
     site; it is one serving-path site with two halves and one mirror.
-    `serve.is_file_warm` (`fs_is_file` behind ws27's one-second kind
+    `serve.is_file_warm` (`fs_is_file` behind lobo#9's one-second kind
     table, the guard) and `serve_file`'s `fs_open` + `fs_fstat` (the
     open it guarded) become **`serve.classify`**: ONE `fs_open_mode(p,
     5)` and ONE `fs_fstat` on the handle, the kind decided off what
@@ -4166,7 +4166,7 @@ number was written down before its run.
     (ENOTDIR through a file, ELOOP, a name too long) 404 as before.
     The kind table's kind half is retired with the stat it remembered
     — there is nothing left to remember and no second in which a swap
-    for a fifo could park a hand; ws28's head cache and date memo stay
+    for a fifo could park a hand; lobo#10's head cache and date memo stay
     on the same struct. The mirror is `dryrun.stat_note` (`-t
     --request`'s prediction), which classifies the same way so the
     prediction and the demonstration keep agreeing; it is not on the
@@ -4178,12 +4178,12 @@ number was written down before its run.
   - **The witnesses.** `tests/serve/classify.lu` (a regular file is
     kind 0 with an open handle whose read is the file; a directory 1;
     a missing path 3; a file that appears or goes is seen AT ONCE —
-    ws27's test pinned a one-second memory of a deleted file, and that
+    lobo#9's test pinned a one-second memory of a deleted file, and that
     memory is what this sprint retired; a FIFO made by `mkfifo(1)`
     answers kind 2 in 0 ms). `tests/serve/fifo_e2e.lu` (a real lobo
     with a writerless fifo under its root answers `GET /hole.html`
     **404 at once** and serves the file beside it after: the hand was
-    never parked). `tests/serve/classify_e2e.lu` (ws27's
+    never parked). `tests/serve/classify_e2e.lu` (lobo#9's
     `file_kinds_e2e.lu` rewritten: a swap for a directory is nginx's
     301 at once, not a 404 inside a window). The negative control was
     run by hand: `fs_open_mode(fifo, 0)` — the old open — parks until
@@ -4204,9 +4204,9 @@ number was written down before its run.
     and the two kind lists.
 
 - **Item 2 — the count, PREDICTED against trunk, then measured.**
-  s149's own prediction (keepalive 7.41 → 6.41, close 13.36 → 10.34)
-  was against ws27's PRE-kind-table table; this sprint's prediction
-  (`docs/PROFILE.md`, ws30 addendum, committed before the pin was
+  wolf-lang#306's own prediction (keepalive 7.41 → 6.41, close 13.36 → 10.34)
+  was against lobo#9's PRE-kind-table table; this sprint's prediction
+  (`docs/PROFILE.md`, lobo#12 addendum, committed before the pin was
   staged) was against trunk, and said the pin buys the keepalive
   table NOTHING at two decimals and the close table exactly the
   accept side: **6.26 → 6.26** and **12.27 → 10.27**. Measured, one
@@ -4233,7 +4233,7 @@ number was written down before its run.
     `futex` 6,846 → 6,976 a drive — FLAT under 46% more requests (a
     clock), `poll` +51% (the pass's wait, scales with requests); close
     `futex` +32% under +61% more requests (the clock plus the
-    reactor's parks), `poll` +61% (per connection). ws29's amendment
+    reactor's parks), `poll` +61% (per connection). lobo#11's amendment
     read exactly as written: the per-request rows hold, the per-time
     rows move with the box, and this sprint's change is in neither —
     it is two per-CONNECTION rows going to zero.
@@ -4245,12 +4245,12 @@ number was written down before its run.
     half on one VM — the ref tree must pin the toolchain the job
     staged, and a one-VM before/after of a PIN is not something the
     workflow can take; named, not worked around). Predicted on PR #12
-    before the set was read: ws30 ÷ pin-only ~1.00 both shapes,
-    nginx ÷ ws30 keepalive ~1.29x, close ~1.08x. Measured, VALID, the
-    fast class (nginx close 46.4k): **ws30 ÷ pin-only 1.005x close /
+    before the set was read: lobo#12 ÷ pin-only ~1.00 both shapes,
+    nginx ÷ lobo#12 keepalive ~1.29x, close ~1.08x. Measured, VALID, the
+    fast class (nginx close 46.4k): **lobo#12 ÷ pin-only 1.005x close /
     1.004x keepalive** at N=4 — right, the router half is worth what
-    the count said (nothing; a lookup, not a syscall); **nginx ÷ ws30
-    keepalive 1.286x** — right; **close 1.161x — wrong**: ws28's ledger
+    the count said (nothing; a lookup, not a syscall); **nginx ÷ lobo#12
+    keepalive 1.286x** — right; **close 1.161x — wrong**: lobo#10's ledger
     row was 1.161x on the slow class with the old accept posture,
     this is 1.161x on the fast class with the new one, and a
     cross-class comparison cannot separate them. Cores 1.81 / 1.81 /
@@ -4263,11 +4263,11 @@ number was written down before its run.
     three hundredths and is 16% slower; the timing says the bar is
     not met; the count does not claim the bar. What is left has a
     name on each shape: the string runtime and the transmit path on
-    keepalive (ws28), the herd's parks on close (`accept4` 1.08,
+    keepalive, the herd's parks on close (`accept4` 1.08,
     `poll` 1.28, the reactor's `futex`/`epoll_wait` — a wait behind
     each fraction of a call; lobo#5, wolf-lang#267). N=1 close 1.065x
     is inside the bar on the non-gating cell. `docs/PARITY.md`'s
-    ws30 entry carries the table.
+    lobo#12 entry carries the table.
 
 - **Item 3 — the parked task's cost, measured on lobo.**
   `tools/lobo-syscalls` grows an **`idle` shape**: the same serving
@@ -4276,8 +4276,8 @@ number was written down before its run.
   leg runs it after both drives. Measured before and after the pin,
   same day: **`futex` 6,266 → 6,262 calls in 8 s over four hands, every
   one an error return — ~196/s per hand, and the pin did not move it**
-  (s149 touched `fs.rs` and `net.rs`, nothing in `task/`). Predicted
-  ~100–110/s: **wrong by half** — ws29's ~106 was a subtraction of two
+  (wolf-lang#306 touched `fs.rs` and `net.rs`, nothing in `task/`). Predicted
+  ~100–110/s: **wrong by half** — lobo#11's ~106 was a subtraction of two
   drives whose "before" carried the old self-raise probe's own
   handoffs. Under the keepalive drive the idle clock is ~90% of every
   `futex` the hands make. nginx's four workers make **zero** syscalls
@@ -4298,7 +4298,7 @@ number was written down before its run.
   tree; CI gauntlet, the count leg twice and the parity leg on the
   runner (run ids in the PR).
 
-## ws29 — 2026-09-10 — the probe and the parity lane (the signal poll retired for a parked forwarder; the rig's filesystem half; two stale pages re-read)
+## 2026-09-10 — the probe and the parity lane (the signal poll retired for a parked forwarder; the rig's filesystem half; two stale pages re-read)
 
 Three items, and one of them stops before it starts.
 
@@ -4306,19 +4306,19 @@ Three items, and one of them stops before it starts.
   retired.** A serving hand raised a signal to ITSELF every 25 ms and
   waited once, to learn whether an operator had sent one — `kill` +
   `getpid` + `rt_sigreturn` + the runtime's self-pipe `write`, four
-  syscalls a probe, MEASURED at ws27 as ~0.12 per request at N=4 and
+  syscalls a probe, MEASURED at lobo#9 as ~0.12 per request at N=4 and
   re-measured on trunk `9a4a905` at this sprint's open (0.04 keepalive
   / 0.12 close, CI run 34539376264: the figure moves with the rate
   because the cost is per unit TIME divided by requests). **Retiring it
   outright was refused**: the probe is how the loop hears `kill -HUP`
   at all, and a server that does not answer an operator's signal is
   not nginx-compatible — the compat contract is sacred. So it flips to
-  the shape `src/main.lu`'s header has promised since ws08.
+  the shape `src/main.lu`'s header has promised since `cbf52e7`.
   `sig_forwarder` parks ONE proc in `os_signal_wait` for the process's
   life and writes each meaning down a loopback self-pipe whose READ END
   joins the loop's ordinary wait set: a signal becomes READINESS, like
   every other event, and the loop asks nothing and pays nothing per
-  pass. The blocker was wolf-lang#136 (s43's cluster partition follows
+  pass. The blocker was wolf-lang#136 (the whole-program cluster partition follows
   CALL edges only, so a task-entry shim could land outside its
   spawner's object and the LLVM tier refused the address); #136 is
   closed and the pin is v0.2.9, and the flip was PROBED on the release
@@ -4348,9 +4348,9 @@ Three items, and one of them stops before it starts.
     longest wait — and asks ONCE, after a fixed interval. Drop the
     forwarder's pipe from the wait set and it is the check that hangs;
     that negative control was run, and it does.
-  - **The count, PREDICTED then MEASURED** (`docs/PROFILE.md`'s ws29
+  - **The count, PREDICTED then MEASURED** (`docs/PROFILE.md`'s lobo#11
     addendum carries both tables; CI runs 34539376264 on trunk
-    `9a4a905` and 34540847393 on `ws29@ece69e7`). The acceptance
+    `9a4a905` and 34540847393 on `lobo#11@ece69e7`). The acceptance
     criterion is MET: `kill`, `getpid` and `rt_sigreturn` are gone
     from both shapes' tables — not 0.01, not 0.03, absent, because
     the calls are — and `write` falls with them. **The per-request
@@ -4374,8 +4374,8 @@ Three items, and one of them stops before it starts.
       signal reception.
     - Net: **−5,224 and −17,169 calls a drive**. A win, and a smaller
       one than "the probe is gone" suggests.
-  - **ws25's rule wants an amendment, and this entry is where it is
-    written.** ws25 established the COUNT as the one linux number a
+  - **An earlier rule wants an amendment, and this entry is where it is
+    written.** An earlier entry established the COUNT as the one linux number a
     shared VM holds still (identical across runs whose req/s spread
     13%). That held here for every per-REQUEST row — `read`, `statx`,
     `openat`, `writev`, `close`, `recvfrom` all read 1.00–1.01 in both
@@ -4387,15 +4387,15 @@ Three items, and one of them stops before it starts.
     work the REQUEST does and is a rate in disguise for work the CLOCK
     does; this is the first sprint to change one of the latter.
 
-- **Item 2 — s149's two syscalls: NOT RUN, and why.** The contract
-  makes it conditional on s149's dev sha existing. s148 merged into
-  wolf-lang trunk at 23:02 on the day of this sprint and **s149 has no
+- **Item 2 — wolf-lang#306's two syscalls: NOT RUN, and why.** The contract
+  makes it conditional on wolf-lang#306's dev sha existing. wolf-lang#296 merged into
+  wolf-lang trunk at 23:02 on the day of this sprint and **wolf-lang#306 has no
   branch, no PR and no commit**; there is no sha to take. The item
   stops here, unstarted rather than half-done. `fs_open` with
   `O_NONBLOCK` in the router (`statx` 2 → 1 per request) and the accept
   posture (`ioctl` + `setsockopt` per connection) are still the two
   biggest named rows in the count table, and the next lane with a dev
-  sha takes them the way ws24 took bd7caff.
+  sha takes them the way bd7caff was taken.
 
 - **Item 3a — lobo#2, the rig's filesystem half.** `tests/serve/
   budget_cap.lu` wrote its document root as the bare relative path
@@ -4409,7 +4409,7 @@ Three items, and one of them stops before it starts.
   the one directory this repo already treats as disposable, in both
   that file and `budget_cap_e2e.lu`.
   - **And the gate, so the next one is caught rather than filed.** The
-    gauntlet's census step — ws25's process assertion, lobo#1's — grows
+    gauntlet's census step — the process assertion of lobo#1 — grows
     its filesystem half: `rig_census_fs` fails RED, by name, on a run
     that left a file in the tree. It is a DIFFERENCE, not an absolute:
     an author's new, not-yet-added test file is untracked too, and
@@ -4429,7 +4429,7 @@ Three items, and one of them stops before it starts.
   (no `[stub; wsNN]`, no "intended call direction once real", no
   "honest edition: mostly stubs" survive anywhere), and `docs/
   DRAIN.md`'s transport paragraph already says "TWO transports since
-  ws17" and carries its own note about superseding the ws15 text. What
+  `c893226`" and carries its own note about superseding the `e1c9d31` text. What
   the re-read DID find is that the stale sentences moved into code
   headers nobody re-read with the pages:
   - `src/shell/shell.lu`'s header still said "wolf has no unix-domain
@@ -4437,7 +4437,7 @@ Three items, and one of them stops before it starts.
     listener is loopback TCP on every host" — contradicted six hundred
     lines below by the module's own `is_unix_addr`/`unix_path_of` and
     by `net_listen_unix` in `main.lu`. `[os.net.unix]` landed at the
-    ws17 pin and `unix:<path>` is the recommended default.
+    `c893226` pin and `unix:<path>` is the recommended default.
   - `src/proxy/proxy.lu`'s header claimed the locked direction
     `serve → proxy → {http, obs}`. lobo has never had the `obs` arrow
     — proxy raises no log line of its own; it answers and its caller
@@ -4445,7 +4445,7 @@ Three items, and one of them stops before it starts.
     been re-read with it. It now names the arrows the `use` lines have:
     `{main, serve} → proxy → {config, http, resolver}`.
   - ARCHITECTURE.md's own residue, found by re-reading it rather than
-    trusting the last re-read: it was pinned "at v0.1.0 / ws22" six
+    trusting the last re-read: it was pinned "at v0.1.0 / `94af3b4`" six
     sprints back; `src/main.lu` is ~3,700 lines, not ~3,500; the test
     section linked a `.docs/STYLE.md` that does not exist in the tree
     and listed two rig sub-harnesses where there are five, omitting
@@ -4458,7 +4458,7 @@ Three items, and one of them stops before it starts.
 - **The toolchain, again, and it is a standing hazard.** The main
   checkout's `.wolf-bin` held lupin **0.1.27** where `wolf-toolchain.
   toml` pins **0.1.29**, so `lib-toolchain.sh` refused every tool in
-  this lane on identity drift — the same shape ws28 hit with the wolf
+  this lane on identity drift — the same shape lobo#10 hit with the wolf
   half. The pair was built as the pin's own notes say (a scratch
   worktree of wolf-interp at the v0.1.29 tag, `cargo build --release
   --bin lupin`, giving `lupin 0.1.29 (wolf-interp, reference
@@ -4468,10 +4468,10 @@ Three items, and one of them stops before it starts.
   --check` reads `+dev` on the channel, as a lane's build must. A lane
   that takes the main checkout's staging on trust starts red.
 
-## ws28 — 2026-09-10 — the string runtime (the strings on the serving path, counted; the ones lobo stops paying)
+## 2026-09-10 — the string runtime (the strings on the serving path, counted; the ones lobo stops paying)
 
-The bar is `docs/PARITY.md` (ws22, unchanged; the ws23 refusal scope
-applies). ws27 left the linux keepalive cell at 1.72x–1.82x with the
+The bar is `docs/PARITY.md` (`94af3b4`, unchanged; its refusal scope
+applies). lobo#9 left the linux keepalive cell at 1.72x–1.82x with the
 count settled (6.31 calls against nginx's 6.13) and the profile
 reading kernel 64 / lobo 22 / libc 13.5, a third of the request user
 space and most of that the runtime materializing strings
@@ -4488,7 +4488,7 @@ the CI runner's.
   0.2.8 pair (wolf 5c729e8, lupin 0.1.27), not the 0.2.9 pair the pin
   names, so `lib-toolchain.sh` refused every tool. The pair was built
   as `wolf-toolchain.toml` says — `cargo xtask dist` in a scratch
-  worktree of wolf-lang at the v0.2.9 tag (the D57 stamp: `wolf 0.2.9
+  worktree of wolf-lang at the v0.2.9 tag (the release stamp: `wolf 0.2.9
   (wolfgang, pin 4c60946)`, paired with lupin 0.1.29 pin e9a17cb) and
   `cargo build --release --bin lupin` at wolf-interp's v0.1.29 tag —
   and staged into THIS worktree's own `.wolf-bin` (the std tree
@@ -4527,7 +4527,7 @@ the CI runner's.
   | 5 | `serve_request`: `conn_mod_plain`, `access_new` | six + two empty lists | 8 | 0 | 0 | the seam's is needed (the write); stays |
   | 6 | `parse_request` | `split_lines_strict`'s list (2), `empty_request`'s two lists (2), `target.lower()` ×2 for the absolute-form probe (2 A, 22 B), `name.lower()` ×4 (4 A, 30 B), hnames/hvals growth (2), `ci_contains` ×2 lowering `Keep-Alive` (2 A, 20 B) | 14 | 8 | 72 | interned lowercase names for the common set (views into rodata), an ASCII case-insensitive prefix test, an ASCII fold when the value is ASCII — lobo; the four lists stay |
   | 7 | `fill_req_acc` | `"{method} {target} {version}"` — a copy of the raw line the record ALREADY holds (48 B); `access_header` ×4 re-lowering names the parser lowered (4 A, 30 B); two list growths | 7 | 9 | 78 | keep the raw line; push the parser's names — lobo |
-  | 8 | `proxy.resolve_need` (the ws13 wait check, every request) | `percent_decode`: a `List[byte]` (2) + 11 byte pushes + `str_from_utf8`'s arena copy (11 B); `normalize_path`: the segment list (2) + `"{out}/{s}"` (22 B); `plan`: none | 6 | 5 | 33 | a fast path returning the INPUT as a view when it holds no `%` / is already canonical — the bytes are identical, so exact — lobo |
+  | 8 | `proxy.resolve_need` (the wait check, every request) | `percent_decode`: a `List[byte]` (2) + 11 byte pushes + `str_from_utf8`'s arena copy (11 B); `normalize_path`: the segment list (2) + `"{out}/{s}"` (22 B); `plan`: none | 6 | 5 | 33 | a fast path returning the INPUT as a view when it holds no `%` / is already canonical — the bytes are identical, so exact — lobo |
   | 9 | `serve_request`: `percent_decode` + `normalize_path` again, `proxy.plan` again | the same pair a second time | 6 | 5 | 33 | the same fast path (both callers) — lobo |
   | 10 | `http.route` | `trace_new()`: SEVEN empty lists for a trace `route` never fills; the Decision's index list (1); `index_list` ×2 (2); `join_path(root, path)` — the fs path, ~96 B through a strbuf | 11 | 5 | 192 | the matcher split from the tracer so `route` builds no trace — lobo; the join stays (a new byte sequence; a norm→fs table is config-generation-bound, not this sprint) |
   | 11 | `is_file_warm` (warm) | a byte fold and one compare | 0 | 0 | 0 | — |
@@ -4545,13 +4545,13 @@ the CI runner's.
   rest the parse, the record and the two decode/normalize passes.
   The arena's 5.3 KB per request are RETAINED (#191): at 18k req/s
   that is ~95 MB/s of arena, a fresh 64 KiB chunk every ~12
-  requests, which is the `brk` in ws27's count and the ~3% of page
+  requests, which is the `brk` in lobo#9's count and the ~3% of page
   faults in its profile. PREDICTED after the no-surface changes
   (rows 2, 3, 4, 6, 7, 8, 9, 10, 12, 13, 15 built): **~30 A, ~10 M,
   ~0.4 KB** per request (the read's 117 B, the region copies, the
   route's join), the arena growing ~0.4 KB per request instead of
   5.3. PREDICTED delta in req/s, two trees on one VM (`LOBO_REF`): the
-  string share ws27's profile read on this cell (`malloc`/`cfree`/
+  string share lobo#9's profile read on this cell (`malloc`/`cfree`/
   `realloc`/`finish_grow`/`reserve` ~4.7%, `ambient_alloc` +
   `strbuf_str` 3.2%, `StrSearcher`/`to_lowercase` 2.2%, the page
   faults ~3.1%: ~13% of a keepalive request at N=1) less what stays
@@ -4570,7 +4570,7 @@ the CI runner's.
   requests after a 2,000-request warm-up, RSS off `ps`): the pin
   retains **6,373 bytes per request** on the keepalive shape and
   12,934 on the close shape (the accept path's per-connection lists
-  on top); ws28 retains **2,315** and **8,779**; nginx 0 on both.
+  on top); lobo#10 retains **2,315** and **8,779**; nginx 0 on both.
   Before, the prediction (5.3 KB) under-read the list rows — a
   `List[str]` header is 48 bytes rounded and its first buffer 128,
   not the 40 and 0 the table carried — and the arena's 16-byte
@@ -4598,10 +4598,10 @@ the CI runner's.
   120 → ~15; what the memo costs is `head_warm` 32 + `is_file_warm`
   52 + `head_cut` 25; the drive under the profile 58,771 → 71,908
   req/s (a heavier load on the second — the shares are the number,
-  not the rate; `docs/PROFILE.md`, ws28's addendum, has the table).
+  not the rate; `docs/PROFILE.md`, lobo#10's addendum, has the table).
   MEASURED, macOS two trees (INDICATIVE — refused on load 5.26 and on
   the oracle's N=18 keepalive spread; the ledger carries it named
-  so): ws28 ÷ pin **N=1 keepalive 1.280x** [0.918, 1.300] (68,499 vs
+  so): lobo#10 ÷ pin **N=1 keepalive 1.280x** [0.918, 1.300] (68,499 vs
   53,528 — past the top of the +8% [4, 14] band, on the one cell the
   profile was taken on; the band is this box's P/E-core swing on
   every N=1 row), N=18 keepalive 1.038x [0.909, 1.054] and N=18 close
@@ -4612,12 +4612,12 @@ the CI runner's.
   result): run 34536710553 (`parity=true ref_tree=c58b4f1`, the
   profile leg on the keepalive shape and the count leg in the same
   job), a VALID set, load 1.72, on the runner's SLOWEST class (nginx
-  close 25.2k — the ws27 pin set's class): ws28 ÷ pin **N=4 keepalive
+  close 25.2k — the lobo#9 pin set's class): lobo#10 ÷ pin **N=4 keepalive
   1.306x** [1.288, 1.322] (66,790 vs 51,044), **N=4 close 1.081x**
   [1.074, 1.089] (21,920 vs 20,273), N=1 keepalive **1.551x** [1.534,
   1.624] (29,307 vs 18,394), N=1 close 1.218x [1.190, 1.256]; the
   count leg in the same job: keepalive **6.37** against nginx's 6.14
-  and close **12.38** against 10.13 — UNCHANGED (ws27 read 6.31 and
+  and close **12.38** against 10.13 — UNCHANGED (lobo#9 read 6.31 and
   12.41; the difference is `poll` 0.17 vs 0.15), `brk` 0.04 → 0.01
   as predicted (the arena growing at 2.3 KB per request instead of
   6.4); the profile leg: one hand under `ab -k` at **31,047 req/s
@@ -4633,7 +4633,7 @@ the CI runner's.
   TWO TO FOUR ON EVERY CELL, in the direction of the change: +30.6%
   against +7% [3, 12] on the gating keepalive cell, +55.1% against
   +8% [4, 14] at N=1, +8.1% and +21.8% against +3% [0, 6] on close.
-  What it priced was the ~13% of a request that ws27's `perf` LEAVES
+  What it priced was the ~13% of a request that lobo#9's `perf` LEAVES
   summed under the string runtime's names; what it did not price is
   what a leaf table cannot show — ~110 arena bumps behind a mutex,
   ~245 libc calls and 6.4 KB of copies per request, retained forever,
@@ -4642,14 +4642,14 @@ the CI runner's.
   leaf count filed as the kernel's. The count that would have priced
   it right was the BYTES count, which this sprint built after the
   prediction was written; the next lane starts from it. The bar on
-  this class: nginx ÷ ws28 **close 1.161x** [1.134, 1.168], **keepalive
+  this class: nginx ÷ lobo#10 **close 1.161x** [1.134, 1.168], **keepalive
   1.286x** [1.281, 1.298] — NOT MET on both shapes, the keepalive cell
   moved **1.687x → 1.286x** on one VM (the largest single move this
   ledger has recorded since the gathered write) and the close cell
-  1.247x → 1.161x. W8's linux standing after ws28: NOT MET, close
-  ~1.16x and keepalive ~1.29x on the slow class; macOS: ws26's MET,
-  indicative at ws28. What is left on the keepalive cell, read from
-  the ws28 profile: the kernel's transmit path (`writev` 39.5%
+  1.247x → 1.161x. W8's linux standing after lobo#10: NOT MET, close
+  ~1.16x and keepalive ~1.29x on the slow class; macOS: lobo#7's MET,
+  indicative at lobo#10. What is left on the keepalive cell, read from
+  the lobo#10 profile: the kernel's transmit path (`writev` 39.5%
   inclusive, which nginx pays too), the file's open/stat/read/close,
   and ~18% lobo-release of which the runtime's remaining lists and
   `ambient_alloc` are ~2%, the searchers ~1.5%, and lobo's own frames
@@ -4739,7 +4739,7 @@ the CI runner's.
   and the shape under rows 12–13 (an interpolation copies its result
   twice and a chained append copies the whole accumulator every time:
   9 appends of a 241-byte head are 2,372 B and ~45 libc calls; a
-  builder whose `+=` appends in place — D24's SSO strbuf — is the
+  builder whose `+=` appends in place — the planned SSO strbuf — is the
   surface `std.strbuf` is written to sit on) and `lower()` (eight
   calls a request materialize 82 B that are the receiver's own bytes
   seven times in eight; a `lower()` that answers the receiver as a
@@ -4749,9 +4749,9 @@ the CI runner's.
 - **Item 3 — wolf-lang#289/#290: not landed this wave.** No dev sha
   was messaged; nothing adopted, nothing predicted.
 
-## ws27 — 2026-09-10 — the linux half (the pin at 0.2.9, the count leg, what one syscall is worth)
+## 2026-09-10 — the linux half (the pin at 0.2.9, the count leg, what one syscall is worth)
 
-The bar is `docs/PARITY.md` (ws22, unchanged; the ws23 refusal scope
+The bar is `docs/PARITY.md` (`94af3b4`, unchanged; its refusal scope
 applies). Every number below was PREDICTED in this entry before it
 was measured, and the entry says which. The macOS box carried the
 user's own daemons all day (the Photos indexer again; load 4–6 at
@@ -4761,18 +4761,18 @@ sets and counts on the CI runner.
 
 - **The pin moves to wolf v0.2.9 (4c60946, the release tag) and lupin
   0.1.29 (99feca3, the pairing wolf declares — the pairing gap is
-  zero).** Fifty-one commits over one train (r12: s143, s144, s145),
-  classed in `wolf-toolchain.toml` at the bump: s143's `parse` row
+  zero).** Fifty-one commits over one train (r12: wolf-lang#272, wolf-lang#277, wolf-lang#279),
+  classed in `wolf-toolchain.toml` at the bump: wolf-lang#272's `parse` row
   for `str.to_int` — the one source-breaking change in 0.2.9,
   refused by name — is ZERO here (lobo never calls `to_int`; no
-  `NotAnInt` in src/, tests/ or the pinned std tree, grepped); s143's
+  `NotAnInt` in src/, tests/ or the pinned std tree, grepped); wolf-lang#272's
   `{x}` rendering every value and `channel[T]` in a signature are
-  ADDITIVE (every hole lobo writes is a primitive or a str); s144's
+  ADDITIVE (every hole lobo writes is a primitive or a str); wolf-lang#277's
   leading `else` is GRAMMAR-WIDENING with the formatter unchanged
   (lobo has no leading `else`), its `closed`/`cancelled` and `pop`
   → `none` rulings SPEC-SAYS-WHAT-THE-COMPILER-DID (lobo's `closed`
   rows are the net tier's, its one `pop` takes the row with an
-  `else`); s145's `str + char` and closure `return` are ZERO here
+  `else`); wolf-lang#279's `str + char` and closure `return` are ZERO here
   (lobo is spawn-free, D7, has no closure body, and its `else |e| {
   return … }` blocks are the defaulting operator, whose `return` was
   and is the enclosing function's). Runtime motion in the whole
@@ -4780,7 +4780,7 @@ sets and counts on the CI runner.
   `task/conc_abi.rs` (a proc's int result rides its exit reason) —
   neither on the serving path; BEHAVIORAL-COST predicted none. The
   pair was built as the contract says: `cargo xtask dist` in a clean
-  wolf-lang worktree at the tag (the D57 stamp: `wolf 0.2.9
+  wolf-lang worktree at the tag (the release stamp: `wolf 0.2.9
   (wolfgang, pin 4c60946)`, paired with lupin 0.1.29 pin e9a17cb),
   lupin at its tag, both worktrees removed once the pair was staged.
   PREDICTED source motion for the pin's own sake: the `.wolfi`
@@ -4796,27 +4796,27 @@ sets and counts on the CI runner.
   dominated by its definition`, `wir verify error [dominance]`), so
   `WOLF_MIDEND=0` stays on the release step and the archive. THE LANE
   GAP, named: lupin 0.1.29's conformance pin is e9a17cb (past
-  v0.2.8; s141's `net_writev`/`net_nodelay` are in its builtin table)
+  v0.2.8; wolf-lang#262's `net_writev`/`net_nodelay` are in its builtin table)
   but it does not name `fs_fstat`, so the static small-file arm stays
-  native-only — lupin resolves a builtin at the call (probed at
-  ws24), no lupin-lane test drives that arm, and the corpus at the
+  native-only — lupin resolves a builtin at the call (probed
+  earlier), no lupin-lane test drives that arm, and the corpus at the
   bump is the measurement.
 
 - **Both hosts re-measured at the pin.** PREDICTED before the
   dispatch: the pin carries nothing on the request path, so the linux
-  ratio is ws25's fstat row inside the VM lottery, named by the VM
-  class nginx's own close rate reports (28–29k: the ws25 class; 45k,
-  56k, 75k: the faster ones ws24 met). On the 28–29k class, a single
+  ratio is the earlier fstat row inside the VM lottery, named by the VM
+  class nginx's own close rate reports (28–29k: the slow class; 45k,
+  56k, 75k: the faster ones met before). On the 28–29k class, a single
   VALID set at N=4 c=32: close **1.26x** [1.22, 1.32], keepalive
   **1.65x** [1.58, 1.75]; N=1 close 1.35x [1.28, 1.45], N=1 keepalive
   1.60x [1.52, 1.70]; NOT MET on both shapes. macOS indicative (the
   box at load 4–6): close ~1.03x [0.98, 1.10] and keepalive ~1.10x
   [1.05, 1.40] at N=18, the keepalive cell the one the load moves
-  (ws26: 1.36–1.62x loaded, 1.07x quiet), refused by the tool on
+  (lobo#7: 1.36–1.62x loaded, 1.07x quiet), refused by the tool on
   load. MEASURED: (below, per host, when the sets return).
 
 - **The count leg (`tools/lobo-syscalls`, new): what one request costs
-  the kernel on BOTH servers, at the bar's own cell.** ws25 counted
+  the kernel on BOTH servers, at the bar's own cell.** An earlier leg counted
   lobo's syscalls on the close shape at N=1 and never nginx's, and
   the profile leg (`tools/lobo-profile`) samples one hand under the
   close shape only; the linux keepalive cell is the larger half of
@@ -4850,18 +4850,18 @@ sets and counts on the CI runner.
   On the close shape, the same plus the accept: lobo `accept4` 1,
   `ioctl` 1, `setsockopt` 1, `close` 2, `poll` ~1.5 (the pass's wait
   plus the zero-budget probe before every accept after the first in a
-  burst, ws25 read 1.06 at N=1) ≈ **12.2** (ws25's number); nginx
+  burst, read as 1.06 at N=1 before) ≈ **12.2** (the earlier number); nginx
   `accept4` 1, `epoll_ctl` 1, `close` 2, `epoll_wait` ~1, and no
   `setsockopt` (nginx sets `TCP_NODELAY` only when a connection goes
   keepalive) ≈ **10**; lobo − nginx ≈ +2: the path stat, and the
   `ioctl` + `setsockopt` + the probe `poll` against nginx's one
   `epoll_ctl`. The prediction the whole item rests on, stated so it
   can be wrong: **the keepalive gap is NOT in the count** — one
-  syscall of ~7.5 at ~3.5% per syscall (ws25: three fewer read as
+  syscall of ~7.5 at ~3.5% per syscall (earlier: three fewer read as
   +10.5%) is ~3–4% of a 1.65x gap, and the rest is the cost per call
   (`poll` over eleven fds against `epoll_wait`; `writev` and `close`
   are the kernel's and nginx pays them too) and lobo's user space
-  (the runtime's string materialization, ws22's ~5 of 63 µs). The
+  (the runtime's string materialization, `94af3b4`'s ~5 of 63 µs). The
   profile leg on the keepalive shape (`profile_shape=keepalive`,
   dispatched in the same job) is what says which. MEASURED (run
   34504504973, the same VM as the pin's set, both shapes at N=4
@@ -4894,7 +4894,7 @@ sets and counts on the CI runner.
   calls where the cell reads 1.72x in req/s — and the profile leg
   says where it is: one hand under `ab -k`, `perf` on the same VM,
   **kernel 64.2%, lobo-release 22.0%, libc 13.5%** (the close shape at
-  ws25 read 76/14.5/9), `writev`'s transmit path 31% inclusive, and
+  earlier read 76/14.5/9), `writev`'s transmit path 31% inclusive, and
   the leaves under lobo's own dso are the runtime's string work —
   `malloc`/`cfree`/`realloc`/`finish_grow` ~4.5%, `ambient_alloc`
   1.8%, `__wolf_rt_strbuf_str` 1.4%, `StrSearcher`/`TwoWaySearcher`
@@ -4911,7 +4911,7 @@ sets and counts on the CI runner.
   budget — so it is said and stopped at, as the contract wrote. What
   this sprint added to it is the linux count at four hands (above:
   0.08 lost races per close-shape connection, ~0.9 syscalls of parks),
-  posted on #267 and lobo#5 beside ws24's eighteen-hand macOS number.
+  posted on #267 and lobo#5 beside the eighteen-hand macOS number.
 
 - **The one that needs no new wolf surface, built: the warm kind
   table.** Of the calls lobo makes that nginx does not, each is named
@@ -4956,7 +4956,7 @@ sets and counts on the CI runner.
   (this tree ÷ the pin tree `9a24fde`, one VM, the same toolchain):
   `statx` 2.00 → 1.00 per request on both shapes, every other count
   unchanged; N=4 keepalive **+3.5%** [+1.5, +5.5] (one call of 7.41,
-  at ws25's ~3.5% per call on this host), N=4 close **+1.5%** [0,
+  at the earlier ~3.5% per call on this host), N=4 close **+1.5%** [0,
   +3] (one of 13.36, and the close shape is accept- and
   teardown-bound), N=1 keepalive +3% [+1, +5], N=1 close +1.5% [0,
   +3]; the ratio 1.718x → ~1.66x on the pin set's VM class, NOT MET
@@ -4969,7 +4969,7 @@ sets and counts on the CI runner.
   keepalive numbers swinging 1.4x between pairs on this box, so it is
   a shape and not a number. MEASURED, linux (the result): run 34506393898
   (`parity=true ref_tree=9a24fde`, plus the count leg), a VALID set,
-  load 1.95, on the runner's FASTEST class (nginx close 77.2k — ws24's
+  load 1.95, on the runner's FASTEST class (nginx close 77.2k — the earlier
   75.4k class; the pin's own set that morning sat on the 25k class,
   so the two are read by ratio only): warm ÷ pin **N=4 close 1.021x**
   [1.011, 1.049] (56,369 vs 55,357), **N=4 keepalive 1.027x** [0.993,
@@ -4982,7 +4982,7 @@ sets and counts on the CI runner.
   their bands (+2.7% against +3.5% [1.5, 5.5]; +2.1% against +1.5%
   [0, 3]), the N=1 keepalive cell under its band (+0.6% against +3%
   [1, 5]) — one path stat is ~2–3% of a keepalive request on this
-  host, a little under ws25's ~3.5% per call (that arithmetic was
+  host, a little under the earlier ~3.5% per call (that arithmetic was
   three calls on a slower class). The bar on this class: nginx ÷ warm
   close **1.365x** [1.346, 1.409], keepalive **1.822x** [1.744, 1.834]
   — NOT MET on both shapes, and the count now says why with nothing
@@ -4990,17 +4990,17 @@ sets and counts on the CI runner.
   shape and 1.82x slower, so the linux keepalive cell is the string
   runtime's third of the request (the profile above) and the kernel's
   per-call cost, not the number of calls. W8's linux standing after
-  ws27: NOT MET, close 1.255x–1.365x and keepalive 1.718x–1.822x by
-  VM class; macOS: ws26's MET, indicative at this pin.
+  NOT MET, close 1.255x–1.365x and keepalive 1.718x–1.822x by
+  VM class; macOS: lobo#7's MET, indicative at this pin.
 
-## ws26 — 2026-09-09 — the quiet set (W8 MET on macOS; the load was the whole story)
+## 2026-09-09 — the quiet set (W8 MET on macOS; the load was the whole story)
 
-The bar is `docs/PARITY.md` (ws22, unchanged; the ws23 refusal scope
+The bar is `docs/PARITY.md` (`94af3b4`, unchanged; its refusal scope
 applies). No code moved this sprint. The box went quiet at 20:20Z for
 the first time in three waves and the one deliverable was to spend
-that window on the macOS set this ledger has owed since ws22 —
-refused on load at every attempt from ws23 on — and to state W8's
-macOS standing from VALID rows only, beside ws25's linux rows.
+that window on the macOS set this ledger has owed since `94af3b4` —
+refused on load at every attempt since — and to state W8's
+macOS standing from VALID rows only, beside the linux rows.
 
 - **Four sets at trunk `d0a1e67`, three VALID, one refused.** lobo
   0.1.0+dev at wolf 0.2.8 (pin 5c729e8), nginx 1.30.4, 5 pairs ×
@@ -5024,12 +5024,12 @@ macOS standing from VALID rows only, beside ws25's linux rows.
   failed on any run of any set.
 
 - **The load was the whole story on this host.** lobo answers 113k
-  keepalive req/s at N=18 here against ~85k in ws24's and ws25's
+  keepalive req/s at N=18 here against ~85k in the two earlier
   indicative sets, while nginx's own number moved only 115k → 122k;
-  the macOS keepalive gap that read 2.76x (ws22), 1.62x (ws24's
-  baseline) and 1.36–1.39x (ws24's pin and gather rows) is **1.07x**
+  the macOS keepalive gap that read 2.76x, 1.62x (the
+  baseline) and 1.36–1.39x (the pin and gather rows) is **1.07x**
   on a box nobody else is using. Nothing in lobo changed between
-  ws25's macOS sets and these — trunk `d0a1e67` is ws25's docs
+  the earlier macOS sets and these — trunk `d0a1e67` is a docs
   commit. Every prior macOS number was a measurement of the other
   lanes, and the quiet-rig rule refused them for exactly that.
 
@@ -5044,7 +5044,7 @@ macOS standing from VALID rows only, beside ws25's linux rows.
   next.
 
 - **W8 overall is NOT met, because W8 is both hosts.** macOS is met;
-  linux is not (ws25: close 1.258x, keepalive 1.652x on the CI
+  linux is not (close 1.258x, keepalive 1.652x on the CI
   runner's VM class), and the keepalive cell there is the larger half
   of the remaining gap. "Met on macOS" is a sentence about macOS,
   which is what `docs/PARITY.md` says it is.
@@ -5066,9 +5066,9 @@ macOS standing from VALID rows only, beside ws25's linux rows.
   is recorded here rather than left silent. The differential's oracle
   is restored for every lane that follows.
 
-## ws25 — 2026-09-09 — the profile leg (the leak gate, the gather read on one VM, the fstat)
+## 2026-09-09 — the profile leg (the leak gate, the gather read on one VM, the fstat)
 
-The bar is `docs/PARITY.md` (ws22, unchanged; the ws23 refusal scope
+The bar is `docs/PARITY.md` (`94af3b4`, unchanged; its refusal scope
 applies). Every number below was PREDICTED in this entry before it
 was measured. The macOS box was never quiet this sprint (load 5–11,
 the other lanes' gauntlets and the user's own daemons; no window was
@@ -5077,7 +5077,7 @@ every macOS set is INDICATIVE and named so; the linux numbers are
 read on ONE runner VM by the instrument this sprint built.
 
 - **lobo#1 closed: a test that leaves a process is red, by name.**
-  ws18's reaper matched argv[0] absolute under this root, and the
+  `04e0840`'s reaper matched argv[0] absolute under this root, and the
   corpus TESTS never met it: they spawn `target/lobo-debug` relative
   (no root in the command line), and `os_kill` is SIGKILL, so a test
   that trapped an assertion, or died at the runner's ceiling, left a
@@ -5085,7 +5085,7 @@ read on ONE runner VM by the instrument this sprint built.
   the reaper killed them — three lanes killed such masters by hand
   last wave, and one was alive at this sprint's open (5 h 30 m old,
   `target/lobo-debug serve -p . -c ws16_e2e/lobo.conf`, cwd
-  `/private/tmp/ws24` — a worktree already deleted — two loopback
+  a temporary worktree already deleted — two loopback
   listeners held). Four changes, one gate: (1) `tools/lib-rigproc.sh`
   gains the second arm of the marker — a RELATIVE argv[0] with a
   slash whose working directory is under this root (`/proc` on
@@ -5144,7 +5144,7 @@ read on ONE runner VM by the instrument this sprint built.
   place, the red said `step 3: distribution` and `prefork_e2e.lu:300`
   — the assertion that sixty connection-per-request GETs reach BOTH
   hands. This host distributes nothing over the shared listener
-  (s137: the hands race, and a hand the scheduler has parked loses
+  (wolf-lang#240: the hands race, and a hand the scheduler has parked loses
   every race while it is parked), so on a loaded box all sixty went
   to one hand and the 2 s status poll that followed sent no more.
   The check keeps sending while it polls now, up to ~600 more; the
@@ -5175,8 +5175,8 @@ read on ONE runner VM by the instrument this sprint built.
   DELTA this ÷ ref with its min and max. `ci.yml` grows `ref_tree`
   (a second ref built beside the checkout with the SAME staged
   toolchain, in a worktree) and `profile` (the profile leg).
-  The reference is a THROWAWAY branch, `ws25-copy-arm` (`965ddda`):
-  trunk `7c99905` with ws23's copy back on the plaintext small arm
+  The reference is a THROWAWAY branch (`965ddda`):
+  trunk `7c99905` with the earlier copy back on the plaintext small arm
   — the body pushed byte by byte behind the head, one
   `net_write_bytes` — and nothing else, at the v0.2.8 pin. PREDICTED
   before the dispatch: gather ÷ copy on one 4-vcpu runner VM —
@@ -5184,7 +5184,7 @@ read on ONE runner VM by the instrument this sprint built.
   1.15], N=4 keepalive **1.10x** [1.04, 1.18], N=4 close **1.04x**
   [0.98, 1.10]; the per-pair spread of the delta inside one VM under
   ±3%, so the delta is READABLE from the parity leg and lobo#6's
-  "worse on linux" was the VM lottery (ws24's own correction). The
+  "worse on linux" was the VM lottery (a correction made at the time). The
   reasoning: on macOS at N=1 the copy cost 13–16% of a 21–32 µs
   request — ~4 µs in situ, twice the 1.8 ns/byte microbench, the
   buffer's doubling reallocations and the cache being the rest — and
@@ -5218,7 +5218,7 @@ read on ONE runner VM by the instrument this sprint built.
   the shape without a rate: 10,972 `writev` where the copy has
   11,065 `sendto`, every other count per request identical — and
   counts FOUR `statx` per file request, the fourth the runtime's own
-  inside `fs_read_bytes`, which ws22 could not see and item 3
+  inside `fs_read_bytes`, which `94af3b4` could not see and item 3
   removes. Its `perf report` tables were empty by a tool bug (the
   data file chowned away from the user that reads it), fixed the
   same day and re-run with the fstat pair. lobo#6 closed with the
@@ -5226,7 +5226,7 @@ read on ONE runner VM by the instrument this sprint built.
 
 - **`fs_fstat` consumed (wolf-lang#261, item 3).** `serve_file`
   opens FIRST and asks the handle — kind, size, mtime in one
-  `fs_fstat` — where ws23 left `fs_size` and `fs_modified_ms` as
+  `fs_fstat` — where the earlier code left `fs_size` and `fs_modified_ms` as
   two path stats ahead of a `fs_read_bytes` that opened the file
   again (and, inside the runtime's `fs::read`, fstat'd it once more
   for its buffer). Every arm reads through that handle (`read_exact`,
@@ -5239,7 +5239,7 @@ read on ONE runner VM by the instrument this sprint built.
   plus one fstat (nginx: one open, one fstat). PREDICTED: on the
   runner VM, fstat ÷ ref at N=1 keepalive **1.03x** [1.00, 1.06]
   (two `newfstatat` at ~1 µs each of a ~30 µs request), N=1 close
-  1.02x [0.99, 1.05], both N=4 cells inside the pair spread — ws23's
+  1.02x [0.99, 1.05], both N=4 cells inside the pair spread — the earlier
   "within noise" still holds on the gating cells with the
   syscall-first runtime; `strace -c` shows `newfstatat` per request
   3 → 1. macOS indicative: N=1 keepalive +2–5%. MEASURED, linux
@@ -5252,7 +5252,7 @@ read on ONE runner VM by the instrument this sprint built.
   request (`strace -c`, same run: `statx` 4 → 2 — the fourth was the
   runtime's own inside `fs_read_bytes` — and `read` 2 → 1, ~15.3 →
   ~12.2 calls per request) is a tenth of a keepalive request on this
-  host once the reactor trips are gone. ws23's "within noise" does
+  host once the reactor trips are gone. The earlier "within noise" does
   not hold with the syscall-first runtime on linux. W8's linux cells
   read **close 1.258x** [1.240, 1.277] and **keepalive 1.652x**
   [1.638, 1.671] on this VM class (1.301x / 1.820x before it), NOT
@@ -5266,7 +5266,7 @@ read on ONE runner VM by the instrument this sprint built.
   1.104] — the same sign, not a number.
 
 - **The herd (item 4): nothing to build.** wolf-lang#267 has no
-  surface this wave; ws24's number stands (64% of a hand at N=18,
+  surface this wave; the earlier number stands (64% of a hand at N=18,
   the losers' park is the reactor round-trip). Not re-probed.
 
 - Gates, exit-code checked, none piped: G1 RED (exit 1 — the leak
@@ -5281,9 +5281,9 @@ read on ONE runner VM by the instrument this sprint built.
   (lobo#6's read, VALID) and 34362397588 (the fstat pair, VALID),
   both success, watched once each at `--interval 120`.
 
-## ws24 — 2026-09-09 — the quiet box (refused at the bound), the syscall-first pin, one gathered write
+## 2026-09-09 — the quiet box (refused at the bound), the syscall-first pin, one gathered write
 
-The bar is `docs/PARITY.md` (ws22, unchanged; the ws23 refusal scope
+The bar is `docs/PARITY.md` (`94af3b4`, unchanged; its refusal scope
 applies). Every change below was predicted in this entry BEFORE it
 was measured, then measured by `tools/lobo-parity` on both hosts,
 the load quoted beside the number. The linux series is six VALID sets on
@@ -5295,7 +5295,7 @@ v0.2.8 tag), against a baseline taken at trunk
 keepalive 4.475x. The macOS series is INDICATIVE, every set refused
 on load, for the reason the first item states.
 
-- The quiet macOS baseline, owed since ws22, is REFUSED at the
+- The quiet macOS baseline, owed since `94af3b4`, is REFUSED at the
   bound. The sprint's first deliverable was a set at `1318cfe`
   under the quiet-rig rule before any code moved: the window was
   announced to the orchestrator at 03:38Z with its bound (fifty
@@ -5313,15 +5313,15 @@ on load, for the reason the first item states.
   1.278): close 1.096x [0.937, 1.183] (19,093 vs 20,919), keepalive
   1.623x [1.508, 1.971] (60,950 vs 113,353), N=1 close 2.271x, N=1
   keepalive 3.180x (cells refused on their own spread). Beside
-  ws23's four refused sets (1.067x / 1.637x) it is the same shape.
+  the four earlier refused sets (1.067x / 1.637x) it is the same shape.
   The ledger carries the load beside every row. A quiet macOS set
   is still the first thing the next lane on this box owes; this
   sprint's macOS rows are indicative by the same rule and are never
   averaged in.
 
 - The pin moves to the syscall-first runtime: wolf 398e5f5 (v0.2.6)
-  → **bd7caff** (trunk, `0.2.7+dev.bd7caff`, D57 dev-stamped the way
-  ws18 pinned 32f66bf), because r11 had not tagged v0.2.8 when this
+  → **bd7caff** (trunk, `0.2.7+dev.bd7caff`, dev-stamped the way
+  `04e0840` pinned 32f66bf), because r11 had not tagged v0.2.8 when this
   sprint reached its pin step (`git tag` tops out at v0.2.7, six
   commits behind, carrying neither #257 nor #254); the re-pin to the
   tag rides r11's landing. Forty-five commits over three trains,
@@ -5330,13 +5330,13 @@ on load, for the reason the first item states.
   WouldBlock only — BEHAVIORAL-COST-ONLY, the rows unchanged);
   **#254 closes** (`net_writev`, `net_nodelay`, and **TCP_NODELAY on
   by default** on every stream — two new builtins and one behavioral
-  default); s140's `--help` and the E0301 std-root note
-  (DIAGNOSTIC-ONLY); s139's sched admission (spec/xtask); r10's
+  default); the new `--help` and the E0301 std-root note
+  (DIAGNOSTIC-ONLY); wolf-lang#248's sched admission (spec/xtask); r10's
   v0.2.7 and the docs passes (MECHANICAL: the `.wolfi` toolchain
   stamp). Predicted source motion for the pin's own sake: ZERO;
   measured: zero — the re-record moves every `.wolfi` header's stamp
   (0.2.6 → 0.2.7+dev.bd7caff), the export/pkg hashes and the six
-  std dep-hashes (re-derived under the new driver, the ws18 shape),
+  std dep-hashes (re-derived under the new driver, the `04e0840` shape),
   and NOT ONE item line in fourteen modules. lupin stays 0.1.27
   (the pairing gap is ZERO again — wolf@bd7caff declares 0.1.27; the
   LANE gap is named: `net_writev`/`net_nodelay` are not on the lupin
@@ -5344,20 +5344,20 @@ on load, for the reason the first item states.
   call, probed, so the lupin-lane tests that stage `serve` keep
   their lanes). wolf-lang#146 re-probed at this pin (the FOURTEENTH
   measurement): still the `sc_muladd` dominance ICE, `WOLF_MIDEND=0`
-  stays. Predicted, from ws22's arithmetic (three reactor trips per
-  request ~30 of 63 µs; ws23's one write took one; s141 measured
+  stays. Predicted, from `94af3b4`'s arithmetic (three reactor trips per
+  request ~30 of 63 µs; the one-write change took one; wolf-lang#262 measured
   53.3 → 21.2 µs at N=1 on this box under load with the two-write
   lobo): linux N=4 keepalive 3.178x → ~2.0x [1.8, 2.3] (lobo's hands
   are not idle — 3.16 cores — so the two trips' share of a request's
   cpu, ~35–40%, comes back as throughput), N=4 close 1.981x → ~1.7x
   [1.5, 1.9] (the accept keeps its park; the read/write trips go);
-  macOS N=18 keepalive ~1.62x → ~1.25x [1.15, 1.4] (s141's 2.45x →
-  1.60x and ws23's 2.55x → 1.64x remove overlapping trips, so the
+  macOS N=18 keepalive ~1.62x → ~1.25x [1.15, 1.4] (wolf-lang#262's 2.45x →
+  1.60x and the one-write change's 2.55x → 1.64x remove overlapping trips, so the
   sum is less than the product), N=18 close ~1.10x → ~1.03x [0.98,
   1.08] (herd-bound; the losers still park), N=1 keepalive ~3.2x →
   ~1.6x [1.4, 1.9], N=1 close ~2.3x → ~1.15x [1.0, 1.3]. The
   TCP_NODELAY default gets no number of its own: lobo already wrote
-  once on the measured path (ws23), so there is no second segment
+  once on the measured path, so there is no second segment
   for Nagle to hold; on linux it retires the CLASS of stall.
   Measured, linux x86-64 (run 34311866103, load 1.99, a VALID set, against the session's baseline run 34307802770): keepalive **3.178x → 1.862x** [1.852, 1.870], lobo 30,361 → 52,818 req/s at 2.97 cores (nginx 98,529); close **1.981x → 1.300x** [1.290, 1.310], 14,380 → 21,879 at 2.01 cores (was 2.39; nginx 28,454 at 1.58); N=1 close 2.917x → 1.464x (6,545 → 13,150); N=1 keepalive 4.475x → 1.821x (9,558 → 23,748). Keepalive landed inside its prediction; close landed BELOW it (1.30x against ~1.7x [1.5, 1.9]): the winner of the accept race no longer parks either, and at four hands the winner's path is more of the cell than the losers' parks — the prediction charged the whole accept path to the herd. Measured, macOS arm64
   (REFUSED on load 7.53 — 14.7 during — and on nginx's N=18 keepalive
@@ -5371,7 +5371,7 @@ on load, for the reason the first item states.
   is the profile's own number — 21.5k → 44.0k is 46 → 23 µs, the
   ~20 µs two reactor trips were priced at.
 
-- One gathered write, no copy (wolf-lang#254 consumed). ws23's
+- One gathered write, no copy (wolf-lang#254 consumed). The earlier
   `serve.one_write` copied the body behind the head's bytes at
   ~1.8 ns per byte (2 µs on the 1 KiB parity body) on keepalive up
   to 64 KiB and on close up to 4 KiB, and wrote twice above that,
@@ -5390,15 +5390,15 @@ on load, for the reason the first item states.
   the copy is ~1.8 ns/byte beside the seal's own per-byte work), and
   the budgeted arm (`budget.body_small`) keeps its two writes,
   because the gather's two-part list must live in the capped region
-  beside the body (E1010 forbids storing it outside) and D40's
+  beside the body (E1010 forbids storing it outside) and the cap
   envelope leaves that region exactly sixteen ledger units at a
   power-of-two body — `charge(N) = 16 × pow2ceil(N) − 16` under a
   cap of `16 × pow2ceil(budget)` — which is less than one list
   header; with TCP_NODELAY the runtime's default and a write into
   an empty buffer parking nowhere, its second write is one syscall
-  on the budgeted path only, and re-deriving D40 with a constant for
+  on the budgeted path only, and re-deriving the cap envelope with a constant for
   the gather is named residue. `tcp_nodelay` moves from
-  `planned(ws02)` — twenty-two waves — to **implemented**, with the
+  `planned` — twenty-two waves — to **implemented**, with the
   delta named in the table: nginx's default is `on` and applies to
   keepalive connections only; lobo's `on` is the runtime's posture on
   every accepted stream, and `off` puts Nagle back (`net_nodelay`
@@ -5468,12 +5468,12 @@ on load, for the reason the first item states.
   cell never pays.
 
 - The re-pin, at the tag. r11 tagged **v0.2.8** (`5c729e8`, trunk
-  HEAD: s141 and s142) while this sprint was measuring, and the pin
-  moved to it the same day as its own commit, the D57 release stamp
+  HEAD: wolf-lang#262 and wolf-lang#269) while this sprint was measuring, and the pin
+  moved to it the same day as its own commit, the release stamp
   granted at the tag (`wolf 0.2.8 (wolfgang, pin 5c729e8)`; lobo's
   `-v` says `built with wolf 0.2.8`; the channel stays `+dev`).
-  bd7caff → 5c729e8 is nine commits: s142's `str.to_int` (#263) and
-  `fs_fstat(fd)` (#261 — lobo's own ws23 filing, answered: kind,
+  bd7caff → 5c729e8 is nine commits: wolf-lang#269's `str.to_int` (#263) and
+  `fs_fstat(fd)` (#261 — lobo's own filing, answered: kind,
   size and mtime from one metadata read on an open handle; the two
   path stats `serve_file` still pays are now foldable, and that is
   the next lane's line, not this pin's), the version sites, the
@@ -5498,16 +5498,16 @@ on load, for the reason the first item states.
   pairing gap is zero (wolf@v0.2.8 declares lupin 0.1.27).
 
 - The herd, re-probed only as far as the park cost moved — and it
-  did not. ws22's probe shape on the pin tree (`8859ac9`, lobo's
+  did not. `94af3b4`'s probe shape on the pin tree (`8859ac9`, lobo's
   source untouched): eighteen hands, the close shape under four `ab
-  -t 20 -c 8` generators (20,546 req/s summed; ws22 saw 19,300),
+  -t 20 -c 8` generators (20,546 req/s summed; `94af3b4` saw 19,300),
   `sample(1)` ten seconds at 1 ms on one hand's main thread, 7,931
   samples, load 7.7 (a one-thread profile's proportions survive a
-  loaded box — ws22 measured that twice). Predicted: cvwait falls
+  loaded box — `94af3b4` measured that twice). Predicted: cvwait falls
   but stays the largest leaf, ~45–55% of the hand. Measured:
-  `net_accept` **69.4%** inclusive (ws22: 58.5%), of which
+  `net_accept` **69.4%** inclusive (`94af3b4`: 58.5%), of which
   `__psynch_cvwait` under `reactor::submit → wait_on` is **64.0%**
-  (ws22: 63.6%), `accept(2)` itself 2.6%, the caller's `kevent`
+  (`94af3b4`: 63.6%), `accept(2)` itself 2.6%, the caller's `kevent`
   2.5%, `net_wait` 18.3%, serving ~5%. **The herd is still 64% of a
   hand, to the tenth of a point** — above the prediction, because
   #257 removed the park a call made BEFORE its syscall, and a losing
@@ -5517,7 +5517,7 @@ on load, for the reason the first item states.
   the N=1 keepalive shape no longer starts is running in every hand
   of a herd; what #257 bought the close cell is the WINNER's path
   (linux 1.981x → 1.300x, the cores 6.24 → 5.35 here), not the
-  seventeen parks per connection. ws23's probe shape (watch the
+  seventeen parks per connection. The earlier probe shape (watch the
   listener every 2nd/4th pass, a 1 ms budget) was not re-run: it
   priced knobs against a park cost that has not changed. What would
   move it, named and FILED, not built: a lost race that answers
@@ -5537,15 +5537,15 @@ on load, for the reason the first item states.
   before its first chunk (one more syscall per streamed response,
   no stall now that Nagle is off — a gather of head + first chunk
   is a dozen lines for the next lane that measures a large-file
-  shape); D40's re-derivation; no `open_file_cache`; no stat cache;
+  shape); the cap envelope's re-derivation; no `open_file_cache`; no stat cache;
   no quiet macOS set (the box, not the lane).
 
-## ws23 — 2026-09-09 — the gap closes (ws22's list, in its order, a number beside each)
+## 2026-09-09 — the gap closes (`94af3b4`'s list, in its order, a number beside each)
 
-The bar is `docs/PARITY.md` (ws22, unchanged); every change below
+The bar is `docs/PARITY.md` (`94af3b4`, unchanged); every change below
 was predicted in this entry BEFORE it was measured, then measured
 by `tools/lobo-parity` on both hosts, the load quoted beside the
-number. The definition question ws22 left open is settled first,
+number. The definition question `94af3b4` left open is settled first,
 in `docs/PARITY.md` under *Refusal scope*: the validity rules are
 read per cell, a refused N=1 cell marks its own rows and leaves the
 gating verdict standing, and the tool implements it.
@@ -5555,7 +5555,7 @@ in this session): see the ledger rows dated 2026-09-09. The linux
 series is four VALID sets. The macOS series is four sets the tool
 REFUSED on the quiet-rig rule, every one: the box carried other
 lanes' work for the whole sprint (a fuzzer at four cores, a VM, a
-`rustc`, s141's own lobo bench, `mediaanalysisd`), the quiet-box
+`rustc`, wolf-lang#262's own lobo bench, `mediaanalysisd`), the quiet-box
 waiter never saw load(1m) under 2.8 in two hours, and the sets
 were taken at loads 7.24 / 4.19 / 9.84 / 8.25 so the sprint would
 have the shape of the number rather than nothing. They are
@@ -5576,7 +5576,7 @@ owes. Read with that caveat, they move the same way linux did.
   4 KiB where the copy costs about what the second round-trip did.
   The TLS arm writes one record the same way. The budgeted arm keeps
   its two writes: its region cap is exactly the ledger's charge for
-  one body copy at a power-of-two budget (D40), and a second copy
+  one body copy at a power-of-two budget (the cap envelope), and a second copy
   would breach a cap the meter had admitted. Named delta until
   wolf-lang#254's `writev`: a keepalive response between 4 and
   64 KiB pays the copy on every host, including the two that never
@@ -5601,15 +5601,15 @@ owes. Read with that caveat, they move the same way linux did.
   round-trip (wolf-lang#257) and the accept path. Measured, macOS
   arm64 (REFUSED on load, indicative; load 4.19, the oracle stable
   on both gating cells, against the session's own refused baseline
-  at load 7.24 and ws22's quiet set): keepalive 2.550x → **1.990x**
+  at load 7.24 and `94af3b4`'s quiet set): keepalive 2.550x → **1.990x**
   [1.986, 2.044], lobo 44,864 → 61,082 req/s against nginx's
-  121,715 (ws22's quiet 2.761x); close 1.105x → **1.085x** [1.029,
-  1.097] (ws22's quiet 1.151x); N=1 close 2.875x → 2.018x, N=1
+  121,715 (`94af3b4`'s quiet 2.761x); close 1.105x → **1.085x** [1.029,
+  1.097] (`94af3b4`'s quiet 1.151x); N=1 close 2.875x → 2.018x, N=1
   keepalive 3.083x → 3.240x (the N=1 cell refused on its own
   spread in both sets). Predicted 2.3x and ~1.10x on the gating
   cells; the write was worth more than one round-trip in three.
 
-- The stats. ws22 counted three per file request; there were four:
+- The stats. `94af3b4` counted three per file request; there were four:
   `fs_is_dir` and `fs_is_file` in the router, `fs_size` and
   `fs_modified_ms` in `serve_file`, each a `stat(2)` of the path,
   against nginx's one `fstat` on the fd it opened. The router now
@@ -5671,12 +5671,12 @@ owes. Read with that caveat, they move the same way linux did.
   moved 18%, twice the prediction, because at eighteen hands a
   pass IS a request and the poll was a full cross-thread handoff
   on every one of them.
-- The accept herd, measured and not changed. ws22's profile put a
+- The accept herd, measured and not changed. `94af3b4`'s profile put a
   hand at eighteen hands on the close shape 64% parked in
   `net_accept`: every hand wakes on the level-triggered listener,
   one wins, the rest park in the reactor against the 5 ms accept
   budget. Two knobs were probed on a throwaway branch
-  (`ws23-herd-probe`, run 34297109312, linux N=4, 3 pairs each, the
+  (run 34297109312, linux N=4, 3 pairs each, the
   same runner VM; the second, third and fifth sets carry the
   previous set's load, 3.07–3.38, and are refused by the rule, but
   the direction is not in doubt): a hand joining the listener to
@@ -5695,16 +5695,16 @@ owes. Read with that caveat, they move the same way linux did.
   distributes (`EPOLLEXCLUSIVE`, or `reuse_port` where it
   distributes), and lobo's free-for-all posture stands.
 - Not done, by name: `TCP_NODELAY` and `writev` (wolf-lang#254,
-  s141's); no `open_file_cache`; no stat cache (nginx's default has
+  wolf-lang#262's); no `open_file_cache`; no stat cache (nginx's default has
   none, and a cached mtime is a different thing to serve); the
-  budgeted arm's two writes (D40's envelope would need re-deriving
+  budgeted arm's two writes (the cap envelope would need re-deriving
   first); no pin bump: no v0.2.7 was tagged during the sprint, and
-  the one being cut carries neither wolf-lang#257 nor #254 (s141's
+  the one being cut carries neither wolf-lang#257 nor #254 (wolf-lang#262's
   PR #262, the syscall first and `net_writev` + `TCP_NODELAY` by
   default, landed after its release commit, unmeasured, and is
   0.2.8's), so the two-numbers-per-row re-measure rides that tag.
 
-## ws22 — 2026-09-08 — the gap measured (the bar first, then the profile; nothing optimized)
+## 2026-09-08 — the gap measured (the bar first, then the profile; nothing optimized)
 
 W8 is nginx parity. This sprint wrote the bar down first
 (`docs/PARITY.md`, committed before the tool existed), built the tool
@@ -5743,7 +5743,7 @@ where the time goes (`docs/PROFILE.md`, `sample(1)`, six profiles).
 - wolf's vs lobo's: ~35 µs the language's, ~12 lobo's, ~16 the
   kernel's that nginx pays too. Filed: wolf-lang#257 (optimistic I/O
   in the runtime), wolf-lang#254 (no `TCP_NODELAY`, no `writev`),
-  lobo#3 (the linux stall; one write per response is ws23's first
+  lobo#3 (the linux stall; one write per response is the first
   change).
 - The mid-end (`WOLF_MIDEND=0`, #146, re-probed: the thirteenth
   measurement, same ICE) is worth nothing measurable on lobo's
@@ -5753,19 +5753,19 @@ where the time goes (`docs/PROFILE.md`, `sample(1)`, six profiles).
 - Trunk was RED at the stamp step before this sprint: `be46c61`
   landed past the `v0.1.0` tag without flipping the channel to
   `+dev`. Flipped here, as `lobo-stamp` prescribes.
-- `tcp_nodelay` has been `planned(ws02)` in the directive table for
+- `tcp_nodelay` has been `planned` in the directive table for
   twenty waves because the language cannot set it; the linux number
   is what that costs.
 
-## ws19 — 2026-09-07 — the artifact (lobo gets a version, and an archive a stranger could run)
+## 2026-09-07 — the artifact (lobo gets a version, and an archive a stranger could run)
 
-wsc07's second sprint, and the one W7 is actually about: *someone
+The second sprint toward W7, and the one W7 is actually about: *someone
 other than us can run it*. What this sprint owed was a version, a
 release workflow that builds from the pin, an archive that carries
 what a first-time user needs, and a job that installs the PUBLISHED
 archive on a clean machine and proves it serves. All four landed.
 
-THE PIN, first, because the archive is reproduced from it. ws18
+THE PIN, first, because the archive is reproduced from it. `04e0840`
 pinned wolf at a DEV-STAMPED trunk sha (`0.2.5+dev.32f66bf`) because
 r09 had not tagged v0.2.6 yet. It has now, so this sprint takes the
 v0.2.6 RELEASE TAG (`398e5f5`): a released tag is what a stranger
@@ -5779,7 +5779,7 @@ compiler source, zero runtime source. So the tag cost this sprint no
 source motion at all: what moved in lobo is the `.wolfi` toolchain
 stamp (0.2.6, fourteen modules, ZERO item motion) and the pin
 file's `version_line` losing its `+dev`. lupin went v0.1.26 → v0.1.27
-(is38) alongside; the lupin lane gap narrows and this sprint does
+alongside; the lupin lane gap narrows and this sprint does
 not spend it. `net_wait`, `net_listen_with` and `os_cpus` now exist
 on the reference machine, so tests that declared `lanes: native` for
 those calls alone could widen, but widening a lane is a measurement
@@ -5798,7 +5798,7 @@ criterion met literally. `-V` adds the std tree, the tier posture and
 the module set. The hole: a wolf program cannot ask what compiled it.
 `wolf --version` gets its own stamp from a compile-time env its driver
 reads; a wolf PROGRAM has no such input: `wolf build` takes no
-define, the language has no compile-time environment read, and D33
+define, the language has no compile-time environment read, and the package rules
 forbids the build script that would write one. So lobo's provenance is
 SOURCE: five constants at the top of `shell.lu`
 (`release_version`, `release_channel`, `toolchain_version`,
@@ -5812,7 +5812,7 @@ only when no such tag exists yet or it points at HEAD; `"+dev"` is the
 answer everywhere else, and the gate is RED between the tag and
 the commit that flips the channel, which is the design. Filed
 upstream as wolf-lang#247: a builtin naming the compiling
-toolchain, D57 for programs. The day it lands, two of the five
+toolchain, the release stamp for programs. The day it lands, two of the five
 constants become that call and this tool stops holding them.
 
 THE ARCHIVE. `tools/lobo-dist` builds with the toolchain
@@ -5833,7 +5833,7 @@ is required for the pack, and its absence is a named refusal (macOS
 ships bsdtar); UNPACKING needs nothing special, because a learner has
 nothing special.
 
-Measured on nomad-1 (aarch64-apple-darwin): just under 3 MB,
+Measured on the M5 Pro laptop (aarch64-apple-darwin): just under 3 MB,
 packed twice identical, and the whole build-pack-unpack-smoke cycle
 runs in 7 seconds, cheap enough that it is a gauntlet step, so
 the archive a stranger would download is proven on every commit rather
@@ -5856,7 +5856,7 @@ verifying the `.sha256`.
 
 THE WORKFLOW. A dist matrix over the two hosts wolf's RELEASE tier
 serves (linux x86-64, macOS aarch64); windows x86-64 and linux
-aarch64 are named refusals until s60c, in the release notes and
+aarch64 are named refusals until the compiler targets them, in the release notes and
 in `lobo-dist`, which refuses to produce an archive for a host whose
 binary would not run. Every leg clones the pinned siblings and builds
 the pinned wolf as `ci.yml` does, and if `WOLF_CI_TOKEN` is
@@ -5875,7 +5875,7 @@ A BUG THE SMOKE FOUND, of a shape this repo has seen before.
 `lobo-dist`'s smoke `cd`s into the unpacked archive, and
 `lib-toolchain.sh` resolves the toolchain as `.wolf-bin/wolf`,
 RELATIVE. From inside the archive that is a bare `No such file or
-directory`. It is ws18/lobo#1's shape (a tool that names its
+directory`. It is lobo#1's shape (a tool that names its
 binary relatively cannot be used from anywhere else), and it was
 caught by RUNNING the smoke rather than reasoning about it. Fixed:
 `lobo-dist` absolutizes `$WOLF` and `$LUPIN` before it goes anywhere.
@@ -5904,21 +5904,21 @@ to every sibling repo in the org; it was the only one without),
 `docs/GETTING-STARTED.md` is the learner path the release's own CI
 executes, and CLAUDE.md's host-tool list gains GNU tar and curl.
 
-## ws18 — 2026-09-06 — the turn deletes itself (and it was worth more than the accept path)
+## 2026-09-06 — the turn deletes itself (and it was worth more than the accept path)
 
-wsc07's first sprint, and a maintenance one by contract: the human's
+The first sprint toward W7, and a maintenance one by contract: the
 W7 charter (*someone other than us can run it*) is settled but does
-not gate this work; ws19 and ws20 take it. What this sprint owed was
+not gate this work; `45820b7` and the next sprint take it. What this sprint owed was
 a pin bump, a deletion, a rig-hygiene fix, and the headline table
 re-run with the workaround gone. The table came back bigger than the
 fix was predicted to be worth.
 
-THE MEASUREMENT, first. ws17 shipped an accept turn (nginx's
+THE MEASUREMENT, first. `c893226` shipped an accept turn (nginx's
 `accept_mutex` without a mutex) because `net_accept` parked a losing
 hand in a blocking `accept(2)` after its readiness wait
-(wolf-lang#242, filed by ws17 with the number the fix was worth:
+(wolf-lang#242, filed by `c893226` with the number the fix was worth:
 11,622 req/s with the turn against 17,347 free-for-all, a predicted
-1.49x). s138 closed #242. ws18 deleted the turn and measured the
+1.49x). wolf-lang#244 closed #242. `04e0840` deleted the turn and measured the
 same shape on the same box in one session: the same source built
 twice, once at the commit before the deletion and once after (three
 hands, `ab -n 6000 -c 32`, a connection per request, three runs each):
@@ -5926,7 +5926,7 @@ hands, `ab -n 6000 -c 32`, a connection per request, three runs each):
 | build | runs | median |
 |---|---|---|
 | with the accept turn | 13,417 · 12,866 · 12,863 | **12,866 req/s** |
-| free-for-all (ws18) | 25,470 · 23,663 · 21,443 | **23,663 req/s** |
+| free-for-all | 25,470 · 23,663 · 21,443 | **23,663 req/s** |
 
 1.84x. And the full table, both binaries, N=18, `ab -n 20000 -c
 32`, a 1 KiB file, the pinned nginx/1.30.4 as the control:
@@ -5948,7 +5948,7 @@ herd; it capped the hand's WHOLE `net_wait` budget at the
 turn boundary, so a hand serving thirty-two established connections
 woke on the ROUND instead of on its own sockets. The workaround was
 throttling the serving path to keep the accept path correct, and
-nothing in ws17 could see it, because with the turn there was no other
+nothing in `c893226` could see it, because with the turn there was no other
 posture to compare against. (2) `worker_processes N` is N-ish at
 last: cores-used 0.84 → 3.08 on close and 0.65 → 4.54 on
 keepalive. (3) One process did not move: 13,204 → 13,508 close,
@@ -5986,18 +5986,18 @@ the level lobo cares about. prefork
 35/35 → 38/38, and it is a gauntlet step, so linux CI runs it too.
 The distribution was re-checked and SURVIVES the deletion: 90
 connections over three hands, 36/29/26 on macOS and 26/34/31
-on the linux runner, free-for-all, against ws17's 28/32/31 through the
+on the linux runner, free-for-all, against `c893226`'s 28/32/31 through the
 turn; the turn assigned slices by ordinal and the kernel does not, so
 this had to be measured rather than assumed. Linux CI (9m45s) is
-GREEN at the ws18 head: corpus 253/253, prefork 38/38 including the
+GREEN at the `04e0840` head: corpus 253/253, prefork 38/38 including the
 quiet server (3/3 hands answering after the silence), the failover gap
 1 ms.
 
 Pins. wolf → trunk `32f66bf` dev-stamped (`0.2.5+dev.32f66bf`;
 r09 had not tagged v0.2.6 at the pin step, checked: `git tag` tops
 out at v0.2.5, seventeen commits behind this rev, so the either/or
-takes the sha), lupin → v0.1.26 (is37, the byte has a domain), std
-→ trunk `bd12ef5` (sc37's `std.net.listen_with`/`adopt_listener`/
+takes the sha), lupin → v0.1.26 (the byte has a domain), std
+→ trunk `bd12ef5` (`std.net.listen_with`/`adopt_listener`/
 `wait` and `std.os.cpus`). Twenty-one commits over two trains.
 Deltas classed: ONE BEHAVIORAL (#242, and lobo consumes it as a
 deletion), two DIAGNOSTIC-ONLY (#243, #238; lobo's sources draw
@@ -6007,13 +6007,13 @@ motion predicted and ZERO MEASURED, the first pin bump in this
 repo's history that moves no source for the pin's own sake. The
 PAIRING GAP is zero for the second time (wolf@32f66bf declares lupin
 0.1.26); the LANE GAP is not: lupin 0.1.26 still conforms to
-`982f857` (v0.2.4), so none of s137's builtins exist on the reference
+`982f857` (v0.2.4), so none of wolf-lang#240's builtins exist on the reference
 lane and every test that names one still declares `lanes: native` (or
 native+checked). wolf-lang#146 re-probed at this pin, the ELEVENTH
 measurement: still open (the `sc_muladd` dominance ICE, reproduced
 here), `WOLF_MIDEND=0` stays.
 
-wolf-std#6, answered and DECLINED. sc37 wrapped the
+wolf-std#6, answered and DECLINED. wolf-std wrapped the
 acquisition half (`std.net.listen_with`, `adopt_listener`, `wait`,
 and a new `std.os.cpus`) and asked whether lobo would move. It does
 not, and the reason is the loop's own shape rather than inertia: the
@@ -6028,13 +6028,13 @@ through the builtin while its hand adopted through std; and every one
 of the four is a pure delegate, so the move buys a spelling. The
 posture is uniform and written into `wolf-toolchain.toml` where the
 next lane will read it. lobo's preference on the `os_spawn_with`
-shape, which sc37 asked for, is posted on the issue.
+shape, which wolf-std asked for, is posted on the issue.
 
 lobo#1, the rig reaps itself. `tools/lib-rigproc.sh` is new: a
 reap at START of anything a previous run left behind and a reap at
 EXIT of the run's own, armed by `rig_arm` in all eighteen tools that
 start a process, on `EXIT`/`INT`/`TERM` so a red step, a Ctrl-C and
-the 600 s tool ceiling are all covered, sc12's idempotency rule
+the 600 s tool ceiling are all covered, the idempotency rule
 applied to processes. The leak was not where you would guess:
 `wolf run tests/rig/dnssrv/dnssrv.lu &` makes `$!` the DRIVER and the
 listener its child, so the tools' `kill "$dnspid"` reaped wrappers and
@@ -6073,13 +6073,13 @@ the candidate witness under a wolf built at `d6aeaca`: green there
 too. The witness that survives is the quiet server above, which needs
 three real hands and gets them.
 
-## ws17 — 2026-09-04 — many hands, FOR REAL (the cores, and the order desk on a socket)
+## 2026-09-04 — many hands, FOR REAL (the cores, and the order desk on a socket)
 
-wsc06's closing sprint, and the one where D73's sentence (*lobo uses
+The many-hands closing sprint, and the one where its goal (*lobo uses
 all the cores, and a running lobo takes orders on every host*) stops
-being a plan. ws16 built the many-hands machinery and MEASURED that
+being a plan. `3a9462d` built the many-hands machinery and MEASURED that
 the cores stayed idle, filing four issues that named why. All four
-landed upstream in one wave (s137 for #127/#233/#234/#235, s136 for
+landed upstream in one wave (wolf-lang#240 for #127/#233/#234/#235, wolf-lang#236 for
 #227), and this sprint is lobo consuming them, plus the mechanical
 tail the pin could not be separated from, plus one new upstream
 finding the shape immediately produced.
@@ -6087,9 +6087,9 @@ finding the shape immediately produced.
 THE HEADLINE, first, because it is the charter's evidence
 (docs/WORKERS.md, `tools/lobo-prefork-bench`, this box: macOS 15
 arm64, 18 cpus, N=18, `ab -n 20000 -c 32`, a 1 KiB file, the pinned
-nginx/1.30.4 beside it, ws16's column last):
+nginx/1.30.4 beside it, `3a9462d`'s column last):
 
-| server | shape | req/s | cores | ws16 req/s |
+| server | shape | req/s | cores | `3a9462d` req/s |
 |---|---|---|---|---|
 | lobo, 1 process | close | **11,277.81** | 0.69 | 37.37 |
 | lobo, 1 process | keepalive | **10,324.18** | 0.67 | 576.21 |
@@ -6101,7 +6101,7 @@ nginx/1.30.4 beside it, ws16's column last):
 Three readings. (1) The reactor gate is gone and it was the whole
 story: one lobo process went 37 → 11,278 req/s on the
 connection-per-request shape, about 300x, from `net_wait` alone.
-ws16's loop blocked 25 ms in the control accept, 25 in the listener's
+`3a9462d`'s loop blocked 25 ms in the control accept, 25 in the listener's
 and 12 per open connection every pass, so it got roughly one accept
 per 62 ms. lobo at one process is now within 2x of nginx at one
 worker on that shape, a sentence this repo has never written.
@@ -6114,12 +6114,12 @@ because of the accept turn below, whose cost was measured directly
 Pins. wolf → trunk `d6aeaca` dev-stamped (`0.2.4+dev.d6aeaca`;
 r08 had not tagged v0.2.5 at the pin step, checked: `git tag` tops
 out at v0.2.4, so the either/or takes the sha), lupin → v0.1.25
-(is36, the byte arrives), std → trunk `c0f75e8` (sc36's
+(the byte arrives), std → trunk `c0f75e8` (with
 `std.net.unix`). Sixty-three commits across three trains. Deltas
 classed: one MECHANICAL-WITH-SOURCE-MOTION, one mechanical-only, five
 ADDITIVE surfaces consumed on purpose, zero refused-by-name. The
-source motion is s136's #231, where the eight byte producers answer
-`List[byte]` now, and ws16's prediction that lobo would stay on
+source motion is wolf-lang#236's #231, where the eight byte producers answer
+`List[byte]` now, and `3a9462d`'s prediction that lobo would stay on
 `List[int]` expires with it: 306 E0401s at the first build over 21
 files, closed over 51 `.lu` files (381 `List[int]` declarations become
 `List[byte]`, 201 reads widen with `b as int`, 221 writes narrow with
@@ -6134,7 +6134,7 @@ other, and the `.wolfi` re-record rides the next one alone (the
 repo's interface law forbids mixing); the gauntlet is green across the
 pair. #146 re-probed a TENTH time: still the sc_muladd dominance ICE,
 `WOLF_MIDEND=0` stays. A LANE GAP is named in the pin file: lupin
-0.1.25 predates s137, so none of the five new builtins exist there and
+0.1.25 predates wolf-lang#240, so none of the five new builtins exist there and
 every test that names one declares `lanes: native checked`.
 
 Distribution: two shapes, both measured, one shipped.
@@ -6143,7 +6143,7 @@ and the witness says why rather than the page: `tests/serve/
 reuse_port_posture.lu` builds a live three-member group, dials it
 thirty times and prints which member the kernel woke, `0/0/30`, every
 SYN to the newest bound socket on macOS, so a prefork built that way
-is ws16's posture with a different cause (on linux it would work, and
+is `3a9462d`'s posture with a different cause (on linux it would work, and
 a server that picks its architecture per host is a server with two
 architectures). What ships is inheritance (#235): the master binds
 the http and TLS listeners and never accepts on them, `os_spawn_with`
@@ -6151,7 +6151,7 @@ hands them to every child as descriptors 3 and 4 in the config's own
 order, and a hand adopts by POSITION; the numbering is the contract,
 so the argv carries a count (`--inherit K`) and never a descriptor.
 Replacements inherit the same socket, which is why the master holds it
-for life, and why a `kill -9` no longer needs ws16's 78 ms failover:
+for life, and why a `kill -9` no longer needs `3a9462d`'s 78 ms failover:
 the survivors are already accepting.
 
 THE NEW FINDING, and it is the front gate now: wolf-lang#242.
@@ -6176,14 +6176,14 @@ It retires the day #242 lands: one pure function, its twin, and the
 
 Readiness (#127), and a correction to its number. One
 `net_wait` over the control listener, both http listeners and every
-open connection replaces the deadline ws16 armed on each; a connection
+open connection replaces the deadline `3a9462d` armed on each; a connection
 is STEPPED only when the wait names it. The floor is the SIGNAL
 poll's: signals have no readiness handle, so
 while reception is armed the wait cannot outlast a `kill -HUP`'s
-latency, 25 ms, which is BETTER than ws16, where one pass was three
+latency, 25 ms, which is BETTER than `3a9462d`, where one pass was three
 stacked accepts. Idle cost was measured, the same binary built twice
 with only the wait swapped, 120 s idle holding one keepalive
-connection: 0.32 s of cpu the ws16 way against 0.26 s, about 19%
+connection: 0.32 s of cpu the `3a9462d` way against 0.26 s, about 19%
 and not upstream's 37x. lobo's idle loop was never busy; it was asleep
 in a timer. What the deadline cost was WAKE LATENCY, and that is the
 whole of the 300x. Quoting someone else's 37x here would have been
@@ -6191,20 +6191,20 @@ quoting someone else's workload.
 
 Cores (#233). `worker_processes auto` reads `os_cpus()`, and the
 number is SCHEDULABLE cores, quota- and affinity-aware, so a two-cpu
-quota on a sixty-four-core host answers 2 where ws16's `/proc/cpuinfo`
+quota on a sixty-four-core host answers 2 where `3a9462d`'s `/proc/cpuinfo`
 row count answered 64 and started sixty-two hands that would never get
 a core. The `io` row is not swallowed into a default. `shell.cpu_count`
 and its pure twin RETIRE (they could not live there: shell is on the
-lupin lane and lupin predates s137), and ws16's macOS notice with
+lupin lane and lupin predates wolf-lang#240), and `3a9462d`'s macOS notice with
 them.
 
-The order desk on a socket (#227), ws15's filing and ws16's
+The order desk on a socket (#227), `e1c9d31`'s filing and `3a9462d`'s
 deferral. `control unix:<path>` (nginx's spelling) is now the
 RECOMMENDED form, because file permissions are the boundary a loopback
 port cannot be: every local user on a host can dial 127.0.0.1, which
-is why ws15 grew the token arm. Under `worker_processes
+is why `e1c9d31` grew the token arm. Under `worker_processes
 N` each hand gets the sibling `<path>.wN`, so a HAND's order desk is
-a uid boundary too, closing ws16's residue. Every row is named
+a uid boundary too, closing `3a9462d`'s residue. Every row is named
 rather than swallowed: `unsupported` refuses at startup under that
 name (the
 distinction #227 was filed to get), `exists` refuses without
@@ -6214,7 +6214,7 @@ with a 126-byte scratch path, which is what a real prefix looks like.
 `net_close` unlinks; a hand's socket is the MASTER's to remove before
 a replacement, because the process that BOUND a path owns it. lobo
 calls the builtins directly and says so: std wraps neither
-`listen_with` nor `adopt_listener` (wolf-std#6 stands, sc37's).
+`listen_with` nor `adopt_listener` (wolf-std#6 stands).
 
 Also. The master probes each hand at most every 200 ms; its probe
 is a fresh connection every time, and at 25 ms that is ephemeral-port
@@ -6223,7 +6223,7 @@ a HEALTHY hand in an e2e run before the interval existed. `accepted=`
 joins a hand's stanza head and the master's row (appended, nothing
 renamed) because with one shared socket the only way to SEE
 distribution is to ask each hand what it took. `/metrics` now lands on
-a random hand, and the aggregation decision ws16 routed is re-routed
+a random hand, and the aggregation decision `3a9462d` routed is re-routed
 with the numbers that decide it: a `worker` label would multiply a
 61-series exposition by N (1,098 series for one server on this box)
 against the cardinality fence, while the master already folds two
@@ -6236,9 +6236,9 @@ printed; every other suite count identical (differential 3/3, proxy
 8/8, control 9/9, logdiff 4/4, signal 20/20, membudget 17/17,
 resolver 9/9).
 
-## ws16 — 2026-09-03 — many hands (prefork workers, D7 kept)
+## 2026-09-03 — many hands (prefork workers, D7 kept)
 
-wsc06's second sprint, the first half of D73's sentence: *lobo uses
+The many-hands work's second sprint, the first half of its goal: *lobo uses
 all the cores*. It ships the MACHINERY of nginx's `worker_processes`
 (a master, N hands through `os.process`, supervision, fan-out, a
 row per hand, a field per line) and it ships the MEASUREMENT that
@@ -6250,21 +6250,21 @@ Pins advance first, gauntlet green at the trio before a line changed
 control 9/9, logdiff 4/4, signal 20/20, membudget 17/17, resolver
 9/9): wolf → trunk `31170d1` dev-stamped (`0.2.3+dev.31170d1`;
 r07 had not tagged v0.2.4 at the pin step, so the either/or takes the
-sha), lupin → v0.1.24 (is35, the byte in the mirror, one release
+sha), lupin → v0.1.24 (the byte in the mirror, one release
 ahead of wolf's declared 0.1.23 pairing, forward-only), std →
-trunk `f016303` (sc34: the byte tier is bytes, refused with
+trunk `f016303` (the byte tier is bytes, refused with
 numbers; upstream's binary pin == data pin == 31170d1, so the
 compiler pins agree exactly for the first time). Deltas classed:
 one BEHAVIORAL, zero mechanical, zero refused-by-name. The
 behavioral one is #224's: the checked machine now arms a deadline on
-a reset socket (s135), so the rig residue D41 carried since ws14
+a reset socket, so the rig residue deferred since `c2b9655`
 (`region_measured.lu`'s swallow, `budget_cap.lu`'s drive order)
 comes out. Retiring the swallow went red 1 in ~17 native runs and
 taught the lesson: the rig closed the accepted socket over UNREAD
 request bytes (an RST close), and the client's read raced the
 reset; it now drains the request first (a FIN close on every host)
 and reads its reply through `?` on both lanes. [type.byte] is zero
-motion, measured (lobo's byte paths stay `List[int]` until sc35 lands
+motion, measured (lobo's byte paths stay `List[int]` until std lands
 the producers, wolf-lang#231's numbers); no `.wolfi` moved for the
 bump (the stamp reads the version, 0.2.3, not the dev suffix); the
 `checked-refuses:` rows are UNTOUCHED (they name C1, not #224).
@@ -6291,7 +6291,7 @@ Read the lobo rows twice. Cores used: 0.01 at one hand, 0.21 at
 eighteen, so lobo is not CPU-bound at all. The serving loop is
 DEADLINE-bound: each idle pass blocks 25 ms in the control
 listener's accept and 12 ms per open connection's read step (the
-ws04 shape every hand inherits), so a connection-per-request load
+`327130e` shape every hand inherits), so a connection-per-request load
 gets about one accept per pass. And the 1.9x from 1 to 18 hands is
 NOT a second core: exactly one hand holds the listener at N=18
 (`lsof` shows one LISTEN socket; one row says `serving`), because the
@@ -6321,7 +6321,7 @@ connection-per-request rate sits near one accept per pass; the 1.9x
 at 18 hands is that stall removed by the master's own probe waking
 the serving hand's accept, not a second core. wolf-lang#127 (the
 reactor) gets the table as its customer report; the stall itself is
-a maintenance row in the closeout, not ws16's.
+a maintenance row in the closeout, not `3a9462d`'s.
 
 The machinery, shipped. `worker_processes N | auto` carries with
 nginx's grammar and nginx's `-t` diagnostic (probed); `auto` reads
@@ -6350,8 +6350,8 @@ bind succeeds and the same loop distributes accepts, no lobo change.
 The verbs fan out (docs/CONTROL.md): `reload` is parsed by the
 master first (D2 holds: a rejected config reaches no hand) and rolled
 through the hands one at a time, each swapping and DRAINING in place,
-the ws08 drain per process, watchable on that hand's own stanza;
-`quit`/`stop`/`reopen` fan out; replies keep ws15's prefixes and gain
+the `cbf52e7` drain per process, watchable on that hand's own stanza;
+`quit`/`stop`/`reopen` fan out; replies keep `e1c9d31`'s prefixes and gain
 `workers=K/N`. Rolling PROCESS replacement is a named delta: lobo
 cannot hand a socket to a new process (#235), so a spawn-new-retire-
 old reload would refuse connections in the gap, and row 2 of the
@@ -6377,7 +6377,7 @@ aggregation question is routed to the pin that carries #234).
 A field per line (docs/LOGGING.md, docs/REPLAY.md): a hand ends
 every line it emits in ` worker=N`, after `seq` on a vocabulary
 event and at the end of a prose notice, appended, nothing renamed
-(the ws15 line is a PREFIX of the ws16 line, asserted); the master's
+(the `e1c9d31` line is a PREFIX of the `3a9462d` line, asserted); the master's
 lines and a single-process lobo's carry none, byte for byte. Two
 events join the frozen vocabulary (`worker-started`,
 `worker-exited`; nine → eleven). REPLAY.md's multi-process
@@ -6387,9 +6387,9 @@ wall clock; the completeness anchor is per stream (a hand's row
 carries ITS `events`); the fan-out's order is reconstructible from
 the master's stream alone.
 
-The either/or on #227: the ELSE arm. s136 had not merged at Act-2
+The either/or on #227: the ELSE arm. wolf-lang#236 had not merged at Act-2
 start (01:12 EDT: the issue OPEN, the worktree at 31170d1 with three
-uncommitted corpus edits, no PR). Named-gate deferred to ws17, with
+uncommitted corpus edits, no PR). Named-gate deferred to `c893226`, with
 what lands then written down (the `unix:` address form, the token
 arm demoted to windows, the hands' endpoints as unix sockets under
 the prefix).
@@ -6411,11 +6411,11 @@ Corpus 238 → 249 lane-runs (`worker_processes.lu` ×3,
 `worker_surface.lu` ×3, `prefork_e2e.lu` ×2, `nowms.lu` ×3); a new
 gauntlet step, `tools/lobo-prefork` (32/32); `tools/lobo-prefork-
 bench` (not gated; the table above); metrics registry +1 series
-(`lobo_worker_id`). Branch `ws16`, unmerged.
+(`lobo_worker_id`). Branch `3a9462d`, unmerged.
 
-## ws15 — 2026-09-02 — the server takes orders (and pays four small debts)
+## 2026-09-02 — the server takes orders (and pays four small debts)
 
-wsc06 "many hands" opens (D73: *lobo uses all the cores, and a
+The "many hands" work opens (its goal: *lobo uses all the cores, and a
 running lobo takes orders on every host*). This sprint is the second
 half of that sentence.
 
@@ -6424,12 +6424,12 @@ Pins advance first, gauntlet green at the trio before a line changed
 signal 15/15, membudget 15/15, shell 13, confcheck 8): wolf → the
 v0.2.3 TAG (`3befc3e`), and with it the bare stamp at last,
 `wolf 0.2.3 (wolfgang, pin 3befc3e)`, built at the tag with
-`WOLF_COMMIT=3befc3e WOLF_RELEASE=v0.2.3` so D57's release rule
+`WOLF_COMMIT=3befc3e WOLF_RELEASE=v0.2.3` so the release rule
 grants it. lupin holds at v0.1.23 and std at trunk 35f69ef,
 which closes the pairing gap to zero for the first time in this
 repo's history: wolf@3befc3e declares lupin 0.1.23 as its pairing and
 that is exactly the release staged beside it. v0.2.2..v0.2.3 is six
-commits and ws14 already pinned five of them, so the delta lobo takes
+commits and `c2b9655` already pinned five of them, so the delta lobo takes
 is r06's release train only: #212 (dist writes one archive per
 target), #214 (release notes cut from the CHANGELOG), #215 (nine
 literal productions, anchors held 411), #225 (filed upstream), none
@@ -6442,8 +6442,8 @@ re-derive under the new driver, with zero item motion (verified:
 not one `[n]` line moved in the diff). #146 re-probed an EIGHTH
 time, still open, `WOLF_MIDEND=0` stays.
 
-The control endpoint takes orders. ws04 built a loopback reload
-pipe and left a question; D73 asks it properly. The `control`
+The control endpoint takes orders. `327130e` built a loopback reload
+pipe and left a question; the many-hands work asks it properly. The `control`
 directive now names an endpoint a running lobo answers the whole verb
 set on (`reload`, `quit`, `stop`, `reopen`, `status`, `upgrade`,
 `ping`) and `lobo control <verb>` is its CLI door, so `lobo -s` can
@@ -6456,7 +6456,7 @@ happen, a gap the new differential found and closed.
 `upgrade` exists before it works: it is the ONE verb
 the endpoint reaches that no signal does. On unix UPGRADE's bit is
 lobo's own poll probe (an outside `SIGUSR2` is indistinguishable from
-it, the wsm01 residue); on windows `RELOAD`/`UPGRADE` have no analog
+it, the `cd8f865` residue); on windows `RELOAD`/`UPGRADE` have no analog
 at all. Dispatching it so it can say "when it lands it lands HERE" is
 what makes the endpoint the place the binary swap will go.
 
@@ -6486,7 +6486,7 @@ check use, and gating it would let a rotated token make a live master
 look dead and have the next start replace a running server's pid file.
 
 A verb and a signal are one code path, asserted as a diff. Both
-triggers reach one dispatch and one emission site, so ws09's
+triggers reach one dispatch and one emission site, so `f283537`'s
 vocabulary gains no event and no new key: `signal-received` grows a
 trailing `source` (`signal`|`control`), appended, nothing renamed,
 every earlier prefix pin still matching. `tools/lobo-signal` now
@@ -6516,7 +6516,7 @@ down; lobo's draining generation holds them until they close or
 nginx-written client keeps working while a lobo-written one may not
 survive nginx). docs/CONTROL.md is the page.
 
-ws14's windows sentence flips to a measured rule on every host.
+`c2b9655`'s windows sentence flips to a measured rule on every host.
 `lobo -s reload` against a config with no `control` directive now
 refuses, naming the directive: "a running lobo is reached ONLY over
 its control endpoint at this pin (there is no arbitrary-pid signal
@@ -6524,9 +6524,9 @@ send — wolf-lang#126)", instead of dialling the http port. The second
 half of the windows promise is therefore true everywhere, for the same
 reason, and it is probed on linux and macOS. What stays CLAIMED is
 the windows half itself (the console-handler mapping); lobo's CI is
-still linux and a windows lane is still a ws16-class decision.
+still linux and a windows lane is still an open decision.
 
-D40 resolved: the envelope follows the growth law. ws14 measured
+The cap envelope resolved: the envelope follows the growth law. `c2b9655` measured
 `charge(N) = 16 × pow2ceil(N) − 16` and found a BAND in which the
 runtime refused a body the meter had ADMITTED: 33,000 bytes under
 `memory_budget 40k` charged 1,048,560 against a flat-16× cap of
@@ -6545,17 +6545,17 @@ with no `site=region` event anywhere in the run, while a
 50,000-byte file beside it is still refused by the meter at
 `site=file`. 15/15 → 17/17. The operator rule collapses to one
 sentence ("set `memory_budget` to the bytes you are willing to
-admit"); ws14's power-of-two footnote is retired. The `site=region`
+admit"); `c2b9655`'s power-of-two footnote is retired. The `site=region`
 mapping keeps its witness where a config can no longer reach it:
 the join, driven directly.
 
 The other two debts. wolf-lang#224 (the checked machine
-killing a connected peer's handle after lobo's serve sequence): s135
+killing a connected peer's handle after lobo's serve sequence): wolf-lang#229
 had NOT merged at either gauntlet (the branch exists locally with
 one commit, on `[type.byte]` spec work, and the issue is open) so
 the either/or's ELSE arm was taken: nothing adopted, the
 `checked-refuses:` rows left standing, noted here and in the
-closeout. wolf-std#4 (a resolver surface in std.net): open, sc34
+closeout. wolf-std#4 (a resolver surface in std.net): open, std
 has not landed one, the ask stands unchanged.
 
 Findings filed this sprint. wolf-lang#227 (no unix-domain socket
@@ -6578,7 +6578,7 @@ mismatch, so the next occurrence names itself.
 Corpus 233 → 238 lane-runs (`control_verbs.lu` on three lanes,
 `reloadhold.lu` on two); the gauntlet gains one step.
 
-## ws14 — 2026-09-02 — the cap lands (and the signal arrives)
+## 2026-09-02 — the cap lands (and the signal arrives)
 
 The budget is structural on BOTH halves: the meter admits, the
 runtime's own region cap enforces, and the day the two disagree is
@@ -6587,11 +6587,11 @@ measured.
 Pins advance first, gauntlet green at the trio before a line changed
 (suite counts IDENTICAL: corpus 228/228, differential 3/3, proxy
 8/8, signal 15/15, membudget 5/5, resolver 9/9): wolf → trunk
-5f99b9f (the s134 merge; r06 had not tagged v0.2.3 at the pin
-step, so the D57 dev stamp `0.2.2+dev.5f99b9f`, built with
+5f99b9f (the wolf-lang#221 merge; r06 had not tagged v0.2.3 at the pin
+step, so the dev stamp `0.2.2+dev.5f99b9f`, built with
 `WOLF_COMMIT=5f99b9f`, no release stamp; ci.yml's tag probe finds
-none and stays `+dev`), lupin → v0.1.23 (is34), wolf-std →
-trunk 35f69ef (sc33; std's own machine pin is the same 0.1.23,
+none and stays `+dev`), lupin → v0.1.23, wolf-std →
+trunk 35f69ef (std's own machine pin is the same 0.1.23,
 the first bump at which the two repos' interpreter pins agree).
 Deltas classed: the interface snapshots did not move at all (zero
 re-record, the cap branch's own `interface(...)` commit rides the
@@ -6608,18 +6608,18 @@ differential is now re-driven once, both pairs printed, and only a
 second trip is red (a leak trips every drive; a compressed sample
 does not).
 
-The cap lands. wolf-lang#219 closed at s134: the LLVM emitter
+The cap lands. wolf-lang#219 closed at wolf-lang#221: the LLVM emitter
 takes a mangled symbol's address across partitions, so the proc
 `src/budget` spawns from a non-entry module links under
 `WOLF_MIDEND=0 --release`, the shape the release tier refused
-at ws13. Branch `ws13-cap` is merged at the new pin, no
+earlier. The cap branch is merged at the new pin, no
 conflicts, the interface snapshots already true. Per lane, stated
 (docs/BUDGET.md's table): native runs it (`budget_cap.lu`'s
 four relations, `budget_cap_e2e.lu`'s real server, `cap_shape.lu`);
 release runs it, and the gauntlet's tiers step links
 `@budget.run_small.task0.entry` while every release-binary witness
 runs that binary; checked (`wolf conform-run --checked`, the
-s23 UB machine) refuses by name, `unsupported` at `mem` with
+UB machine) refuses by name, `unsupported` at `mem` with
 `x-unsupported-construct: "structured concurrency in checked
 execution (C1 deferred)"`, and `tools/lobo-corpus` gains a
 `//! checked-refuses: <construct>` directive that ASSERTS that
@@ -6629,9 +6629,9 @@ header error), never a blanket skip; every witness whose refusal
 fires before the proc keeps its checked lane, and the one budgeted
 200 that lived in `budget_refusals.lu` moved to `budget_cap.lu`;
 lupin runs the shape (`cap_shape.lu`) and cannot run the serve
-suite (no fs, the suite's posture since ws01).
+suite (no fs, the suite's posture since `874a1f6`).
 
-The breach, end to end through a real socket. ws13 could only
+The breach, end to end through a real socket. The earlier sprint could only
 drive the join directly, on a theorem that the cap cannot fire on a
 meter-admitted request ("the small path charges ≈ 8N + 352", one
 measurement, extrapolated). The end-to-end witness this sprint was
@@ -6657,15 +6657,15 @@ the breach (the proc died, the server lived), `budget-503s=1` and
 BUDGET.md with the operator rule (round the budget up to the power
 of two above the largest small file, or 64k+; the stream path is
 outside the band by construction), the directive table, and ledger
-row D40: the envelope is LEFT at #203's 16× rather than
+row for the cap envelope: it is LEFT at #203's 16× rather than
 widened to the growth law, because `16 × pow2ceil(budget)`
 makes the region site unreachable from any config again; what the
 cap is FOR is the campaign closeout's decision, and every refusal in
 the band is named meanwhile. BUDGET.md's "which half is
-structural" flips to both; the ws10 deferral row (D30's cap
-half) closes dated, so does ws13's #219 row.
+structural" flips to both; the `206f5ab` deferral row (the cap
+half) closes dated, so does the #219 row.
 
-The signal arrives (windows). s60b landed `[os.signal.platform]`'s
+The signal arrives (windows). wolf-lang#218 landed `[os.signal.platform]`'s
 windows row in the pin: CTRL_C/CTRL_CLOSE → terminate, CTRL_BREAK →
 quit, RELOAD/UPGRADE with no windows analog. lobo's promise is one
 sentence in docs/DRAIN.md: on windows, `lobo -s reload` reaches a
@@ -6674,13 +6674,13 @@ no signal that reloads it, and a config without a `control`
 directive cannot be reloaded without a restart; `upgrade` (unclaimed
 everywhere at this pin) will be a control-channel verb and the only
 trigger for it there. The seam falls out small: `-s` always sent
-over the channel (no getpid surface, the wsm01 residue), so nothing
+over the channel (no getpid surface, the `cd8f865` residue), so nothing
 in the dispatch moves; the startup notice now names the MEANINGS
 and both platform maps in one line (the listen SUCCEEDS on windows,
 so its answer cannot tell the operator what will arrive, and the
 language has no platform query). Measured vs claimed, stated:
 lobo's CI is linux-only, the windows-native tier refuses `--release`
-by name (s60c's), so every windows statement is CLAIMED from the
+by name, so every windows statement is CLAIMED from the
 clause and wolf-lang's windows floor, and the control-channel path
 is measured on linux+macOS only.
 
@@ -6688,16 +6688,16 @@ Findings filed. wolf-lang#224: on the checked lane (the UB
 machine) a client socket's handle dies when the peer it dialled is
 closed after lobo's serve sequence ran on that peer (`net_deadline`
 → `io`; native and lupin keep it; present at v0.2.2 too);
-`region_measured.lu` had been swallowing exactly this since ws12,
+`region_measured.lu` had been swallowing exactly this since `e6c3920`,
 `budget_cap.lu` orders its drives so the named refusal is reached
-first and says why (D41).
+first and says why (the deferred rig residue).
 
 Corpus 228 → 233 lane-runs (`budget_cap.lu` and `budget_cap_e2e.lu`
 join (three lane-runs plus `budget_cap.lu`'s `checked-refuses`
 assertion) and `cap_shape.lu` gains its own); membudget 5 → 15
 checks.
 
-## ws13 — 2026-09-02 — the name resolves in time (wsc05 opens)
+## 2026-09-02 — the name resolves in time
 
 The finally-list's last STRONG item ships: `proxy_pass http://name`
 resolves without stalling the loop, and the pin names a release.
@@ -6705,8 +6705,8 @@ resolves without stalling the loop, and the pin names a release.
 Pins advance first, gauntlet green at the trio before a line changed
 (suite counts IDENTICAL: corpus 213/213, differential 3/3, proxy
 8/8, membudget 5/5): wolf → the v0.2.2 TAG (8cda3aa), the bare
-stamp at last, because s132's cap and D68's fault merged BEFORE the
-tag this time; lupin → v0.1.22 (is33: the contained trap is
+stamp at last, because wolf-lang#204's cap and the contained-fault rule merged BEFORE the
+tag this time; lupin → v0.1.22 (the contained trap is
 `fault(alloc-contract)` at the join; the two tags name each other),
 wolf-std held at a62a5d4 (its trunk had not moved). #146 re-probed a
 SIXTH time at the tag: the same ICE at the same site, `WOLF_MIDEND=0`
@@ -6717,7 +6717,7 @@ names). The workflow now grants xtask's own `WOLF_RELEASE` stamp
 when the pinned rev is a tag, and the branch is green on GitHub.
 
 Async upstream DNS. report 11 §2 item 9, the one STRONG item
-wsc03 left unshipped, measured first: with a loopback resolver
+the previous campaign left unshipped, measured first: with a loopback resolver
 holding its answer 800 ms, a static request on a SECOND connection
 waited 805 ms behind a proxied request's name, because the dial
 resolved the name synchronously on the one poll loop's thread, with
@@ -6750,13 +6750,13 @@ the directive so the oracle and lobo prove they parse the same line
 (`lobo_upstream_resolutions_total{result}`, 22 families), the
 `$upstream_addr` log variable names the resolved address.
 
-The cap adoption, built, witnessed, and gated by codegen. s132's
-`region r(cap: n)` and D68's proc-boundary fault are in the pin, and
-ws13 consumed them: a budgeted request's regioned body work runs
+The cap adoption, built, witnessed, and gated by codegen. wolf-lang#204's
+`region r(cap: n)` and the proc-boundary fault are in the pin, and
+this sprint consumed them: a budgeted request's regioned body work runs
 inside a `spawn proc` under `cap: 16 × memory_budget` (the #203
 ledger envelope, and the directive documents the arithmetic), and
 the join maps the reason to 200 / close / 503 `site=region` /
-500; ws12's measured `region_bytes` comes back out of the proc
+500; `e6c3920`'s measured `region_bytes` comes back out of the proc
 through a loopback self-pipe, because a proc's `normal(value)` is
 unreadable at the join and a channel cannot be a proc argument on
 wolfc. Green on the native tier, and the RELEASE tier refuses to
@@ -6768,7 +6768,7 @@ reproducer filed as wolf-lang#219 with a second finding
 diagnostic for every proc spawn, wolf-lang's own conformance files
 included, while `run --checked` runs them). A proc the release tier
 cannot emit is not a proc lobo can ship, so the adoption lives whole
-on branch `ws13-cap` (the flip is a merge the day #219 closes),
+on a branch of its own (the flip is a merge the day #219 closes),
 and trunk carries `tests/serve/cap_shape.lu` (the program a
 budgeted request runs, in one module, on native and lupin) plus
 BUDGET.md's theorem that at this pin the cap cannot fire on any
@@ -6778,18 +6778,18 @@ property the contract asked for stated as an inequality. The
 membudget suite holds its marks unchanged (the trunk
 binary has no proc in it).
 
-#197's Tier-2 shapes, stated. Four, re-read against s132 and
+#197's Tier-2 shapes, stated. Four, re-read against wolf-lang#204 and
 posted upstream: a capture is written on the JOIN side (a killed
 proc runs no writer); the reason class is a stable key (a closed
-set); the record boundary is the proc argument record (s87 copies
+set); the record boundary is the proc argument record (the runtime copies
 it at spawn: record at the proc boundary, replay the proc); and
 what a proc can say back bounds what a capture can carry (a token
 made inside a proc cannot leave it). docs/REPLAY.md has the text.
 
-Corpus 213 → 228 (+13 resolver lane-runs, +2 cap shape). wsc05 opens
-with this sprint; its campaign file sits beside the contract.
+Corpus 213 → 228 (+13 resolver lane-runs, +2 cap shape). A new campaign opens
+with this sprint.
 
-## ws12 — 2026-09-01 — the numbers speak
+## 2026-09-01 — the numbers speak
 
 lobo stops guessing at its own memory and starts reporting it, and
 the counters an operator pages on land in core with no recompile and
@@ -6797,23 +6797,23 @@ no module.
 
 Pins advance first, gauntlet green at the trio before a line changed
 (suite counts IDENTICAL to the old pin, deltas classed): wolf
-e6cf24e (trunk, D57 dev-stamped `0.2.1+dev.e6cf24e`, because the
-number this sprint came for landed in s131 AFTER the v0.2.1 tag),
-lupin v0.1.20 (wsm04's named fallback retires; lobo, wolf-std and
+e6cf24e (trunk, dev-stamped `0.2.1+dev.e6cf24e`, because the
+number this sprint came for landed in wolf-lang#202 AFTER the v0.2.1 tag),
+lupin v0.1.20 (`f3dc03a`'s named fallback retires; lobo, wolf-std and
 the driver's own pairing line name the same interpreter for the first
-time) and wolf-std a62a5d4 for sc31. #146 re-probed at the new
+time) and wolf-std a62a5d4 for the resolver. #146 re-probed at the new
 pin, FIFTH measurement, ICE unchanged, `WOLF_MIDEND=0` stays; #192's
 misleading W1001 is GONE (r04 fixed it). The interface re-record moves
 every header and export-hash with ZERO item motion in eleven modules.
 
 The measured half. `region_bytes(r)` / `live_region_bytes()`
 ([mem.region.account.1/.2]) reach lobo: `serve` reads the ledger
-inside the per-response and per-chunk regions the ws10 audit put
-there, and the entry high-waters it per generation BESIDE ws10's
+inside the per-response and per-chunk regions the `206f5ab` audit put
+there, and the entry high-waters it per generation BESIDE `206f5ab`'s
 metered figure: two numbers answering two questions, published
 together and never subtracted from each other (`mem-rt-hw` and
 `live-region-bytes:` in status text, `mem_rt_high_water` and
-`live_region_bytes` in the JSON; additive, schema stays 1). ws10 could
+`live_region_bytes` in the JSON; additive, schema stays 1). `206f5ab` could
 only argue the streaming path was O(1) in file size from RSS noise;
 the runtime now states it as an EQUALITY: 128 KiB and 256 KiB stream
 to the same high water, pinned in `tests/serve/region_measured.lu`.
@@ -6822,7 +6822,7 @@ charges its region 1,048,560 bytes, 16× the payload, 8× because a
 byte buffer is a `List[int]` and 2× because the ledger is cumulative
 by contract. Not a lobo bug, not absorbed: wolf-lang#203 filed
 with the numbers, and #187 commented because the gap bears on the cap
-half's units. The cap arm itself: s132 had not merged at Act-2 start,
+half's units. The cap arm itself: wolf-lang#204 had not merged at Act-2 start,
 so the contract's named-gate defer was taken: the meter ships
 query-only, and #187 owns the adoption.
 
@@ -6835,15 +6835,15 @@ consequence on a live server: four more distinct URIs add exactly zero
 series. Twenty-one families cover every landed sibling: connections,
 requests by status class, a fixed 5ms..10s duration histogram, the
 proxy leg, TLS handshake failures by reason, generation info as the
-Prometheus info-metric idiom, ws09's dropped lines, ws11's event
-count, and ws10+ws12's two memory high waters. The counters live as
+Prometheus info-metric idiom, `f283537`'s dropped lines, `783dda7`'s event
+count, and `206f5ab`+`e6c3920`'s two memory high waters. The counters live as
 plain ints in the poll loop's own frame, which is the MEASURED
 hot-path answer for a spawn-free server: one mutator needs neither
 shards nor atomics, an increment is one checked add, and the module
 header names the day that stops being true. The endpoint is two
 phase (`serve` recognises the path, `main` renders it) because
 rendering per pass would leak megabytes an hour into #191's root arena
-to answer a scrape a minute. `/status.json` serves ws08's object on
+to answer a scrape a minute. `/status.json` serves `cbf52e7`'s object on
 the same listener, proving its design-once note. The scrape is an
 ORDINARY request: it counts itself one behind, it logs, and under a
 tiny `memory_budget` it 503s (site `admin`, the fifth), which is
@@ -6864,9 +6864,9 @@ Messages byte-identical, `timeout` still 504 (the live
 `https_gateway` case runs that arm), and a future std row now reads as
 a bare name instead of breaking the build.
 
-Corpus 203 → 213. wsc03 closes here; the closeout declares W5.
+Corpus 203 → 213. The campaign closes here, declaring W5.
 
-## ws11 — 2026-09-01 — replay the race
+## 2026-09-01 — replay the race
 
 A scheduling bug becomes an artifact. The rig gains the seeded
 half of lupin's determinism surface (pin HELD at 0.1.19; v0.1.20
@@ -6875,7 +6875,7 @@ runner takes `//! explore: N` (the file's whole schedule space,
 every gauntlet run, green only on agreement WITH a closed frontier;
 an open one is red, tense discipline) and `LOBO_SEED` (every
 lupin-lane run under a bug report's seed, failures printing the
-replay command). The witness pair keeps the ws08 drain-finish
+replay command). The witness pair keeps the `cbf52e7` drain-finish
 hazard alive as a specimen: `drain_finish_race.lu` decides
 retirement by racing the timeout message against the closes in one
 select, FIFO-clean (a laptop never sees it), with 3 distinct outcomes
@@ -6896,15 +6896,15 @@ boundary (values, real time, the membrane; no production
 flight recorder, Tier 2 deferred with the asks filed). Corpus 200 → 203
 (the specimen pair's lupin lanes plus the fixed twin's explore run).
 
-## wsm04 — 2026-08-31 — the doors open inward
+## 2026-08-31 — the doors open inward
 
 Lobo consumes its own library's TLS client. Pins advance to wolf
-b80d239 (D57 dev-stamped; no v0.2.1 tag existed at acquisition), the
+b80d239 (dev-stamped; no v0.2.1 tag existed at acquisition), the
 lupin v0.1.19 tag, and wolf-std 26f0588 (the bump that carries
-sc29's `std.x.tls.client`) with the full gauntlet green at the trio
+`std.x.tls.client`) with the full gauntlet green at the trio
 before a line changed (corpus 195/195; #146 re-probed byte-identical,
 the midend stays off). Then the last two named refusals in the config
-surface retire: `proxy_pass https://` (D21's upstream leg) dials
+surface retire: `proxy_pass https://` (the deferred upstream leg) dials
 through the std client, with trust anchors via `proxy_ssl_trusted_
 certificate` (REQUIRED: lobo has no unverified mode, nginx's
 verify-off default is a named delta), SNI always, chain+hostname+
@@ -6912,7 +6912,7 @@ CertificateVerify before a request byte leaves, TLS failures mapped
 to 502 (504 for a mid-handshake deadline) with the row named in the
 error log; and the differential grows an https case where nginx and
 lobo both proxy a VERIFIED fixture-cert upstream, client legs
-byte-equal (8/8). https `cert_ca` (D25) follows: the ACME client
+byte-equal (8/8). https `cert_ca` (deferred until now) follows: the ACME client
 dials an https directory verified against `cert_ca_root`, the
 harness CA serves its whole RFC 8555 directory through lobo's own
 TLS server half behind the conn seam (`--tls`), and cold issuance +
@@ -6923,7 +6923,7 @@ handshake costs ~3.6s on this rig (native tier, WOLF_MIDEND=0,
 #146's residue), stated where it moves deadlines, asserted nowhere
 tighter. Corpus 195 → 200.
 
-## ws10 — 2026-08-31 — the budget is real
+## 2026-08-31 — the budget is real
 
 Per-vhost memory budgets, enforced: `memory_budget <size>;` refuses a
 request that would blow its budget with a 503-with-a-name (nginx's
@@ -6941,19 +6941,19 @@ and the str half plus the region query/cap are filed as the sprint's
 three upstream asks (wolf-lang#187/#191/#192; #187 owns the gated
 region-cap half). docs/BUDGET.md is the model. Corpus 184 → 195.
 
-## ws09 — 2026-08-30 — logs that parse
+## 2026-08-30 — logs that parse
 
 `log_format`, `access_log` and `error_log` carry: the escape rules
 probed byte-for-byte against the oracle, and the access-log
 differential (identical directives, identical adversarial requests on
 both servers) reads 4/4 identical modulo timestamps. `format=json` is
 the typed door: RFC 8259-validated lines, numbers as numbers, the
-ws08 drain vocabulary decoded. Sinks are bounded and drop-and-report
+`cbf52e7` drain vocabulary decoded. Sinks are bounded and drop-and-report
 in the spawn-free loop; logrotate's reopen cycle works end to end. Three
 new lints (L005 inert level, L006 native doors, L007 what a text
 format loses). Corpus 166 → 184.
 
-## ws06 — 2026-08-30 — certificates without the dance
+## 2026-08-30 — certificates without the dance
 
 Built-in ACME: RFC 8555 HTTP-01 end to end, hot-swap issuance with no
 reload, a renewal daemon, and `lobo cert status`. The certbot dance
@@ -6962,12 +6962,12 @@ a `cert auto` block. The fixture CA is a pebble-class RFC 8555 server
 written in wolf, verifying account JWS on every POST with real
 dial-backs; it caught two client bugs a vendored oracle would have
 accepted. Deltas recorded: Ed25519 not ES256 (the frozen jose seam),
-loopback-plain `cert_ca` only until a std TLS client exists (D25),
-key files at umask not 0600 (D26). Corpus 158 → 166.
+loopback-plain `cert_ca` only until a std TLS client exists (deferred),
+key files at umask not 0600 (deferred). Corpus 158 → 166.
 
-## wsm03 — 2026-08-29 — the name lands
+## 2026-08-29 — the name lands
 
-Lobo (D64): the code stops spelling wws over 86 files, in the
+Lobo: the code stops spelling wws over 86 files, in the
 binary's own voice (banner, diagnostics, `Server: lobo/0.1.0`,
 LOBO-L lint codes), with zero seam motion. Pins advance to wolf
 addcd7f + the lupin 0.1.16 tag, and the first macOS three-lane
@@ -6976,17 +6976,17 @@ rig-side deltas fixed on the way (the TLS oracle refuses LibreSSL by
 name; the signal gate widens so a real SIGHUP drives the drain
 off-linux). wolf-lang#146 re-probed unhealed; the midend stays off.
 
-## wsm02 — 2026-08-27 — the pin pays back
+## 2026-08-27 — the pin pays back
 
-Pins to wolf 53f6191 + lupin is24, zero source breakage. TLS session
+Pins to wolf 53f6191 + lupin at its matching pin, zero source breakage. TLS session
 keys now come from `os_random`, the OS CSPRNG, which traps instead of
 degrading (#143 retires), with the interim HKDF derivation
 deleted and an entropy probe at TLS bind. The three W0305 sentinel
-dodges revert to the natural arm re-raise (is24's #44 fix). The
+dodges revert to the natural arm re-raise (the #44 fix). The
 midend flip-back was attempted and refused: a #142-class survivor
 found, filed as wolf-lang#146, `WOLF_MIDEND=0` stays.
 
-## ws07 — 2026-08-27 — the dry-run that means something
+## 2026-08-27 — the dry-run that means something
 
 `-t --request` predicts the routing decision with a why-it-lost
 trace: the real matcher grows a trace parameter (never a second
@@ -6997,50 +6997,50 @@ against the live server: the predicted static path's bytes are the
 live body, and the backend records the predicted proxy
 target. Text stanzas or schema-1 JSON.
 
-## ws05 — 2026-08-27 — TLS integrates
+## 2026-08-27 — TLS integrates
 
 `listen … ssl` serves HTTPS over wolf's own TLS 1.3 stack (the
 wolf-std handshake, record layer and certificate rungs), OpenSSL
 interop 8/8, SNI selection, and the certbot renewal-reload cycle
 carries.
 
-## wsm01 — 2026-08-27 — the pin catches up
+## 2026-08-27 — the pin catches up
 
 Pins to wolf 64a38f3 + lupin b682bcf: a real SIGHUP drives the drain
 (the signal surface landed upstream), and binary files serve over
 byte paths.
 
-## ws08 — 2026-08-27 — the drain you can watch
+## 2026-08-27 — the drain you can watch
 
 Reload's connection draining becomes observable: per-generation live
 counters on the status surface, the drain witnessed in tests, and the
 serve loop reshaped into the multiplexer poll loop the later sprints
 build on.
 
-## ws04 — 2026-08-27 — the shell
+## 2026-08-27 — the shell
 
 CLI and exit-code parity with nginx (`-t`, `-T`, `-s`, the signal
 set), and control-channel reload with connection draining. The
-serving campaign (wsc01) closes.
+serving campaign closes.
 
-## ws03 — 2026-08-27 — it proxies
+## 2026-08-27 — it proxies
 
 Upstream pools, `proxy_pass`, hop-by-hop header discipline; the
 two-sided differential runs 7/7 byte-equal to nginx.
 
-## ws02 — 2026-08-26 — it serves
+## 2026-08-26 — it serves
 
 HTTP/1.1 static serving over an RFC 9112 MUST-checklist parser, the
 historical-CVE corpus v0 held to refuse-or-trap-clean, byte-equal to
 nginx on the differential. W1 declared.
 
-## ws01 — 2026-08-26 — the config carries
+## 2026-08-26 — the config carries
 
 The nginx config surface: 76 oracle probes, 87 directive table rows,
 three lints firing at load, and `-T` that knows which file set every
-directive. The scaffolding campaign (wsc00) closes.
+directive. The scaffolding campaign closes.
 
-## ws00 — 2026-08-26 — the repo and the harness
+## 2026-08-26 — the repo and the harness
 
 Pins (wolf 87405ac / lupin e2dbd40, the `.wolf-bin` ritual), the
 loopback HTTP rig written in wolf, the pinned-nginx differential with

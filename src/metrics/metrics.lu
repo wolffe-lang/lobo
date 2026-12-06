@@ -1,6 +1,6 @@
 //! member: true
 //! metrics — the counter registry and the Prometheus text exposition
-//! (ws12). PURE: no io, no fs, no net, no clock. The module owns three
+//!. PURE: no io, no fs, no net, no clock. The module owns three
 //! things and nothing else:
 //!   1. the REGISTRY — every metric lobo can ever emit, declared once
 //!      here with its name, type and help text. Nothing outside this
@@ -26,7 +26,7 @@
 //! other thread can observe. An increment is `n = n + 1` on a local:
 //! zero allocation, zero synchronisation, and checked arithmetic — a
 //! counter that would overflow traps loudly rather than wrapping. The
-//! day lobo grows a second serving task (the D24 stepper work) that
+//! day lobo grows a second serving task (the stepper work) that
 //! sentence stops being true, and THIS COMMENT is the place the next
 //! sprint must come back to; the exposition side does not change, only
 //! how the entry reaches the numbers.
@@ -34,7 +34,7 @@
 //! it allocates like any other response body and is charged to the
 //! request's region like any other response body. The scrape is an
 //! ordinary request: it appears in its own counters and in the access
-//! log, and it is subject to the ws10 budget (a scrape 503ing under a
+//! log, and it is subject to the `206f5ab` budget (a scrape 503ing under a
 //! tiny budget is CORRECT).
 //! File-header note (F-0016): comments never sit directly above a
 //! dotted call in this repo; `wolf fmt` splits the call at the dot.
@@ -72,7 +72,7 @@ pub struct Spec {
 pub fn registry() -> List[Spec] {
     var r = List[Spec]()
 
-    // --- identity and configuration (ws04/ws08) ---
+    // --- identity and configuration ---
     (mut r).push(Spec {
         name: "lobo_build_info",
         kind: "gauge",
@@ -98,7 +98,7 @@ pub fn registry() -> List[Spec] {
         help: "Live configuration generations by state (current or draining).",
     })
 
-    // --- connections and the drain (ws02/ws08) ---
+    // --- connections and the drain ---
     (mut r).push(Spec {
         name: "lobo_connections_accepted_total",
         kind: "counter",
@@ -148,7 +148,7 @@ pub fn registry() -> List[Spec] {
         help: "Configuration generations that finished draining (or were aborted out) and left the table since start.",
     })
 
-    // --- requests (ws02/ws09) ---
+    // --- requests ---
     (mut r).push(Spec {
         name: "lobo_requests_total",
         kind: "counter",
@@ -174,7 +174,7 @@ pub fn registry() -> List[Spec] {
         help: "Response body bytes written.",
     })
 
-    // --- the proxy leg (ws03) ---
+    // --- the proxy leg ---
     (mut r).push(Spec {
         name: "lobo_upstream_requests_total",
         kind: "counter",
@@ -188,7 +188,7 @@ pub fn registry() -> List[Spec] {
         help: "Upstream leg time in seconds, over the same 5ms..10s ladder as the client-facing histogram.",
     })
 
-    // --- TLS (ws05/ws06) ---
+    // --- TLS ---
     (mut r).push(Spec {
         name: "lobo_tls_handshakes_total",
         kind: "counter",
@@ -202,7 +202,7 @@ pub fn registry() -> List[Spec] {
         help: "TLS handshakes lobo refused or lost, by reason (refused, timeout, io).",
     })
 
-    // --- the budget, metered and measured (ws10 + ws12) ---
+    // --- the budget, metered and measured ---
     (mut r).push(Spec {
         name: "lobo_budget_refusals_total",
         kind: "counter",
@@ -228,7 +228,7 @@ pub fn registry() -> List[Spec] {
         help: "Process-wide bytes the runtime holds for live regions at scrape time. NOT an RSS proxy: the process-root arena, where every string materialization still lands, is not counted.",
     })
 
-    // --- the resolver (ws13) ---
+    // --- the resolver ---
     (mut r).push(Spec {
         name: "lobo_upstream_resolutions_total",
         kind: "counter",
@@ -236,7 +236,7 @@ pub fn registry() -> List[Spec] {
         help: "Upstream names the resolver settled, by result (ok, failed). The failure reason is in the upstream-resolve-failed log event, not a label.",
     })
 
-    // --- logging and the event stream (ws09/ws11) ---
+    // --- logging and the event stream ---
     (mut r).push(Spec {
         name: "lobo_log_lines_dropped_total",
         kind: "counter",
@@ -249,7 +249,7 @@ pub fn registry() -> List[Spec] {
         labels: "",
         help: "Vocabulary events emitted — the highest seq stamped. A log stream whose top seq matches this has no trailing hole.",
     })
-    // --- many hands (ws16) ---
+    // --- many hands ---
     (mut r).push(Spec {
         name: "lobo_worker_id",
         kind: "gauge",
@@ -350,7 +350,7 @@ pub fn metrics_path() -> str {
 
 /// The status-object path beside it: the SAME schema-1 object `lobo
 /// status --format json` serves over the control channel, on the HTTP
-/// listener (ws08's design-once note, which ws12 proves — one data
+/// listener (`cbf52e7`'s design-once note, which `e6c3920` proves — one data
 /// shape, two transports, one builder set in `shell`). It lives here
 /// rather than in `shell` because it is a property of the ADMIN
 /// ENDPOINT, which is this module's surface; `shell` still owns the
@@ -505,7 +505,7 @@ pub fn hist_new() -> Hist {
 /// NEGATIVE observation is a caller bug and traps. Total otherwise.
 pub fn hist_observe(mut h: Hist, ms: int) {
     assert(ms >= 0, "metrics: negative duration observed ({ms}ms)")
-    // ws28: the bound of bucket `i` is read by index, not off a list
+    // The bound of bucket `i` is read by index, not off a list
     // built per observation — `buckets_ms()` was an eleven-element
     // list (a header and two buffer growths in the arena, never
     // freed) on every served request
@@ -663,7 +663,7 @@ pub fn docs_markdown() -> str {
     out = "{out}| path | content type | body |\n"
     out = "{out}|------|--------------|------|\n"
     out = "{out}| `{metrics_path()}` | `{content_type()}` | the exposition above |\n"
-    out = "{out}| `{status_path()}` | `application/json` | the SAME schema-1 object `lobo status --format json` serves over the control channel (ws08 designed it once; ws12 serves it twice) |\n\n"
+    out = "{out}| `{status_path()}` | `application/json` | the SAME schema-1 object `lobo status --format json` serves over the control channel (`cbf52e7` designed it once; `e6c3920` serves it twice) |\n\n"
     out = "{out}**The v0 access posture, plainly.** There is no authentication\n"
     out = "{out}on the endpoint beyond WHERE IT IS BOUND. The exposition names\n"
     out = "{out}your generations, your upstream error rates and your memory\n"
@@ -671,7 +671,7 @@ pub fn docs_markdown() -> str {
     out = "{out}`LOBO-L011` says so at load time when it is not, as a warning\n"
     out = "{out}rather than a refusal — a private-network bind is a legitimate\n"
     out = "{out}posture lobo cannot tell from a public one by reading an\n"
-    out = "{out}address. Authentication is ws14's; this line is the whole of\n"
+    out = "{out}address. Authentication is `c2b9655`'s; this line is the whole of\n"
     out = "{out}v0's story and it is deliberately short.\n\n"
     out = "{out}**Named limits at this pin**, so nobody has to discover them:\n\n"
     out = "{out}* the endpoint's own admin `listen` — the recommended shape —\n"

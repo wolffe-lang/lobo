@@ -1,13 +1,13 @@
 #!/bin/sh
-# lobo-user — the PRIVILEGE DROP witness (ws67, lobo#96). nginx's
+# lobo-user — the PRIVILEGE DROP witness (lobo#96). nginx's
 # master, started as root, keeps root and runs its workers as the
 # `user` directive's user and group, supplementary groups too; lobo
-# does the same since ws67 (std.process.set_ids, wolf 0.2.30+). The
+# does the same since lobo#98 (std.process.set_ids, wolf 0.2.30+). The
 # measurement needs ROOT, and root is taken only inside a throwaway
 # container, never on a host: this tool runs itself again (`--inside`)
 # as root in a container of a stock ubuntu:24.04 image with no network
 # but its own loopback, the lobo binary mounted read-only, and checks
-# what the pinned nginx was measured to do (notes/ws67-contract.md §2):
+# what the pinned nginx was measured to do (lobo#98):
 #   1. `user lw lwx;` (one process configured): a master that reads
 #      `Uid: 0 0 0 0` and ONE hand that reads `Uid: 1500 ×4`,
 #      `Gid: 1600 ×4`, `Groups: 1600`; port 80, bound by the master,
@@ -22,14 +22,14 @@
 #   5. not root (the same `user` line, run as lw): `-t` exits 0 with
 #      nginx's `[warn] … makes sense only if the master process runs
 #      with super-user privileges, ignored …`;
-#   6. root with NO `user` line (ws68, the `user` default, ruled at
-#      audit "match nginx"; ws67 kept one root process, a named delta):
+#   6. root with NO `user` line (lobo#103, the `user` default, ruled at
+#      audit "match nginx"; lobo#98 kept one root process, a named delta):
 #      nginx's default `user nobody nobody` — a master that keeps root
 #      and ONE hand with the ids the pinned nginx's worker takes IN THIS
 #      CONTAINER (the account named nobody; the group named nobody, else
 #      nogroup — the group is the nginx build's: arch's asks for nobody,
 #      ubuntu's for nogroup; that gid and every group listing nobody:
-#      notes/ws68-contract.md §3), a root-only file 403, and no line
+#      lobo#103), a root-only file 403, and no line
 #      about it (nginx prints none);
 #   7. …with no account named nobody: nginx refuses to start
 #      (`[emerg] getpwnam("nobody") failed`, where the name service has
@@ -44,7 +44,7 @@
 # the rule above, applied to the container's account files, is the
 # record, and the log says so.
 # Through 0.1.4 rows 1–4 were red: root with `user` refused to start
-# ("lobo cannot drop privileges at this pin"); through ws67 rows 6–8
+# ("lobo cannot drop privileges at this pin"); through lobo#98 rows 6–8
 # were red: root with no `user` line kept one root process.
 #
 # Where it runs: linux with podman or docker (LOBO_USER_ENGINE picks
@@ -122,7 +122,7 @@ if [ "${1:-}" = "--inside" ]; then
         wait "$MP" 2> /dev/null
     }
     owner() { stat -c '%U:%G' "$1" 2> /dev/null || echo none; }
-    # nginx's default, as measured (ws68): the lines a worker reads, or
+    # nginx's default, as measured: the lines a worker reads, or
     # "unresolved" where nginx refuses to start
     rule_ids() {
         u=$(awk -F: '$1 == "nobody" { print $3; exit }' /etc/passwd)
@@ -178,7 +178,7 @@ if [ "${1:-}" = "--inside" ]; then
             "root, no user line")
                 [ "$(ids "$MP")" = "Uid: 0 0 0 0|Gid: 0 0 0 0|Groups: 0|" ] && [ "$NH" = 1 ]
                 check "$1: a master that keeps root and ONE hand ($NH), nginx's shape" $?
-                check "$1: a file only root may read is 403 (through ws67: 200)" "$([ "$(status_of /secret.txt)" = 403 ] && echo 0 || echo 1)"
+                check "$1: a file only root may read is 403 (earlier: 200)" "$([ "$(status_of /secret.txt)" = 403 ] && echo 0 || echo 1)"
                 sleep 0.3
                 check "$1: the logs are nobody's ($(owner "$D/logs/access.log") $(owner "$D/logs/error.log"))" \
                     "$([ "$(stat -c %u "$D/logs/access.log" 2> /dev/null)" = "$(echo "$want" | awk '{print $2}')" ] && echo 0 || echo 1)"
@@ -243,7 +243,7 @@ if [ "${1:-}" = "--inside" ]; then
         wait "$MP" 2> /dev/null
     fi
 
-    # 3. two hands; ws74 (#101): a root-readable configuration can
+    # 3. two hands; lobo#116 (#101): a root-readable configuration can
     # validate in the master and fail in every dropped hand. The reply
     # must not claim completion, and the control CLI must exit nonzero.
     workers_at() { # workers_at <generation> <count>
@@ -310,7 +310,7 @@ if [ "${1:-}" = "--inside" ]; then
     check "not root: -t exits 0 ($rc) with nginx's [warn]" \
         "$([ "$rc" = 0 ] && grep -q '\[warn\] the "user" directive makes sense only if the master process runs with super-user privileges, ignored in' "$D/t.out" && echo 0 || echo 1)"
 
-    # 6, 8. root, NO user line — nginx's default (ws68); 7 below
+    # 6, 8. root, NO user line — nginx's default; 7 below
     default_row "root, no user line" stock "worker_processes 1;"
 
     # 7. no account named nobody: nginx refuses; lobo keeps root, said once
@@ -391,7 +391,7 @@ if [ ! -x "$LOBO" ]; then
 fi
 img=${LOBO_USER_IMAGE:-docker.io/library/ubuntu:24.04}
 echo "lobo-user: $eng, $img, $LOBO ($(sha256sum "$LOBO" | cut -c1-16)…)"
-# ws68: the pinned oracle beside it, for rows 6–9 (absent: the rule)
+# The pinned oracle beside it, for rows 6–9 (absent: the rule)
 NG="$(pwd)/tests/differential/bin/nginx"
 if [ -x "$NG" ]; then
     set -- -v "$NG:/oracle:ro"

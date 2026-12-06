@@ -1,4 +1,4 @@
-# The budget is real (ws10)
+# The budget is real
 
 nginx's answer to memory pressure is the OOM killer: the request that
 blew the process's memory is answered by the kernel, with a SIGKILL,
@@ -11,12 +11,12 @@ waits on upstream.
 ## The model: regions are the substrate
 
 Wolf's memory is region-owned: allocations live in arenas that die
-wholesale, and the ws02 design put each request's and each connection's
+wholesale, and the `003f3cc` design put each request's and each connection's
 working set in the serving tree's own frames. The budget's premise is
 that per-request memory is *attributable*: you can only refuse a
 request for its memory if its memory is its own.
 
-ws10's structure audit (target 1) tested that premise and found it
+`206f5ab`'s structure audit (target 1) tested that premise and found it
 half-true at the current pin:
 
 - Response bodies (the largest per-request allocation) now live in
@@ -25,7 +25,7 @@ half-true at the current pin:
   process ROOT region for the process's whole life
   (`[mem.region.create.3]`: the ambient region is the caller's, and
   nothing up the serve tree had scoped one; lobo had ZERO `region`
-  blocks before ws10).
+  blocks before `206f5ab`).
   Measured: ~290 KB retained per request before, ~24-26 KB after; a
   16 KiB-body drive now costs the same memory as a 16-byte-body
   drive (the `tools/lobo-membudget` differential witness, a gauntlet
@@ -37,7 +37,7 @@ half-true at the current pin:
   wolf-lang#191. Until that pin lands, a long-running lobo retains
   each request's string work; the audit witness names the gap
   on every run and flips to a hard O(1) gate at the fix's pin bump.
-- ws56 (2026-10-10) corrects the bullet above: wolf-lang#191 closed
+- lobo#70 (2026-10-10) corrects the bullet above: wolf-lang#191 closed
   on 2026-09-13 and the flip was never made, because the fix lets a
   string join a region and lobo's serving path scopes none around a
   pass or a request. Counted at the 0.2.26 pin and on wolf-lang trunk
@@ -45,9 +45,9 @@ half-true at the current pin:
   4.3 KB a 250 ms idle pass (816 MB after 400,000 requests; about
   1.5 GB a day idle), against none for the oracle. The retention is
   lobo's to scope and is filed as lobo#66 with the parity numbers
-  that follow from it (docs/PROFILE.md, ws56's addendum); the audit's
+  that follow from it (docs/PROFILE.md, lobo#70's addendum); the audit's
   named skip still prints wolf-lang#191 until that lane flips it.
-- ws57 (2026-10-10, lobo#66) scopes them, and the skip is a gate. The
+- lobo#71 (2026-10-10, lobo#66) scopes them, and the skip is a gate. The
   serving loop runs each pass in `region pass` and each connection
   step in `copy region step` (`src/main.lu`), so a request's strings,
   its parse and its response head die with the step and a pass's
@@ -89,14 +89,14 @@ half-true at the current pin:
 
 ### The audit method (a deliverable)
 
-ws12 update: the audit no longer has to observe from outside.
-wolf-lang s131 landed `region_bytes(r)` and `live_region_bytes()`
+`e6c3920` update: the audit no longer has to observe from outside.
+wolf-lang#202 landed `region_bytes(r)` and `live_region_bytes()`
 ([mem.region.account.1/.2]) at pin `0.2.1+dev.e6cf24e`, and lobo reads
 them, so the numbers below stopped being estimates. What follows is kept
 in full because it is still the *shape* of the audit, and because the
 `ps(1)` witness still guards the half the ledger cannot see (the
-process root, where at ws10 all string work landed and where since
-ws57 nothing a request or a pass allocates does). The OUTSIDE
+process root, where at `206f5ab` all string work landed and where since
+lobo#71 nothing a request or a pass allocates does). The OUTSIDE
 method:
 
 1. `tests/rig/memdrive.lu` drives N keepalive requests over one
@@ -107,8 +107,8 @@ method:
    16 KiB), and asserts the difference is allocator noise, not bodies;
 3. a per-request retention ratchet (< 64 KB/req under a padded-head
    shape) caught lobo-side structural regressions while the string
-   half was open; since ws57 the three flat-memory rows below it are
-   the gate and the ratchet reads 0. Since ws58 (the file memo,
+   half was open; since lobo#71 the three flat-memory rows below it are
+   the gate and the ratchet reads 0. Since lobo#73 (the file memo,
    lobo#67) the big body is 48 KiB, over the memo's 32 KiB bound, so
    the differential still measures the per-response region and never
    a kept file.
@@ -119,15 +119,15 @@ loop holds 84 MB (regions work, cross-call included, despite a
 misleading W1001, filed as wolf-lang#192); the same loop over str
 interpolation holds 666 MB with or without the region (wolf-lang#191,
 fixed at 0.2.14: a built string joins the region it is built in).
-#192 healed at the ws12 pin: r04 fixed both halves (W1001 gains its
+#192 healed at the `e6c3920` pin: r04 fixed both halves (W1001 gains its
 call test, E1010 reads through the error row), so the misleading
-diagnostic that made the ws10 probe hard to read is gone.
+diagnostic that made the `206f5ab` probe hard to read is gone.
 
-## The measured numbers (ws12)
+## The measured numbers
 
 `serve` now reads `region_bytes` inside the per-response and per-chunk
-regions the ws10 audit put there, and carries the reading out as
-`ReqOut.mem_rt`. The entry high-waters it per generation beside ws10's
+regions the `206f5ab` audit put there, and carries the reading out as
+`ReqOut.mem_rt`. The entry high-waters it per generation beside `206f5ab`'s
 metered figure. Both are published: `mem-rt-hw` in `lobo status`,
 `mem_rt_high_water` in the JSON, `lobo_request_region_bytes_high_water`
 at `/metrics`, and the process-wide `live_region_bytes()` as
@@ -135,7 +135,7 @@ at `/metrics`, and the process-wide `live_region_bytes()` as
 
 Two numbers, two questions, never subtracted from each other:
 
-| | `mem-hw` (ws10) | `mem-rt-hw` (ws12) |
+| | `mem-hw` | `mem-rt-hw` |
 |---|---|---|
 | what it counts | bytes lobo DECIDED to admit | bytes the RUNTIME charged the response region |
 | who computes it | lobo's admission meter | the region ledger, `[mem.region.account.1]` |
@@ -156,7 +156,7 @@ these are the raw readings behind it):
 | a 256 KiB file, streamed | 65,536 (one chunk) | 1,048,560 — *the same number* |
 
 Read the last two rows first: doubling the file does not move the
-number. That is the O(1)-in-file-size claim ws10 could only argue
+number. That is the O(1)-in-file-size claim `206f5ab` could only argue
 from RSS noise, now stated by the runtime as an equality, and it is the
 property that makes a long-running lobo's body memory bounded. The
 per-chunk region works as designed.
@@ -185,9 +185,9 @@ by 16x.
 
 `live_region_bytes()` is the process-wide companion, with its own
 caveat from the clause: it is not an RSS proxy. The
-process-root arena is never counted (through ws56 every string a
+process-root arena is never counted (through lobo#70 every string a
 request built landed there, for want of a region around the request;
-since ws57 only what the loop keeps does). On an idle lobo it reads 0,
+since lobo#71 only what the loop keeps does). On an idle lobo it reads 0,
 because every response region has died; that is `[mem.region.account.2]`
 working, not a broken gauge.
 
@@ -209,7 +209,7 @@ Two different instruments:
 |---|---|---|
 | `client_max_body_size <size>` | http, server, location† | request body cap → 413. `0` = unlimited (nginx's rule). Default 1m. |
 | `large_client_header_buffers <n> <size>` | http, server | `<size>` bounds the request line (→ 414) and each header line (→ 400 "Request Header Or Cookie Too Large"); `n × size` bounds the whole header block (→ 400, same body). Default 4 8k. |
-| `client_header_buffer_size <size>` | http, server | parse-clean, `planned(ws15)`: a read-buffer *tuning* knob, not a fence — the hard bounds above are what lobo enforces; ws15 (perf) decides whether the small-buffer fast path earns its place. |
+| `client_header_buffer_size <size>` | http, server | parse-clean, `planned`: a read-buffer *tuning* knob, not a fence — the hard bounds above are what lobo enforces; `e1c9d31` (perf) decides whether the small-buffer fast path earns its place. |
 
 † location-level `client_max_body_size` parses and is NAMED inert at
 v0 (lint LOBO-L009): limits resolve at http/server level while server
@@ -252,8 +252,8 @@ site:
 
 | site | when it checks | over → | notes |
 |---|---|---|---|
-| `admin` | on the ws12 `/metrics` and `/status.json` endpoint, before the rendered body is written | 503, close | the fifth site, appended (the frozen field keeps its key; the VALUE set widens). The exposition is a response body lobo materializes, so it is charged like one — a scrape that sheds under a tiny budget is CORRECT, and a rig case |
-| `region` | ws14 (built at ws13): at the runtime's own region cap — `16 × pow2ceil(budget)` ledger units, ws15's D40 envelope — inside the body proc: the read for a small file, the first chunk for a streamed one | 503, close (small path); close (stream path — the head is on the wire) | the sixth site: the RUNTIME refused, not the meter ([mem.region.cap.3], D68: the breach is contained at the proc boundary and reaches the join as `fault(alloc-contract)`). `would` reports `budget+1` (a killed proc's charge is unobservable at the join) and the event gains a trailing `cap=<ledger units>` field. **Not reachable from a config since D40** — the envelope follows the growth law, so no body the meter admits can cross the cap (the theorem below, asserted over the whole admissible shape space). It is the backstop for a runtime charge the meter does not model, and its witness is the join driven directly in `tests/serve/budget_cap.lu` |
+| `admin` | on the `e6c3920` `/metrics` and `/status.json` endpoint, before the rendered body is written | 503, close | the fifth site, appended (the frozen field keeps its key; the VALUE set widens). The exposition is a response body lobo materializes, so it is charged like one — a scrape that sheds under a tiny budget is CORRECT, and a rig case |
+| `region` | `c2b9655`: at the runtime's own region cap — `16 × pow2ceil(budget)` ledger units, `e1c9d31`'s envelope — inside the body proc: the read for a small file, the first chunk for a streamed one | 503, close (small path); close (stream path — the head is on the wire) | the sixth site: the RUNTIME refused, not the meter ([mem.region.cap.3]: the breach is contained at the proc boundary and reaches the join as `fault(alloc-contract)`). `would` reports `budget+1` (a killed proc's charge is unobservable at the join) and the event gains a trailing `cap=<ledger units>` field. **Not reachable from a config since the envelope** — the envelope follows the growth law, so no body the meter admits can cross the cap (the theorem below, asserted over the whole admissible shape space). It is the backstop for a runtime charge the meter does not model, and its witness is the join driven directly in `tests/serve/budget_cap.lu` |
 | `head` | after the head is framed and parses clean | 503, close | fences (414/400) precede it; the head was necessarily read to be measured — the fence bounds that over-admission at `n × size` |
 | `body` | BEFORE reading a declared (Content-Length) body | 503, half-close drain, close | the budget's strongest moment: refused pre-admission, zero body bytes read; `would` = head + declared length |
 | `body-chunked` | while chunks accumulate | 503, half-close drain, close | fence (413) checked against the same running total first; `would` reports `budget+1` — the crossing point (an unread chunked body's true total is unknowable). On the serving loop a `proxy_pass` route's body that had not all come with its head is read by its exchange (lobo#142), under the same check against the same total; the exchange's account carries the site and the loop writes the event |
@@ -270,53 +270,53 @@ O(request) (per the contract's site enumeration).
 Proxy: the request body is charged at the `body` site before the
 upstream leg runs; the upstream *response* buffering is unmetered at
 this pin, a named residue that rides the proxy-buffering sprint
-(`proxy_buffering` is still `planned(ws03)`).
+(`proxy_buffering` is still `planned`).
 
 TLS: budgets enforce on TLS connections identically (the checks
 live in the shared lifecycle), and since lobo#142 a refusal is
 reported as on plaintext: a TLS connection is a row of the step loop,
 with its access record, its counters and its events.
 
-### Which half is structural today — BOTH (ws14 edition)
+### Which half is structural today — BOTH (`c2b9655` edition)
 
-The meter admits; the runtime enforces. s132 shipped `region
-r(cap: n)` ([mem.region.cap.1-3]) and D68 ruled a breach inside a
-proc contained at the proc boundary, reaching the join as
-`fault(alloc-contract)`. ws13 consumed them: a budgeted request's
+The meter admits; the runtime enforces. wolf-lang#204 shipped `region
+r(cap: n)` ([mem.region.cap.1-3]) and a breach inside a
+proc is contained at the proc boundary, reaching the join as
+`fault(alloc-contract)`. lobo consumed them: a budgeted request's
 regioned body work runs inside a `spawn proc` (`src/budget`, the
 first proc in lobo's request path) under `cap: ledger_cap(memory_budget)`,
 and the join maps the reason: normal → the response went out, error
 → the socket broke, `fault(alloc-contract)` → 503 with a name,
 `site=region`, any other fault → 500 (a trap contained, where
-before it was the process). The measured `region_bytes` reading ws12
+before it was the process). The measured `region_bytes` reading `e6c3920`
 publishes comes back out of the proc through a loopback self-pipe
 the entry opens once, because a proc's `normal(value)` is unreadable
 at the join and a channel cannot be a proc argument on wolfc
-(wolf-lang#219 records the gap; D38 in the ledger).
+(wolf-lang#219 records the gap).
 
-ws13 built it and the release tier refused to emit it: a `spawn
+It was built and the release tier refused to emit it: a `spawn
 proc` whose spawner lives in any module but the entry landed its
 entry shim outside its object (`func.addr of
 @budget.run_small.task0.entry outside this object's subset`, the
-#136 shape for a PROC). Filed as wolf-lang#219; s134 fixed it
+#136 shape for a PROC). Filed as wolf-lang#219; wolf-lang#221 fixed it
 (the LLVM emitter now declares an out-of-subset `func.addr` referee
 by its mangled symbol and lets the linker resolve it, under every
 partition, `WOLF_MIDEND=0` included, which is the mode lobo's
 gauntlet built in while #146 was open), and the adoption merged at
-the 5f99b9f pin (ws14). The proof is the gauntlet's own
+the 5f99b9f pin. The proof is the gauntlet's own
 release step: `wolf build --release src/main.lu` links
 `src/budget`'s proc, and every release-binary witness (`lobo-
 membudget`, `lobo-signal`, `lobo-resolver`, the differentials) runs
-that binary. Since ws52 (wolf 0.2.24) that step runs wolf's mid-end
-and whole-program phase; from ws14 to ws51 it passed `WOLF_MIDEND=0`.
+that binary. Since lobo#60 (wolf 0.2.24) that step runs wolf's mid-end
+and whole-program phase; from `c2b9655` to lobo#59 it passed `WOLF_MIDEND=0`.
 
 Per lane:
 
 | lane | the cap adoption | how it is known |
 |---|---|---|
 | native (debug tier) | runs | `tests/serve/budget_cap.lu` (the four relations, the join driven directly), `budget_cap_e2e.lu` (the real server, 200 through the proc, `mem-rt-hw` back through the pipe), `cap_shape.lu` |
-| release (the mid-end on since ws52; `WOLF_MIDEND=0` before) | runs — #219's fix | the gauntlet's tiers step builds it; `tools/lobo-membudget`'s cap rounds drive the whole budgeted path through a real socket against `target/lobo-release` — since ws15 that includes D40's closure measurement (the ws14 breach serving 200, the meter's 503 beside it) |
-| checked — `wolf conform-run --checked` (the s23 UB machine, the corpus runner's lane) | **refuses, by name**: `unsupported` at `mem`, `x-unsupported-construct: "structured concurrency in checked execution (C1 deferred)"` — the machine runs no `spawn`/scope/`select` at all; a proc is refused where every spawn is (the C1 sprint, not a fix) | `//! checked-refuses:` on `budget_cap.lu` and `cap_shape.lu` — the runner ASSERTS the named record, never skips the lane (at v0.2.2 the record was empty: #219's second observation, fixed by s134). Every witness that fires a refusal BEFORE the proc keeps its checked lane (`budget_refusals.lu`, `budget_e2e.lu`, `region_measured.lu`) |
+| release (the mid-end on since lobo#60; `WOLF_MIDEND=0` before) | runs — #219's fix | the gauntlet's tiers step builds it; `tools/lobo-membudget`'s cap rounds drive the whole budgeted path through a real socket against `target/lobo-release` — since `e1c9d31` that includes the envelope's closure measurement (the `c2b9655` breach serving 200, the meter's 503 beside it) |
+| checked — `wolf conform-run --checked` (the UB machine, the corpus runner's lane) | **refuses, by name**: `unsupported` at `mem`, `x-unsupported-construct: "structured concurrency in checked execution (C1 deferred)"` — the machine runs no `spawn`/scope/`select` at all; a proc is refused where every spawn is (the C1 sprint, not a fix) | `//! checked-refuses:` on `budget_cap.lu` and `cap_shape.lu` — the runner ASSERTS the named record, never skips the lane (at v0.2.2 the record was empty: #219's second observation, fixed by wolf-lang#221). Every witness that fires a refusal BEFORE the proc keeps its checked lane (`budget_refusals.lu`, `budget_e2e.lu`, `region_measured.lu`) |
 | checked — `wolf run --checked` | runs (it is the NATIVE build under the checked profile, a different machine) | not a corpus lane; stated so nobody bisects it again |
 | lupin | runs the shape (`cap_shape.lu`); the serve suite cannot run there (lupin has no fs) | the corpus lane |
 
@@ -331,15 +331,15 @@ own units, cumulative and high-water. Two factors set it:
   the ledger keeps every abandoned buffer, so a body's charge is set
   by the smallest power of two at or above it, not by the body.
 
-So `ledger_cap(budget) = 16 × pow2ceil(budget)`, which is D40 (ws15).
-ws13 wrote `budget × 16` from a single measurement; ws14 measured the whole
+So `ledger_cap(budget) = 16 × pow2ceil(budget)`: the cap envelope.
+The first version wrote `budget × 16` from a single measurement; `c2b9655` measured the whole
 curve, found the flat envelope false, and routed the decision; this is
 its resolution. The spec's own advice is to derive caps from measured
 readings rather than payload constants, and lobo publishes the reading
 (`mem-rt-hw`) the arithmetic is checked against; when #203 changes the
 growth law the exponent changes with the pin, in one place.
 
-The growth law (ws14's measurement, unchanged). Measured at the
+The growth law (`c2b9655`'s measurement, unchanged). Measured at the
 5f99b9f bump, native tier, `fs_read_bytes` into a fresh capped region
 (`tests/serve/budget_cap.lu` pins the relations; these are the raw
 readings):
@@ -359,14 +359,14 @@ The law is `charge(N) = 16 × pow2ceil(N) − 16`: 16× the payload
 exactly AT a power of two (where #203 measured, and where the 64 KiB
 chunk sits), and up to 32× just past one.
 
-What D40 changed, and why. Under ws13's flat `budget × 16`
+What the envelope changed, and why. Under the first flat `budget × 16`
 envelope the law opened a BAND in which the runtime refused a request
 the meter had ADMITTED: a 33,000-byte file under `memory_budget 40k`
 was admitted (head + 33,000 < 40,960) and then charged 1,048,560
 against a cap of 655,360, dying at the join. That is the cap acting as
 a SECOND METER with different arithmetic from the first: two numbers
 an operator must reconcile, one of them undocumented in their config.
-ws14 left the envelope alone and routed the decision, because "what is
+`c2b9655` left the envelope alone and routed the decision, because "what is
 the cap FOR" is a campaign question, not a lane's. The answer is
 backstop: the meter is the surface an operator configures and
 reasons about; the cap exists to contain a runtime charge the meter
@@ -387,7 +387,7 @@ now holds:
 It is ASSERTED: `tests/serve/budget_cap.lu` walks
 every budget from 1 byte up past the stream threshold and checks the
 worst admissible body against the cap at each. And it is MEASURED end
-to end: `tools/lobo-membudget` serves the file ws14 measured as
+to end: `tools/lobo-membudget` serves the file `c2b9655` measured as
 a breach (33,000 bytes under `memory_budget 40k`) and reads back
 `mem-rt-hw=1048560` against a cap of 1,048,576, a 200 in full with a
 sixteen-unit margin, with NO `site=region` event anywhere in the run.
@@ -396,9 +396,9 @@ refuses it, before any proc is spawned.
 
 Operator rule. Set `memory_budget` to the bytes you are willing to
 admit. There is no second arithmetic to reconcile and no
-power-of-two footnote. (ws14's rule, "set it to at
+power-of-two footnote. (`c2b9655`'s rule, "set it to at
 least the power of two above the largest small file you serve", is
-RETIRED by D40; a config written to it is still correct, just no
+RETIRED by the envelope; a config written to it is still correct, just no
 longer necessary.) What the cap costs you is address space the region
 may reserve, not bytes it will use: a budget of 40k caps its regions
 at 1,048,576 ledger units rather than 655,360, and the ledger is a
@@ -406,30 +406,30 @@ count, not an allocation.
 
 Per-CONNECTION budgets (a cap on the conn's carry at accept)
 stay the second door: they need the proc boundary to be a
-per-connection unit, which is the D24 stepper's rework, not this
-sprint's. Recorded in the ledger (D24 owns the stepper; the cap arm
+per-connection unit, which is the request stepper's rework, not this
+sprint's. Recorded in the ledger (the stepper rework owns it; the cap arm
 is no longer gated on anything upstream).
 
 ## Observability
 
-- Log event (ws09 vocabulary, appended, nothing renamed):
+- Log event (`f283537` vocabulary, appended, nothing renamed):
   `budget-exceeded gen=<g> site=<head|body|body-chunked|file|admin>
   budget=<bytes> would=<bytes>` at level `error`, through the same
   seam as every generation event (stderr always; the configured
   `error_log` level-gated, text or JSON door). The refused request
   also writes an ordinary access line with `status` 503.
-- Status stanza (ws08 surface, additive; schema stays 1): each
+- Status stanza (`cbf52e7` surface, additive; schema stays 1): each
   generation's line gains `mem-hw=<bytes>` (the high-water admitted
   bytes of any single request served under that generation),
-  `budget-503s=<n>` (refusals) and, from ws12, `mem-rt-hw=<bytes>` (the
+  `budget-503s=<n>` (refusals) and, from `e6c3920`, `mem-rt-hw=<bytes>` (the
   MEASURED high water). The stanza head gains
   `live-region-bytes: <bytes>`. JSON: `"mem_high_water"`,
   `"budget_503s"`, `"mem_rt_high_water"`, `"live_region_bytes"`.
-  ws12's metrics endpoint serves this same object at `/status.json`,
+  `e6c3920`'s metrics endpoint serves this same object at `/status.json`,
   and the exposition's `lobo_request_admitted_bytes_high_water` /
   `lobo_request_region_bytes_high_water` / `lobo_live_region_bytes`
   carry the same three numbers for a scraper (docs/metrics.md).
-- Per hand under `worker_processes N` (ws16, docs/WORKERS.md):
+- Per hand under `worker_processes N` (`3a9462d`, docs/WORKERS.md):
   the meter, the cap, `live_region_bytes()` and every number above
   live inside the process that served the request, so a
   `memory_budget` of 64k is 64k in EACH of N hands, never 64k across
@@ -441,12 +441,12 @@ is no longer gated on anything upstream).
 
 - `tools/lobo-membudget`, the audit witness (gauntlet step): bodies
   die per-response (differential drive), the retention ratchet, and
-  since ws57 the flat-memory gate (lobo#66), three bounds on RSS
+  since lobo#71 the flat-memory gate (lobo#66), three bounds on RSS
   growth after a warm-up of each shape: under 512 KB over 4,000
   keepalive requests, under 512 KB over 2,000 connections of one
   request each, under 128 KB over 10 idle seconds with 16 kept-alive
-  connections attached. At ws56's trunk the three read 80 MB, 64 MB
-  and 320 KB (run 38081745433, red on linux and macOS); after ws57
+  connections attached. At lobo#70's trunk the three read 80 MB, 64 MB
+  and 320 KB (run 38081745433, red on linux and macOS); after lobo#71
   about 100 KB, 180 KB and 0. The capped server takes the first two
   through its proc under a 4 MB bound (1.6 MB and 0.9 MB, against
   81 MB and 65 MB), the difference being the runtime's per-proc
@@ -454,7 +454,7 @@ is no longer gated on anything upstream).
   with the pass's region removed the memo's region still frees a
   pass's work (the gate stays green, a megabyte more resident), and
   with both removed the first two rows read 21 MB and 12 MB.
-  Since ws58 the plain server's files are four seconds old before it
+  Since lobo#73 the plain server's files are four seconds old before it
   starts, so the three rows run WITH the file memo (lobo#67: a kept
   file is not opened, and the runtime's 4 bytes per `fs_open` stop
   accruing), and a fourth row holds the memo itself: under 512 KB over
@@ -467,7 +467,7 @@ is no longer gated on anything upstream).
   `tests/serve/memo_rollover_e2e.lu` (the memo's region let go under
   4,500 misses, every answer checked, the multipart boundary counting
   on across it).
-- `tests/serve/file_memo.lu` and `tests/serve/file_memo_e2e.lu` (ws58,
+- `tests/serve/file_memo.lu` and `tests/serve/file_memo_e2e.lu` (lobo#73,
   lobo#67): what the file memo admits and what ends a hit, in process
   and through the real server on both tiers beside the oracle.
 - `tests/serve/budget_shapes.lu`, pure: limit resolution from config
@@ -475,7 +475,7 @@ is no longer gated on anything upstream).
 - `tests/serve/budget_refusals.lu`, in-process round-trips: every
   exceed-site's status, the fence-first interplay both ways, HEAD's
   zero file charge.
-- `tests/serve/region_measured.lu`, THE MEASURED witness (ws12): a
+- `tests/serve/region_measured.lu`, THE MEASURED witness: a
   small file charges a bounded region, a HEAD charges nothing, two
   stream files of different lengths charge the SAME high water (the
   O(1) claim as an equality), and `live_region_bytes()` returns to its
@@ -485,7 +485,7 @@ is no longer gated on anything upstream).
   budget + a large-header request pins the 503-with-a-name end
   to end: the wire status, the access-log 503, the `budget-exceeded`
   event fields, and the status stanza's counters.
-- `tests/serve/budget_cap.lu`, THE CAP witness (ws13/ws14): the
+- `tests/serve/budget_cap.lu`, THE CAP witness: the
   budget-off path unchanged, the envelope holding through the proc
   with `mem_rt` back through the self-pipe, the stream path chunk by
   chunk, and the join driven directly to a contained
@@ -493,10 +493,10 @@ is no longer gated on anything upstream).
 - `tests/serve/budget_cap_e2e.lu`: the real server under
   `memory_budget 4k`: 200 through the capped proc, `mem-rt-hw`
   non-zero in the status stanza.
-- `tests/serve/slow_stream_e2e.lu` (ws49, lobo#46): the real server
+- `tests/serve/slow_stream_e2e.lu` (lobo#46): the real server
   under `memory_budget 128k` (and without one) streams a 24 MiB file
   to a client that stops reading, and a second client and `status` are
-  answered meanwhile. Since ws49 the serving loop does not JOIN the
+  answered meanwhile. Since lobo#56 the serving loop does not JOIN the
   streamed body's proc: `budget.start_stream` writes the chunks beside
   the loop and reports the write outcome and the measured high water
   down the loop's stream pipe; the
@@ -507,33 +507,33 @@ is no longer gated on anything upstream).
   proc too**. A proc parked in a runtime wait holds pool workers
   (wolf-lang#570): at the 0.2.22 pin, with streams parked on slow
   clients, the next budgeted request's `run_small` proc never ran and
-  the loop waited in its join (kasumi under `taskset -c 0-3`, and the
+  the loop waited in its join (the 16-cpu Linux host under `taskset -c 0-3`, and the
   4-vcpu CI runner, run 37173076304). The loop counts its streams
   against `stream_room` and past it writes the small body in a plain
-  region, as an unbudgeted one is. ws49 measured the room at 0.2.22
+  region, as an unbudgeted one is. lobo#56 measured the room at 0.2.22
   (a budgeted GET / beside N parked streams answers up to N = 0 on 2
   and 4 cpus, 2 on 8, 4 on 12, 6 on 16: `cpus / 2 - 2`). wolf 0.2.24
-  fixed the pool's retire rule, and ws51 re-measured with the room
+  fixed the pool's retire rule, and lobo#59 re-measured with the room
   opened (`tests/serve/stream_cap_e2e.lu`'s sweep, downloads read at
   64 KB/s): the proc runs beside up to 6 streams on 1 cpu, 14 on 4,
   62 on 16 (`4·max(cpus, 2) - 2`), and the room is now
   `3·max(cpus, 2) - 2` (4, 10, 46). wolf 0.2.29 removed the pool's
-  limit (s231): with the room opened in a measurement build the proc
-  ran beside 500 parked streams on 4 cpus (ws63,
-  `kasumi:~/lanes/ws63/logs/sweep-open29-c4.log`). The room is kept
+  limit: with the room opened in a measurement build the proc
+  ran beside 500 parked streams on 4 cpus (lobo#83,
+  `logs/sweep-open29-c4.log`). The room is kept
   where it was, as lobo's own margin: past it the loop never waits in
   a proc's join, which is what a host that refuses another thread
   would otherwise make it do. The meter still rules every site before a byte is
-  written, and since D40 the cap could not fire from a config; what is
+  written, and since the envelope the cap could not fire from a config; what is
   skipped is the backstop, and only while the pool is crowded.
   `run_stream` (capped) stays for callers outside the loop.
 - `tests/serve/cap_shape.lu`: the one-module shape on native AND
   lupin (200 rounds, a breach, the next round clean); the checked
   lane's named refusal asserted.
-- `tools/lobo-membudget`'s cap rounds (ws14, re-baselined at ws15):
+- `tools/lobo-membudget`'s cap rounds (`c2b9655`, re-baselined at `e1c9d31`):
   the release binary under `memory_budget 40k`, with rounds A'/B'
-  re-baselined THROUGH the proc (the same two gates), then D40's
-  closure through a real socket, where the 33,000-byte file ws14
+  re-baselined THROUGH the proc (the same two gates), then the envelope's
+  closure through a real socket, where the 33,000-byte file `c2b9655`
   measured as a `site=region` breach now serves 200 in full
   (`mem-rt-hw=1048560` against a cap of 1,048,576), the power-of-two
   neighbour beside it serves 200, a 50,000-byte file is refused by
@@ -542,7 +542,7 @@ is no longer gated on anything upstream).
   `budget-503s=1` and `mem-rt-hw` in `lobo status`.
 
 
-## Proxied requests: what the flat row measures (ws73)
+## Proxied requests: what the flat row measures
 
 `flat, proxied` retains its **512 KiB RSS-growth bound**, after 400 warm-up
 requests. It drives one keepalive client in turn, 400 requests per

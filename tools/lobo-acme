@@ -1,5 +1,5 @@
 #!/bin/sh
-# lobo-acme — the ACME end-to-end rig (ws06 §5), certificates without
+# lobo-acme — the ACME end-to-end rig (`8fa6be6` §5), certificates without
 # the certbot dance, proven against a LOOPBACK ACME CA. Four cases the
 # contract names, plus the coexistence proof:
 #   1. cold issuance   : no store -> cert auto acquires -> TLS serves
@@ -13,10 +13,10 @@
 #                        cert-auto block -> BOTH serve (the dance still
 #                        works beside its absence)
 #   5. loopback law    : a non-loopback cert_ca is refused at -t
-#   7. one owner       : (ws57, lobo#69) under worker_processes 2 one
+#   7. one owner       : (lobo#69) under worker_processes 2 one
 #      hand runs the daemon (one order, one loud failure an attempt)
 #      and the other takes the certificate up from the store
-#   6. wedged CA       : (ws56, lobo#65) a CA that takes the dial and
+#   6. wedged CA       : (lobo#65) a CA that takes the dial and
 #                        never answers -> every request still answers
 #                        inside a bound while a transaction waits out
 #                        its deadline; the failure stays LOUD
@@ -63,7 +63,7 @@ mkdir -p "$scratch"
 count_issued() { grep -c "issued/renewed" "$1" 2>/dev/null || true; }
 
 # Build the CA binary ONCE. It `use`s the `acme` module — and, since
-# wsm04's --tls mode serves the directory through lobo's own TLS
+# `f3dc03a`'s --tls mode serves the directory through lobo's own TLS
 # server half, the `tls`, `conn` and `config` modules too — so all
 # four are staged beside it (the loader's package root is the entry
 # file's directory — the corpus stage-src rule, done by hand for a
@@ -86,7 +86,7 @@ red=0
 pass() { echo "acme: ok — $1"; }
 fail() { echo "acme: FAILED — $1" >&2; red=$((red + 1)); }
 
-# ws68: the CA reads a CSR's names from its subjectAltName and nowhere
+# The CA reads a CSR's names from its subjectAltName and nowhere
 # else. Its parser scanned the whole DER for a dNSName tag, so a random
 # key could carry a stray name ahead of the real one — the leaf's CN
 # (1 CSR in about 1,200: the renewal row's `subject=CN=M2`, run
@@ -140,7 +140,7 @@ start_ca() { # <dir> <validity-s> <extra-args...>
 d="$scratch/cold"
 mkdir -p "$d/www"
 printf '<h1>cold</h1>\n' > "$d/www/index.html"
-# wsm04 (D25 retired): the cold-issuance CA is HTTPS — lobo's ACME
+# `f3dc03a`: the cold-issuance CA is HTTPS — lobo's ACME
 # client dials the directory through std.x.tls.client, verified
 # against the CA's own root (cert_ca_root), while the CA serves TLS
 # through lobo's server half. The whole RFC 8555 flow, both halves of
@@ -392,7 +392,7 @@ case "$subj2" in
 *auto.example*) pass "coexistence: the cert-auto block acquires and serves beside it" ;;
 *)
     fail "coexistence: cert-auto block subject was \"$subj2\""
-    # ws55: the evidence a red needs, printed rather than left in the
+    # The evidence a red needs, printed rather than left in the
     # scratch tree a CI runner throws away — the dial-back target the
     # CA read, the store, and both servers' own words
     {
@@ -407,10 +407,10 @@ esac
 kill "$lobo_pid" "$ca_pid" 2>/dev/null; wait "$lobo_pid" 2>/dev/null; wait "$ca_pid" 2>/dev/null
 
 # ------------------------------------------------------------------
-# case 6 (ws56, lobo#65): a WEDGED CA — it takes the dial and never
+# case 6 (lobo#65): a WEDGED CA — it takes the dial and never
 # answers (tests/rig/wedge: a listener nobody accepts on; the kernel's
 # backlog completes the dial). Every ACME transaction then waits out
-# its deadline (5 s on the plain transport). Until ws56 the transaction
+# its deadline (5 s on the plain transport). Until lobo#70 the transaction
 # ran inside the serve loop, so every request and control verb waited
 # with it: 5006 ms for a static GET, measured. Now the daemon is a
 # proc beside the loop: ten GETs half a second apart, from the moment
@@ -490,8 +490,8 @@ fi
 kill "$wedge_pid" 2>/dev/null; wait "$lobo_pid" 2>/dev/null; wait "$wedge_pid" 2>/dev/null
 
 # ------------------------------------------------------------------
-# case 7 (ws57, lobo#69): ONE owner under `worker_processes 2`. Until
-# ws57 every hand ran its own renewal daemon from the same gate, so N
+# case 7 (lobo#69): ONE owner under `worker_processes 2`. Until
+# lobo#71 every hand ran its own renewal daemon from the same gate, so N
 # hands placed N orders for one certificate. Two witnesses:
 #   a. against the WEDGED CA one attempt takes 5 s and its retry
 #      starts 2 s later, so eight seconds after the start one owner
@@ -640,13 +640,13 @@ if "$LOBO" -p "$d" -c "$d/remote.conf" -t >"$d/t.out" 2>&1; then
     fail "loopback law: -t accepted a NON-LOOPBACK https:// CA"
 else
     if grep -q "loopback law" "$d/t.out"; then
-        pass "loopback law: a non-loopback cert_ca is refused at -t (the https transport gate retired at wsm04; the HOST law is forever)"
+        pass "loopback law: a non-loopback cert_ca is refused at -t (the https transport gate retired at `f3dc03a`; the HOST law is forever)"
     else
         fail "loopback law: refused, but not with the named reason"; cat "$d/t.out" >&2
     fi
 fi
 
-# wsm04: an https LOOPBACK cert_ca without cert_ca_root is refused BY
+# An https LOOPBACK cert_ca without cert_ca_root is refused BY
 # NAME (the client verifies always); with a root it passes -t.
 cat > "$d/noroot.conf" <<EOF
 events {
@@ -692,7 +692,7 @@ http {
 }
 EOF
 if "$LOBO" -p "$d" -c "$d/withroot.conf" -t >"$d/t3.out" 2>&1; then
-    pass "https loopback cert_ca + cert_ca_root passes -t (the D25 flip)"
+    pass "https loopback cert_ca + cert_ca_root passes -t (the https flip)"
 else
     fail "https loopback cert_ca + cert_ca_root failed -t"; cat "$d/t3.out" >&2
 fi

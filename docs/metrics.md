@@ -72,7 +72,7 @@ http {{
 | path | content type | body |
 |------|--------------|------|
 | `/metrics` | `text/plain; version=0.0.4; charset=utf-8` | the exposition above |
-| `/status.json` | `application/json` | the SAME schema-1 object `lobo status --format json` serves over the control channel (ws08 designed it once; ws12 serves it twice) |
+| `/status.json` | `application/json` | the SAME schema-1 object `lobo status --format json` serves over the control channel (`cbf52e7` designed it once; `e6c3920` serves it twice) |
 
 **The v0 access posture, plainly.** There is no authentication
 on the endpoint beyond WHERE IT IS BOUND. The exposition names
@@ -81,7 +81,7 @@ high waters; bind the server to loopback or an admin network.
 `LOBO-L011` says so at load time when it is not, as a warning
 rather than a refusal — a private-network bind is a legitimate
 posture lobo cannot tell from a public one by reading an
-address. Authentication is ws14's; this line is the whole of
+address. Authentication is `c2b9655`'s; this line is the whole of
 v0's story and it is deliberately short.
 
 **Named limits at this pin**, so nobody has to discover them:

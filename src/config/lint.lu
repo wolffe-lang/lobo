@@ -1,11 +1,11 @@
 //! member: true
 //! config/lint — the footgun linter: a pass over the parsed tree,
 //! each lint a code + span + nginx's behavior + lobo's stance, printed
-//! by -t after errors. ws01 ships the skeleton and the three
+//! by -t after errors. `874a1f6` ships the skeleton and the three
 //! PARSE-VISIBLE footguns report 11 §1C verified (the corrected
 //! reading: nginx [emerg]s on wrong-context directives — the real
 //! class is legal-but-ambushed configuration, which is exactly what a
-//! linter can name at load time). Sources, per the ws00 verification
+//! linter can name at load time). Sources, per the `830eb55` verification
 //! pass (wolf/refs/articles/lobo/class-c-config-footguns.md):
 //!   L001 — nginx "If Is Evil" wiki: "In some cases it even
 //!          segfaults"; only return / rewrite...last are safe in
@@ -35,7 +35,7 @@ fn lint_if_in_location(c: Conf) -> str {
     var i: int = 0
     while i < count(c) {
         if c.names[i] == "if" && c.kinds[i] == "b" && c.ctx[i] == "location" {
-            out = "{out}LOBO-L001|{c.files[i]}:{c.lines[i]}|\"if\" inside \"location\": nginx evaluates this in ways its own wiki calls unpredictable (\"If Is Evil\" — try_files silently disabled, proxy_pass URI changes, documented segfaults; only \"return\" and \"rewrite ... last\" are safe). lobo parses the block today and will give it defined semantics at ws03; prefer \"map\", separate locations, or \"return\".\n"
+            out = "{out}LOBO-L001|{c.files[i]}:{c.lines[i]}|\"if\" inside \"location\": nginx evaluates this in ways its own wiki calls unpredictable (\"If Is Evil\" — try_files silently disabled, proxy_pass URI changes, documented segfaults; only \"return\" and \"rewrite ... last\" are safe). lobo parses the block today and will give it defined semantics later; prefer \"map\", separate locations, or \"return\".\n"
         }
         i = i + 1
     }
@@ -86,7 +86,7 @@ fn lint_psh_shadow(c: Conf) -> str {
             }
             if !dropped.is_empty() {
                 let lines = dropped.strip_suffix(", ") else dropped
-                out = "{out}LOBO-L002|{c.files[b]}:{c.lines[b]}|\"proxy_set_header\" in this block discards ALL parent-level proxy_set_header directives — nginx array directives inherit only when the current level sets NONE (proxy module docs, verbatim: inherited \"if and only if there are no proxy_set_header directives defined on the current level\"). These parent lines stop applying here: {lines}. lobo keeps nginx's rule when proxying lands (ws03) and names it at load time.\n"
+                out = "{out}LOBO-L002|{c.files[b]}:{c.lines[b]}|\"proxy_set_header\" in this block discards ALL parent-level proxy_set_header directives — nginx array directives inherit only when the current level sets NONE (proxy module docs, verbatim: inherited \"if and only if there are no proxy_set_header directives defined on the current level\"). These parent lines stop applying here: {lines}. lobo keeps nginx's rule when proxying lands and names it at load time.\n"
             }
         }
     }
@@ -127,7 +127,7 @@ fn lint_alias_slash(c: Conf) -> str {
                 let modifier = if n == 2 { c.argp[c.args_at[l]] } else { "" }
                 let path = c.argp[c.args_at[l] + n - 1]
                 if modifier != "=" && !path.ends_with("/") {
-                    out = "{out}LOBO-L003|{c.files[i]}:{c.lines[i]}|\"alias\" ends with \"/\" under location \"{path}\", which does not: nginx replaces only the matched part, so a request for \"{path}../secret\" resolves OUTSIDE the alias root (the off-by-slash traversal — PortSwigger nginx-alias-traversal / gixy advisory; nginx upstream treats it as configuration, not a bug). lobo will refuse the traversal shape when alias serves (ws02); today the fix is matching slashes on both.\n"
+                    out = "{out}LOBO-L003|{c.files[i]}:{c.lines[i]}|\"alias\" ends with \"/\" under location \"{path}\", which does not: nginx replaces only the matched part, so a request for \"{path}../secret\" resolves OUTSIDE the alias root (the off-by-slash traversal — PortSwigger nginx-alias-traversal / gixy advisory; nginx upstream treats it as configuration, not a bug). lobo will refuse the traversal shape when alias serves; today the fix is matching slashes on both.\n"
                 }
             }
         }
@@ -136,19 +136,19 @@ fn lint_alias_slash(c: Conf) -> str {
     out
 }
 
-/// LOBO-L004 (ws06): the cert* directive family is lobo-NATIVE — the
+/// LOBO-L004: the cert* directive family is lobo-NATIVE — the
 /// WWS-L-native class. Fires ONCE, on the `cert` directive, and says
 /// the one-way-door sentence out loud: a config that adopts `cert
 /// auto` cannot be carried back to nginx (its -t rejects the name);
 /// the certbot layout it replaces still loads in both servers. The
-/// pre-ws06 native directive (`control`) predates this class and its
+/// earlier native directive (`control`) predates this class and its
 /// note lives in the table; new native surface lints from here on.
 fn lint_cert_native(c: Conf) -> str {
     var out = ""
     var i: int = 0
     while i < count(c) {
         if c.names[i] == "cert" {
-            out = "{out}LOBO-L004|{c.files[i]}:{c.lines[i]}|\"cert\" is lobo-native (WWS-L-native class): nginx -t rejects this directive, so adopting \"cert auto\" is a ONE-WAY DOOR out of nginx-carryable configs — deliberate and documented (the ws06 charter clause). The certbot flow keeps working: delete the cert* lines and restore ssl_certificate/ssl_certificate_key to walk back.\n"
+            out = "{out}LOBO-L004|{c.files[i]}:{c.lines[i]}|\"cert\" is lobo-native (WWS-L-native class): nginx -t rejects this directive, so adopting \"cert auto\" is a ONE-WAY DOOR out of nginx-carryable configs — deliberate and documented (a charter clause). The certbot flow keeps working: delete the cert* lines and restore ssl_certificate/ssl_certificate_key to walk back.\n"
             return out
         }
         i = i + 1
@@ -156,7 +156,7 @@ fn lint_cert_native(c: Conf) -> str {
     out
 }
 
-/// LOBO-L005 (ws09): an access_log below the v0 resolution levels
+/// LOBO-L005: an access_log below the v0 resolution levels
 /// (location/if) PARSES but does not yet apply — named, never
 /// silently inert (the class-C posture applied to lobo's own gap;
 /// the row lifts when per-location resolution lands).
@@ -165,15 +165,15 @@ fn lint_log_inert(c: Conf) -> str {
     var i: int = 0
     while i < count(c) {
         if c.names[i] == "access_log" && c.ctx[i] != "http" && c.ctx[i] != "server" {
-            out = "{out}LOBO-L005|{c.files[i]}:{c.lines[i]}|\"access_log\" at {c.ctx[i]} level parses but does not APPLY at this pin: lobo resolves the effective output set at http/server level only (ws09 v0). Move the directive up a level, or wait for the per-location resolution row.\n"
+            out = "{out}LOBO-L005|{c.files[i]}:{c.lines[i]}|\"access_log\" at {c.ctx[i]} level parses but does not APPLY at this pin: lobo resolves the effective output set at http/server level only (v0). Move the directive up a level, or wait for the per-location resolution row.\n"
         }
         i = i + 1
     }
     out
 }
 
-/// LOBO-L006 (ws09): the structured-log doors are lobo-NATIVE (the
-/// WWS-L-native class, ws06's L004 pattern): `log_headers`, and the
+/// LOBO-L006: the structured-log doors are lobo-NATIVE (the
+/// WWS-L-native class, `8fa6be6`'s L004 pattern): `log_headers`, and the
 /// `format=json` parameter on access_log/error_log. nginx -t rejects
 /// each, so adopting them is the one-way door out of nginx-carryable
 /// configs — deliberate; the nginx-compat door (log_format +
@@ -202,7 +202,7 @@ fn lint_log_native(c: Conf) -> str {
     out
 }
 
-/// LOBO-L007 (ws09): what a used log_format LOSES against the
+/// LOBO-L007: what a used log_format LOSES against the
 /// structured door — the charter-tension linter: the compat format
 /// carries, and the linter names the machine-valuable facts it never
 /// records plus the escape mode's parseability cost. Fires once per
@@ -253,7 +253,7 @@ fn lint_log_loses(c: Conf) -> str {
     out
 }
 
-/// LOBO-L008 (ws10): `memory_budget` is lobo-NATIVE (the WWS-L-native
+/// LOBO-L008: `memory_budget` is lobo-NATIVE (the WWS-L-native
 /// class, L004's pattern): nginx -t rejects the name — its answer to
 /// memory pressure is the OOM killer, which is exactly the charter
 /// clause this directive retires. Fires once, on the first row.
@@ -270,23 +270,23 @@ fn lint_budget_native(c: Conf) -> str {
     out
 }
 
-/// LOBO-L009 (ws10): a location-level `client_max_body_size` PARSES
+/// LOBO-L009: a location-level `client_max_body_size` PARSES
 /// but does not yet apply — limits resolve at http/server level while
 /// server selection is host-blind (the L005 pattern; the row lifts
-/// with per-location resolution, the sprint D22/D29 also wait on).
+/// with per-location resolution, the sprint other rows also wait on).
 fn lint_body_size_inert(c: Conf) -> str {
     var out = ""
     var i: int = 0
     while i < count(c) {
         if c.names[i] == "client_max_body_size" && c.ctx[i] != "http" && c.ctx[i] != "server" {
-            out = "{out}LOBO-L009|{c.files[i]}:{c.lines[i]}|\"client_max_body_size\" at {c.ctx[i]} level parses but does not APPLY at this pin: lobo resolves limits at http/server level only (ws10 v0). Move the directive up a level, or wait for the per-location resolution row.\n"
+            out = "{out}LOBO-L009|{c.files[i]}:{c.lines[i]}|\"client_max_body_size\" at {c.ctx[i]} level parses but does not APPLY at this pin: lobo resolves limits at http/server level only (v0). Move the directive up a level, or wait for the per-location resolution row.\n"
         }
         i = i + 1
     }
     out
 }
 
-/// LOBO-L010 (ws12): `metrics` is lobo-NATIVE (the WWS-L-native
+/// LOBO-L010: `metrics` is lobo-NATIVE (the WWS-L-native
 /// class) — nginx -t rejects the directive outright, so turning the
 /// endpoint on is the same one-way door as `cert auto`, `log_headers`
 /// and `memory_budget`. Named at load, deliberately.
@@ -302,11 +302,11 @@ fn lint_metrics_native(c: Conf) -> str {
     out
 }
 
-/// LOBO-L011 (ws12): `metrics on` where the server's `listen` is not
+/// LOBO-L011: `metrics on` where the server's `listen` is not
 /// a loopback address. THE CARDINALITY FENCE keeps the exposition
 /// cheap; this lint keeps it PRIVATE, which is the entire v0 access
 /// posture — there is no auth on the endpoint beyond where it is
-/// bound (ws14 revisits, and the contract says so in as many words).
+/// bound (`c2b9655` revisits, and the contract says so in as many words).
 /// A warning, not a refusal: a private-network bind is a legitimate
 /// admin posture lobo cannot tell apart from a public one by reading
 /// an address.
@@ -321,7 +321,7 @@ fn lint_metrics_exposed(c: Conf) -> str {
             while j < count(c) {
                 let same = c.names[j] == "listen" && c.args_n[j] >= 1 && c.parent[j] == c.parent[i]
                 if same && !listen_is_loopback(c.argp[c.args_at[j]]) {
-                    out = "{out}LOBO-L011|{c.files[i]}:{c.lines[i]}|\"metrics on\" publishes /metrics and /status.json on listen \"{c.argp[c.args_at[j]]}\", which is not a loopback address. lobo's v0 access posture for the endpoint IS the bind address — there is no auth beyond it (ws14 revisits), and the exposition names your generations, upstream error rates and memory high waters. Bind this server to 127.0.0.1 or an admin network, or turn the endpoint off.\n"
+                    out = "{out}LOBO-L011|{c.files[i]}:{c.lines[i]}|\"metrics on\" publishes /metrics and /status.json on listen \"{c.argp[c.args_at[j]]}\", which is not a loopback address. lobo's v0 access posture for the endpoint IS the bind address — there is no auth beyond it (to be revisited), and the exposition names your generations, upstream error rates and memory high waters. Bind this server to 127.0.0.1 or an admin network, or turn the endpoint off.\n"
                 }
                 j = j + 1
             }
@@ -331,7 +331,7 @@ fn lint_metrics_exposed(c: Conf) -> str {
     out
 }
 
-/// LOBO-L012 (ws13): a `proxy_pass` (or an `upstream` `server`) names
+/// LOBO-L012: a `proxy_pass` (or an `upstream` `server`) names
 /// a HOSTNAME and no `resolver` is in effect for it. Without a
 /// resolver the name reaches the dial as text and the host resolver
 /// answers it SYNCHRONOUSLY on the poll loop's thread with no
@@ -362,7 +362,7 @@ fn lint_name_unresolved(c: Conf) -> str {
     out
 }
 
-/// LOBO-L013 (ws13): a `resolver` IS in effect for a static
+/// LOBO-L013: a `resolver` IS in effect for a static
 /// `proxy_pass` name — the named DELTA: nginx resolves a static
 /// proxy_pass name ONCE at load through the system resolver and never
 /// consults `resolver` for it (only the variable form and `server ...

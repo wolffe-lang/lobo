@@ -2,7 +2,7 @@
 # lobo-shell — the CLI probe table: every operator flag driven through
 # BOTH the pinned oracle (nginx) and lobo, exit codes required to MATCH
 # (report 11 §3's drop-in shell contract; the oracle is the record —
-# "nginx's codes are folklore, the oracle is the record", ws04 §5).
+# "nginx's codes are folklore, the oracle is the record", `327130e` §5).
 # Where a case must diverge it carries a `delta=` reason (the named-
 # delta discipline, as in lobo-confcheck); a case with a divergence and
 # no reason FAILS. The version/help/error TEXT differs only by identity
@@ -15,7 +15,7 @@
 # `-s` with no running master).
 #
 # Lives in sh because a wolf runner cannot read a child's exit code
-# without os_spawn stdout capture (ws00's D3 / wolf-lang#129); the same
+# without os_spawn stdout capture (`830eb55`'s D3 / wolf-lang#129); the same
 # reason lobo-confcheck is sh.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -111,14 +111,14 @@ probe "-s bogus signal"   1 1 "" -- -s bogus
 # exit 1 (lobo: open() failed; nginx: open() failed — same shape)
 probe "-s reload no master" 1 1 "" -- -s reload -p "$scratch" -c n.conf
 
-# ws63 (wolf 0.2.29: os_pid, os_signal_send): with no `control`
+# lobo#83 (wolf 0.2.29: os_pid, os_signal_send): with no `control`
 # directive `-s` signals the pid in the pid file, as nginx's does, so
 # the pid file's two failures are PARITY rows now — both exit 1 — and
 # each side's diagnostic has the same shape (lobo's checked here; the
 # oracle's are `kill(<pid>, <n>) failed (3: No such process)` and
 # `invalid PID number "…" in "<file>"`). n.conf above is valid, has no
 # control directive, and leaves the pid file at its default path.
-# Through ws62 lobo refused this door by name (ws15: "reached ONLY
+# Through lobo#80 lobo refused this door by name (`e1c9d31`: "reached ONLY
 # over its control endpoint", wolf-lang#126).
 deadpid=$(sh -c 'echo $$')
 echo "$deadpid" > "$scratch/logs/nginx.pid"
@@ -144,7 +144,7 @@ fi
 rm -f "$scratch/logs/nginx.pid"
 
 # `status` needs a connection, so with no `control` directive it still
-# refuses by name instead of dialling the http port (ws15's rule, kept
+# refuses by name instead of dialling the http port (`e1c9d31`'s rule, kept
 # for the verbs that need a reply; lobo-only, nginx has no `status`)
 "$LOBO" status -p "$scratch" -c n.conf >/dev/null 2>"$scratch/noctl.err"
 noctl=$?
@@ -171,15 +171,15 @@ else
     red=$((red + 1))
 fi
 
-# ws54 (lobo#49): `-t -q`, gated on OUTPUT as well as the exit code —
+# lobo#63 (lobo#49): `-t -q`, gated on OUTPUT as well as the exit code —
 # the one flag in this table whose whole meaning is what it does not
-# print. Measured on the oracle (notes/ws54-contract.md §2): a good
+# print. Measured on the oracle (lobo#63): a good
 # config under `-t -q` prints NOTHING and exits 0; a bad one still
 # prints its `[emerg]` and `test failed` and exits 1; a `[warn]` still
 # prints. Both servers are driven with the same -p/-c; their stderr
 # and stdout are compared after the identity prefix ("nginx: " /
 # "lobo: ") is taken off. The configs listen on a loopback port that
-# `-t` may bind (nginx's -t is not a pure parse, ws40).
+# `-t` may bind (nginx's -t is not a pure parse, lobo#39).
 qgood="$scratch/q-good.conf"; qbad="$scratch/q-bad.conf"; quser="$scratch/q-user.conf"
 printf 'events {\n}\nhttp {\n  server { listen 127.0.0.1:18557; }\n}\n' > "$qgood"
 printf 'events {\n}\nhttp {\n  server { listen 127.0.0.1:18557; bogus_directive on; }\n}\n' > "$qbad"
@@ -220,11 +220,11 @@ else
 fi
 
 # ------------------------------------------------------------------
-# ws64 (lobo#84): AT THE LIMITS. `worker_connections` was a parsed word
-# through ws63 and lobo had nothing of its own in front of the host's
+# lobo#86 (lobo#84): AT THE LIMITS. `worker_connections` was a parsed word
+# through lobo#83 and lobo had nothing of its own in front of the host's
 # descriptor limit; out of descriptors it went silent. What nginx does
 # at each limit was MEASURED on this oracle first (run, never read:
-# notes/ws64-contract.md §2) and is held here as rows: the same
+# lobo#86) and is held here as rows: the same
 # configuration, the same client (tests/rig/climit.lu, one wolf
 # program in front of both servers), and what the client saw and each
 # server logged compared. A row is parity when both servers gave the
@@ -388,7 +388,7 @@ if [ "$lim_ready" = 1 ]; then
     if [ "$(uname -s)" = Darwin ]; then
         # What a failed accept costs the connection it could not take
         # is the HOST's, not the server's: linux leaves it in the queue
-        # (the line above, digit for digit), and macOS drops it (ws64,
+        # (the line above, digit for digit), and macOS drops it (lobo#86,
         # measured in CI: the control endpoint lost its order that
         # way). There the connections past the limit go one a failed
         # accept, at each server's own half-second beat, so the two
@@ -440,7 +440,7 @@ if [ "$lim_ready" = 1 ]; then
     lb_line="lobo answered 500 and logged the open: $lb_500"
     lim_row "out of descriptors, a file cannot be opened" "$ok" "both answer 500 and log [crit] open() \"<path>\" failed (24: Too many open files)"
 
-    # F. ws67 (lobo#81): a proxied request is TWO connections while its
+    # F. lobo#98 (lobo#81): a proxied request is TWO connections while its
     # upstream exchange is out — nginx's count, its directive's text:
     # "includes all connections (e.g. connections with proxied
     # servers)". Eight requests to an upstream that never answers
@@ -451,10 +451,10 @@ if [ "$lim_ready" = 1 ]; then
     # a fresh GET beside them is refused too. Through 0.1.4 lobo's loop
     # was held by the first exchange: nothing after it was even taken.
     # When the clients close, nginx drops their exchanges at once
-    # (proxy_ignore_client_abort off) and serves. Through ws67 lobo's
+    # (proxy_ignore_client_abort off) and serves. Through lobo#98 lobo's
     # proc did not see the close while it waited on its upstream, so its
     # exchanges ended at proxy_read_timeout (10 s here): a named delta.
-    # Since ws68 (lobo#99) the proc waits on its upstream AND its client
+    # Since lobo#103 (lobo#99) the proc waits on its upstream AND its client
     # (`net_wait` over both), so a client's close ends the exchange at
     # once and frees both connections, as nginx's: parity.
     "$WOLF" run "$rig_root"/tests/rig/wedge.lu 20000 > "$lim/wedge.port" 2> "$lim/wedge.err" &
@@ -483,21 +483,21 @@ if [ "$lim_ready" = 1 ]; then
     lbafter="${lb_line##*after=}"
     if [ "$ngafter" = 200 ] && [ "$lbafter" = 200 ]; then
         parity=$((parity + 1))
-        echo "lobo-shell: ok — [8 proxied requests, after the clients close] both after=200: each exchange sees its client close and is dropped at once, its two connections freed (nginx's proxy_ignore_client_abort off; lobo since ws68, lobo#99)"
+        echo "lobo-shell: ok — [8 proxied requests, after the clients close] both after=200: each exchange sees its client close and is dropped at once, its two connections freed (nginx's proxy_ignore_client_abort off; lobo since lobo#99)"
     else
-        echo "lobo-shell: FAILED — [8 proxied requests, after the clients close] lobo after=$lbafter, oracle after=$ngafter (through ws67 lobo's exchanges held until proxy_read_timeout: after=closed)" >&2
+        echo "lobo-shell: FAILED — [8 proxied requests, after the clients close] lobo after=$lbafter, oracle after=$ngafter (earlier, lobo's exchanges held until proxy_read_timeout: after=closed)" >&2
         red=$((red + 1))
     fi
 
-    # G. ws69 (lobo#104): the same eight requests to an upstream reached
+    # G. lobo#107 (lobo#104): the same eight requests to an upstream reached
     # over HTTPS that never answers its ClientHello (the wedge again: the
     # dial completes in its backlog, the hello waits there). nginx drops
     # each exchange when its client closes, whatever the scheme. Through
-    # ws68 lobo watched the client on the plaintext leg only — the https
+    # lobo#103 lobo watched the client on the plaintext leg only — the https
     # leg's waits were reads inside std.x.tls.client — so its eight
     # exchanges held their connections until proxy_read_timeout and the
     # fresh GET after the clients closed found none free: after=closed.
-    # Since ws69 the https leg waits behind the same watch: parity. Any
+    # Since lobo#107 the https leg waits behind the same watch: parity. Any
     # PEM CERTIFICATE serves as the trust anchors, since no chain is ever
     # checked (lobo refuses an https proxy_pass without them)
     cp "$rig_root/tests/config-corpus/certbot-vhost/live/example.org/fullchain.pem" "$lim/ca.pem"
@@ -507,16 +507,16 @@ if [ "$lim_ready" = 1 ]; then
     want="climit mode=proxied n=8 map=00000001 held=closed after=200"
     ok=1
     [ "$ng_line" = "$want" ] && [ "$lb_line" = "$want" ] && ok=0
-    lim_row "worker_connections 16, 8 proxied requests to a silent https upstream, then the clients close" "$ok" "both hold seven, close the eighth, and drop every exchange when its client closes: after=200 (through ws68 lobo's https exchanges held until proxy_read_timeout: after=closed)"
+    lim_row "worker_connections 16, 8 proxied requests to a silent https upstream, then the clients close" "$ok" "both hold seven, close the eighth, and drop every exchange when its client closes: after=200 (earlier, lobo's https exchanges held until proxy_read_timeout: after=closed)"
 
-    # H. ws69 (lobo#104): a static GET PIPELINED while a proxied request
+    # H. lobo#107 (lobo#104): a static GET PIPELINED while a proxied request
     # waits (tests/rig/pipewait.lu is the client and the upstream: it
     # pipelines 200 ms into the wait and answers 300 ms later). nginx
     # answers both, the second right after the first, keeps the
-    # connection and serves a third request on it. Through ws68 lobo's
+    # connection and serves a third request on it. Through lobo#103 lobo's
     # exchange read the pipelined bytes while it watched its client and
     # could not hand them back: its reply said Connection: close and the
-    # second request was never answered. Since ws69 they go back with the
+    # second request was never answered. Since lobo#107 they go back with the
     # exchange's account and the loop answers them next: parity
     pw_one() {
         _side=$1
@@ -554,7 +554,7 @@ if [ "$lim_ready" = 1 ]; then
         want="pipewait responses=2 close_in_first=0 second=lt150 third=200"
         ok=1
         [ "$ng_line" = "$want" ] && [ "$lb_line" = "$want" ] && ok=0
-        lim_row "a static GET pipelined during a proxied wait" "$ok" "both answer it right after the proxied reply, keep the connection and serve a third request (through ws68 lobo said Connection: close and never answered it)"
+        lim_row "a static GET pipelined during a proxied wait" "$ok" "both answer it right after the proxied reply, keep the connection and serve a third request (earlier, lobo said Connection: close and never answered it)"
     else
         echo "lobo-shell: FAILED — the pipelined row's rig (tests/rig/pipewait.lu) does not build:" >&2
         sed 's/^/lobo-shell:   /' "$scratch/pipewait-build.err" >&2
@@ -566,7 +566,7 @@ if [ "$lim_ready" = 1 ]; then
     # configuration sets `error_log … info`: nginx prints this warning
     # only when its error log's level admits one (its default level is
     # `error`, measured: no line), where lobo's stderr carries every
-    # line whatever the level (ws02's seam; docs/LOGGING.md)
+    # line whatever the level (`003f3cc`'s seam; docs/LOGGING.md)
     printf 'error_log logs/t-error.log info;\nevents { worker_connections 1024; }\nhttp {\n  server { listen 127.0.0.1:18558; }\n}\n' > "$scratch/wc-big.conf"
     (ulimit -n 48 && exec "$LOBO" -t -p "$scratch" -c wc-big.conf) > "$scratch/t-lobo.out" 2>&1
     tl=$?

@@ -20,7 +20,7 @@ status_line() {
 
 # lobo 0.1.1 stalls its loop for up to ~8 s as a slow stream
 # starts (lobo#46), and `lobo status` then prints NOTHING and
-# exits 0 (lobo#47). A lobo with ws49 has neither: the stream
+# exits 0 (lobo#47). A lobo with lobo#56 has neither: the stream
 # runs beside the loop, so the first status answers at once, and
 # a status that cannot answer exits 1 by name. The retry stays so
 # the scene still works on 0.1.1: never read an empty status as

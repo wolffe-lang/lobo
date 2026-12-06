@@ -1,5 +1,5 @@
 //! member: true
-//! dryrun — the config dry-run that means something (ws07). Answers
+//! dryrun — the config dry-run that means something. Answers
 //! *what would this config DO with this request*: the matched server,
 //! the matched location with a WHY-IT-LOST trace for every candidate
 //! considered, the effective directives with provenance, and the
@@ -9,9 +9,9 @@
 //! PURITY IS THE DESIGN: this module imports config, http and proxy
 //! ONLY — never conn/serve/tls/net — and every function except
 //! `stat_note` (the --stat opt-in) is a pure function of the model.
-//! The routing answer comes from http.route_traced (ws02's one
+//! The routing answer comes from http.route_traced (`003f3cc`'s one
 //! matcher, instrumented — never a parallel reimplementation) and
-//! proxy.plan/set_headers/rewrite_target (ws03's real decision
+//! proxy.plan/set_headers/rewrite_target (`2d71d0e`'s real decision
 //! logic). The purity witness is the lupin lane: the interpreter has
 //! no sockets and no fs by design, so the dry-run tests running there
 //! IS the no-listener/no-fs proof.
@@ -33,7 +33,7 @@ pub fn version() -> str {
 }
 
 /// The dry-run JSON schema version — a public tooling surface from
-/// day one (the ws08/ws12 convention: version it before anyone
+/// day one (the project's convention: version it before anyone
 /// depends on it). Total.
 pub fn schema() -> int {
     1
@@ -76,7 +76,7 @@ fn empty_probe() -> Probe {
 }
 
 /// Parse one `--request '<method> <scheme>://<host>/<path>'` probe
-/// through ws02's request parser (the absolute-form code path — the
+/// through `003f3cc`'s request parser (the absolute-form code path — the
 /// one target parser this codebase has; never a second URL parser).
 /// The parser's named rejections become PREDICTED refusals: the same
 /// request on the wire would get the same status from the live
@@ -96,7 +96,7 @@ pub fn probe_request(spec: str) -> Probe {
     } else if url.lower().starts_with("http://") {
         p.scheme = "http"
     } else {
-        p.input_err = "--request wants an absolute-form URL (http:// or https://), got \"{url}\" — the dry-run reuses the ws02 target parser's absolute-form path"
+        p.input_err = "--request wants an absolute-form URL (http:// or https://), got \"{url}\" — the dry-run reuses the request target parser's absolute-form path"
         return p
     }
     p.method = method
@@ -213,7 +213,7 @@ pub fn trace_won(tr: http.RouteTrace, kind: str) -> int {
 }
 
 /// The reason code the winning row of `kind` carries ("" when none
-/// won). ws62: the server's is the pick's (`host-match`,
+/// won). lobo#80: the server's is the pick's (`host-match`,
 /// `default-server`, `only-server`). Total.
 pub fn trace_won_why(tr: http.RouteTrace, kind: str) -> str {
     var i: int = 0
@@ -226,10 +226,10 @@ pub fn trace_won_why(tr: http.RouteTrace, kind: str) -> str {
     ""
 }
 
-/// ws62 (px25's finding (a)): the listener a probe connects to — the
+/// lobo#80 (finding (a)): the listener a probe connects to — the
 /// one of its scheme whose port the probe URL names (80 or 443 when it
 /// names none), else the first of its scheme (`plain_addr` or
-/// `ssl_addr`, the pre-ws62 answer). PURE. Total.
+/// `ssl_addr`, the earlier answer). PURE. Total.
 pub fn probe_listener(c: config.Conf, p: Probe, plain_addr: str, ssl_addr: str) -> str {
     let tls = p.scheme == "https"
     let first = if tls { ssl_addr } else { plain_addr }
@@ -312,7 +312,7 @@ pub fn decide(
         return v
     }
 
-    // ws02's one matcher, trace on. ws62 (px25's finding (a)): in the
+    // `003f3cc`'s one matcher, trace on. lobo#80 (finding (a)): in the
     // server the live loop would pick — the probe's listener, then its
     // host (`config.server_pick`)
     let laddr = probe_listener(c, p, plain_addr, ssl_addr)
@@ -330,7 +330,7 @@ pub fn decide(
         return v
     }
 
-    // ws03's proxy decision (same location precedence, same model)
+    // `2d71d0e`'s proxy decision (same location precedence, same model)
     let pl = proxy.plan_at(c, s, p.path)
     if pl.is_proxy {
         v.loc = pl.loc
@@ -358,7 +358,7 @@ pub fn decide(
         if p.scheme == "https" {
             v.kind = "refuse"
             v.status = 502
-            v.note = "proxy_pass over a TLS listener is not wired at this pin (ws05 residue: the response would bypass encryption) — the live server answers a NAMED 502"
+            v.note = "proxy_pass over a TLS listener is not wired at this pin (a named residue: the response would bypass encryption) — the live server answers a NAMED 502"
             return v
         }
         v.kind = "proxy"
@@ -409,7 +409,7 @@ pub fn why_prose(code: str) -> str {
     if code == "not-first-server" {
         return "not the first server block (the reader asked for no listener or host)"
     }
-    // ws62 (px25's finding (a)): the server a request is for — nginx's
+    // lobo#80 (finding (a)): the server a request is for — nginx's
     // rule at the request's listener (config/vhost.lu)
     if code == "only-server" {
         return "the config's only server block"
@@ -462,7 +462,7 @@ pub fn precedence_prose() -> str {
 }
 
 // ------------------------------------------------------------------
-// effective directives: the ws01 -T provenance machinery, filtered to
+// effective directives: the `874a1f6` -T provenance machinery, filtered to
 // the winning chain
 // ------------------------------------------------------------------
 
@@ -556,7 +556,7 @@ pub fn chain_notes(c: config.Conf, loc: int) -> str {
 // by name where it cannot — never guessed
 // ------------------------------------------------------------------
 
-/// The proxy_set_header rows of the winning chain (ws03's REAL
+/// The proxy_set_header rows of the winning chain (`2d71d0e`'s REAL
 /// inheritance — proxy.set_headers), each value resolved through
 /// proxy.expand_var where the dry-run knows the input, UNRESOLVED
 /// with the variable's name where it cannot: `$remote_addr` without
@@ -623,11 +623,11 @@ fn authority_of(upstream: str) -> str {
 }
 
 // ------------------------------------------------------------------
-// TLS selection without TLS: the ws05 selection logic, offline
+// TLS selection without TLS: the `fa4f42d` selection logic, offline
 // ------------------------------------------------------------------
 
 /// What the TLS layer would present for `sni` — config.ssl_select
-/// (the ws05 selection logic) over an ALREADY-RESOLVED SslConf (the
+/// (the `fa4f42d` selection logic) over an ALREADY-RESOLVED SslConf (the
 /// caller loads it; certificates are config files, the one fs the
 /// dry-run's -t half may read). Pure over its inputs.
 pub fn tls_note(s: config.SslConf, sni: str) -> str {
@@ -697,7 +697,7 @@ pub fn stat_note(v: Verdict, req_path: str) -> str {
     "  stat: does not exist — the live answer is 404"
 }
 
-/// The live router's classification, mirrored (ws30, wolf-lang#289
+/// The live router's classification, mirrored (lobo#12, wolf-lang#289
 /// consumed): ONE open that cannot park (`fs_open_mode` 5) and ONE
 /// `fs_fstat` on the handle — the path stat is gone from both, so the
 /// prediction and the demonstration keep agreeing call for call.
@@ -912,7 +912,7 @@ pub fn stanza(
 }
 
 // ------------------------------------------------------------------
-// the JSON twin — schema-versioned, hand-built like the ws08 status
+// the JSON twin — schema-versioned, hand-built like the `cbf52e7` status
 // surface (std.x.json validates it in the tests; the emitter stays
 // dependency-thin and three-lane)
 // ------------------------------------------------------------------
