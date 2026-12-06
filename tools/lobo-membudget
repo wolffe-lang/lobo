@@ -1,5 +1,5 @@
 #!/bin/sh
-# lobo-membudget — the ws10 STRUCTURE AUDIT witness (target 1, the
+# lobo-membudget — the `206f5ab` STRUCTURE AUDIT witness (target 1, the
 # sprint's soul): budgets over a structure that secretly accumulates
 # per-request memory would be theater, so this pins what the audit
 # proved and NAMES what upstream still owes.
@@ -16,24 +16,24 @@
 # WHAT GATES TODAY — the per-response REGION claim (the audit's fix):
 # response-body bytes die with their response. Witnessed
 # DIFFERENTIALLY: the same drive against a 16-byte body and against a
-# 16 KiB body must cost the same memory — before the ws10 region fix
+# 16 KiB body must cost the same memory — before the `206f5ab` region fix
 # the 16 KiB round leaked its ~6.4 MB of bodies (measured ~290 KB/req
 # all-in); after it both rounds cost the same few KB/req. A coarse
 # per-request ratchet also gates (a catastrophic regression trips it).
 #
-# THE HARD GATE (ws57, lobo#66) — memory is FLAT. Through ws56 this
+# THE HARD GATE (lobo#66) — memory is FLAT. Through lobo#70 this
 # paragraph was a named skip: full O(1) was attributed to
 # wolf-lang#191 ("str materializations never join regions"), printed
 # on every run and never failed. #191 closed on 2026-09-13; what kept
 # the memory was lobo, which scoped no region around a pass or a
-# request (ws56 counted it: 2 KB a keepalive request, 10 KB a
-# connection, 4.3 KB an idle pass, never returned). ws57 scopes them,
+# request (lobo#70 counted it: 2 KB a keepalive request, 10 KB a
+# connection, 4.3 KB an idle pass, never returned). lobo#71 scopes them,
 # and three rows gate what the skip only named, each a bound on RSS
 # growth after a warm-up of its own shape:
 #   requests     4,000 keepalive requests (ten connections of 400)
 #   connections  2,000 connections of one request each
 #   idle         10 seconds with 16 kept-alive connections attached
-# the first two under 512 KB and the idle row under 128 KB. At ws56's
+# the first two under 512 KB and the idle row under 128 KB. At lobo#70's
 # trunk (d1bf135) the same rows read 80 MB, 64 MB and 320 KB on
 # macOS arm64, so all three are red there. A bound is an upper one:
 # the page compressor's shrink (below) can only help it, never trip
@@ -116,7 +116,7 @@
 # runner it is reported and not counted. Where /proc is not there
 # (macOS) the row says so and is not counted.
 #
-# THE FILE MEMO (ws58, lobo#67). The plain server now keeps a small
+# THE FILE MEMO (lobo#67). The plain server now keeps a small
 # file's bytes (at most 32 KiB a file, inside the memo region's
 # 1 MiB) and proves them with one stat a request, so a file that is
 # three seconds old is no longer read per response. Both paths are
@@ -134,13 +134,13 @@
 # about 280 bytes behind in wolf 0.2.26's runtime (measured with no
 # lobo code: 5.5 MB per 20,000 procs; wolf-lang#662), and a budgeted
 # response is one proc. The rows read about 1.6 MB and 0.9 MB after
-# ws57 against 81 MB and 65 MB at d1bf135, so they are red at trunk
+# lobo#71 against 81 MB and 65 MB at d1bf135, so they are red at trunk
 # too. What lobo itself still does not return on the plain path is
 # also the runtime's, and far under the bound: its file table grows 4
 # bytes per `fs_open` and its socket table about 57 bytes per accepted
 # connection, neither slot ever reused (wolf-lang#661).
 #
-# THE ORACLE'S OWN NOISE (ws14, measured 2026-09-02 at the 5f99b9f
+# THE ORACLE'S OWN NOISE (`c2b9655`, measured 2026-09-02 at the 5f99b9f
 # bump, macOS/arm64 with the compressor holding ~40 GB): ps(1)'s RSS
 # can SHRINK between two samples when the kernel compresses idle
 # pages, so round A's growth read 6976 / 7792 KB where the steady
@@ -153,19 +153,19 @@
 # the verdict. The compressor's own counters (`vm_stat`) are the
 # evidence a red should be read against.
 #
-# THE CAP, ENFORCED (ws14 — the ws13 adoption landed at the 5f99b9f
+# THE CAP, ENFORCED (the cap adoption landed at the 5f99b9f
 # pin, wolf-lang#219 closed): a SECOND server runs under
 # `memory_budget 40k`, so every budgeted response's body work runs
 # inside a proc under `region r(cap: ledger_cap(40960))` — docs/
 # BUDGET.md's arithmetic — and the suite RE-BASELINES the same rounds
 # through that path: round A'/B' under the same two gates as A/B.
 #
-# ws15 RE-BASELINES THE BREACH ITSELF (D40). ws14 measured the
+# `e1c9d31` RE-BASELINES THE BREACH ITSELF. `c2b9655` measured the
 # ledger's growth law — charge(N) = 16 x pow2ceil(N) - 16 — and found
 # a BAND in which the runtime refused a request the meter had
 # admitted: under the flat 16x envelope (cap 655,360) a 33,000-byte
 # file charged 1,048,560 and died at the join — 503 `site=region`,
-# through a real socket. D40 makes the envelope follow the law
+# through a real socket. The new envelope makes it follow the law
 # (`16 x pow2ceil(budget)`, so 40k caps at 1,048,576) and the band
 # CLOSES. This suite measures the closure end to end: the same
 # 33,000-byte file, the same config, serves 200 in full and the log
@@ -262,7 +262,7 @@ finish() {
         echo "lobo-membudget: $total/$total proxy checks green$rnote (original rigback/memdrive, cpus=${pcpus:-unknown}, warmup=400, drive=$px_requests, RSS growth <512 KB)"
         ;;
     *)
-        echo "lobo-membudget: $total/$total checks green$rnote (bodies O(1) per response, through the capped proc too; D40's band closed — the ws14 breach serves 200 and the meter alone refuses, through a real socket; memory flat over requests, connections and idle time, lobo#66; flat over proxied requests, ws67, and past its warm-up over proxied uploads, lobo#142; the master flat under supervision, ws62)"
+        echo "lobo-membudget: $total/$total checks green$rnote (bodies O(1) per response, through the capped proc too; the envelope's band closed — the old breach serves 200 and the meter alone refuses, through a real socket; memory flat over requests, connections and idle time, lobo#66; flat over proxied requests, and past its warm-up over proxied uploads, lobo#142; the master flat under supervision, lobo#80)"
         ;;
     esac
     exit 0
@@ -339,7 +339,7 @@ while [ $i -lt 512 ]; do
     printf 'AUDIT-BODY-%05d-abcdefghijklmnopqr\n' "$i"
     i=$((i + 1))
 done > "$scratch/w/big.html"
-# over.html: 48 KiB — over the file memo's bound (ws58), under the
+# over.html: 48 KiB — over the file memo's bound, under the
 # small path's 64 KiB: the per-response region's file on the plain
 # server.
 i=0
@@ -347,7 +347,7 @@ while [ $i -lt 1536 ]; do
     printf 'AUDIT-OVER-%05d-abcdefghijklmnopqr\n' "$i"
     i=$((i + 1))
 done > "$scratch/w/over.html"
-# ws58: the memo admits a file once it is three seconds old; let the
+# The memo admits a file once it is three seconds old; let the
 # files age so which path a row takes is the file's size, never the
 # clock.
 sleep 4
@@ -362,7 +362,7 @@ drive() { # drive <count> <path> <desc>
     fi
 }
 
-# ws57 (lobo#66): the hard gate's drives. `quiet_drive` runs one
+# lobo#71 (lobo#66): the hard gate's drives. `quiet_drive` runs one
 # memdrive and answers its exit; `flat` is a gate row — RSS growth
 # across a drive, in KB, under a bound.
 flat_kb=512
@@ -579,11 +579,11 @@ if [ -n "${ga:-}" ] && [ "$diff" -ge 3200 ]; then
     pair " (re-drive)" /over.html "48 KiB" 19200
 fi
 
-# ws57 (lobo#66): the hard gate, on the same server
+# lobo#71 (lobo#66): the hard gate, on the same server
 flat_requests "flat, requests"
 flat_connections "flat, connections"
 flat_idle "flat, idle"
-# ws58 (lobo#67): the kept 16 KiB file, asked for 4,000 times — one
+# lobo#73 (lobo#67): the kept 16 KiB file, asked for 4,000 times — one
 # copy in the memo, nothing per request
 flat_kept() { # flat_kept <label>
     ok=0
@@ -626,11 +626,11 @@ else
 fi
 
 # ---------------------------------------------------------------
-# ws14: THE CAP, ENFORCED — the second server, under a budget
+# THE CAP, ENFORCED — the second server, under a budget
 # ---------------------------------------------------------------
 # band.bin: 33,000 bytes — pow2ceil 65,536 → the ledger charges
-# 1,048,560. Under ws14's flat envelope (655,360) that was a breach;
-# under D40's (16 x pow2ceil(40,960) = 1,048,576) it fits by sixteen
+# 1,048,560. Under `c2b9655`'s flat envelope (655,360) that was a breach;
+# under the new envelope's (16 x pow2ceil(40,960) = 1,048,576) it fits by sixteen
 # bytes, which is the closure this round measures. fits.bin: 32,768
 # bytes — a power of two → 524,272. over.bin: 50,000 bytes — over the
 # DIRECTIVE, so the meter refuses it before any proc is spawned.
@@ -659,7 +659,7 @@ if [ -n "${ga:-}" ] && [ "$diff" -ge 3200 ]; then
     say "note — the capped differential tripped once (the compressor's signature); re-driving the pair on the same server"
     pair " (cap, re-drive)" /big.html "16 KiB" 6400
 fi
-# ws57 (lobo#66): the hard gate through the capped proc
+# lobo#71 (lobo#66): the hard gate through the capped proc
 flat_requests "cap: flat, requests (one proc each)" 4096
 flat_connections "cap: flat, connections (one proc each)" 4096
 if [ -z "${ga:-}" ]; then
@@ -678,8 +678,8 @@ else
     fi
 fi
 
-# D40 re-baseline, through a real socket: the band closed. The file
-# ws14 measured as a runtime refusal is admitted by the meter AND
+# The envelope re-baseline, through a real socket: the band closed. The file
+# `c2b9655` measured as a runtime refusal is admitted by the meter AND
 # fits the envelope now; the meter is the only refusal a config can
 # still reach.
 ask() { # ask <path> — one raw GET, the whole reply on stdout
@@ -696,9 +696,9 @@ rband=$(ask /band.bin)
 got_len=$(len_of "$rband")
 body_len=$(body_of "$rband")
 if printf '%s' "$rband" | head -1 | grep -q '^HTTP/1.1 200 OK' && [ "$got_len" = 33000 ] && [ "$body_len" = 33000 ]; then
-    check "D40 band closed: 33,000 bytes under memory_budget 40k — the ws14 BREACH (charge 1,048,560 against the old 655,360 cap) — serves 200 in full through the proc under the new envelope, 16 x pow2ceil(40960) = 1,048,576" 0
+    check "envelope band closed: 33,000 bytes under memory_budget 40k — the old BREACH (charge 1,048,560 against the old 655,360 cap) — serves 200 in full through the proc under the new envelope, 16 x pow2ceil(40960) = 1,048,576" 0
 else
-    check "D40 band closed: expected 200 with 33000 body bytes, got status '$(printf '%s' "$rband" | head -1)' len=$got_len body=$body_len" 1
+    check "envelope band closed: expected 200 with 33000 body bytes, got status '$(printf '%s' "$rband" | head -1)' len=$got_len body=$body_len" 1
 fi
 r200=$(ask /fits.bin)
 got_len=$(len_of "$r200")
@@ -709,7 +709,7 @@ else
     check "cap fits: expected 200 with 32768 body bytes, got status '$(printf '%s' "$r200" | head -1)' len=$got_len body=$body_len" 1
 fi
 
-# the meter still refuses — and after D40 it is the ONLY refusal a
+# the meter still refuses — and after the re-baseline it is the ONLY refusal a
 # config can reach (the cap is the backstop, not a second meter)
 r503=$(ask /over.bin | tr -d '\r')
 if printf '%s\n' "$r503" | head -1 | grep -q '^HTTP/1.1 503 Service Temporarily Unavailable$' \
@@ -725,9 +725,9 @@ else
     check "the meter still refuses: the site=file event is missing from the log: $(grep budget-exceeded "$scratch/lobo-cap.log" | head -1)" 1
 fi
 if grep -q 'site=region' "$scratch/lobo-cap.log"; then
-    check "D40: NO site=region event in the whole run (got: $(grep -o 'site=region.*' "$scratch/lobo-cap.log" | head -1))" 1
+    check "envelope: NO site=region event in the whole run (got: $(grep -o 'site=region.*' "$scratch/lobo-cap.log" | head -1))" 1
 else
-    check "D40: NO site=region event in the whole run — after the re-baseline no config reaches the runtime's refusal, and the join keeps its witness in tests/serve/budget_cap.lu" 0
+    check "envelope: NO site=region event in the whole run — after the re-baseline no config reaches the runtime's refusal, and the join keeps its witness in tests/serve/budget_cap.lu" 0
 fi
 drive 50 /small.html "the server lives: 50 keepalive requests after the meter's refusal"
 st=$("$LOBO" status -p . -c "$conf2" 2>/dev/null)
@@ -744,8 +744,8 @@ wait "$pid" 2>/dev/null
 fi
 
 # ---------------------------------------------------------------
-# ws67 (lobo#81): THE EXCHANGE BESIDE THE LOOP. Since ws67 every
-# proxied request leaves the loop; since ws69 an idle proc of the pool
+# lobo#98 (lobo#81): THE EXCHANGE BESIDE THE LOOP. Since lobo#98 every
+# proxied request leaves the loop; since lobo#107 an idle proc of the pool
 # handles it on its existing job socket. The loop keeps ints for the
 # row and reuses the slot. The row: a
 # proxied location to the rig's backend (rigback, answering every
@@ -761,7 +761,7 @@ printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 16\r\n\r\
 # server, lobo#1). Its record goes to /dev/null: rigback appends by
 # reading the whole record back and writing it out again, so 2,400
 # padded requests recorded to a file grew it past 24 GB resident
-# (measured on kasumi), and on the 16 GB CI runner the host stopped the
+# (measured on the 16-cpu Linux host), and on the 16 GB CI runner the host stopped the
 # runner. lobo#142: and 128 more for each drive of 64 uploads after it
 # (each connection is asked once more): the cost row's two, and the
 # late row's 200 where there is a /proc to read them by
@@ -815,7 +815,7 @@ while [ $i -lt "$((px_requests / 400))" ]; do
     i=$((i + 1))
     case "$((i * 400))" in 2000|20000|60000) px_snapshot "$((400 + i * 400))" ;; esac
 done
-flat "flat, proxied" "$pb" "$(rss_kb)" "$pok" "$px_requests proxied keepalive requests on $((px_requests / 400)) connections, cpus=$pcpus, exchange pool (ws69)"
+flat "flat, proxied" "$pb" "$(rss_kb)" "$pok" "$px_requests proxied keepalive requests on $((px_requests / 400)) connections, cpus=$pcpus, exchange pool"
 # lobo#142: the uploads' drive, prebuilt, so nothing sits between two
 # drives but a read of the server's memory
 dok=0
@@ -914,11 +914,11 @@ wait "$bpid" 2>/dev/null
 
 if [ "${1:-}" != --proxy-census ]; then
 # ---------------------------------------------------------------
-# ws62 (px25's finding (c)): THE MASTER under supervision. Through
+# lobo#80 (found running lobo on PAX): THE MASTER under supervision. Through
 # 0.1.3 the master rebuilt two lists per hand per pass and built every
 # pass's wait set, probe endpoints and log lines in its root region,
 # never freed: +340 KB a minute at four idle hands on wolf 0.2.27,
-# +259 KB on 0.2.28 (kasumi:~/lanes/ws62/rss-t2{7,8}idle/). Since ws62
+# +259 KB on 0.2.28 (rss-t2{7,8}idle/). Since lobo#80
 # a pass runs in a region and the hand table is stored in place. The
 # row: four hands, nothing served, the master's RSS across 60 s after
 # a 20 s warm-up, under 64 KB.

@@ -7,7 +7,7 @@
 //! fs → native+checked; lupin declines the process trio). Spawns
 //! `target/lobo-debug serve` with `worker_processes 2` and a control
 //! endpoint, then drives the MASTER as a client:
-//!   1. `status` shows `workers: 2` and BOTH hands `serving` (ws17:
+//!   1. `status` shows `workers: 2` and BOTH hands `serving` (`c893226`:
 //!      the master binds the listener and `os_spawn_with` hands it
 //!      down; each hand adopts it by position, so they accept on ONE
 //!      socket — wolf-lang#234/#235 landed, docs/WORKERS.md), each
@@ -64,7 +64,7 @@ fn http_get(port: int, path: str) -> str ! {io} {
 }
 
 /// GET until the body carries `want`, up to ~15 s (the failover
-/// window and a fresh hand's startup both live inside it; ws25 widened
+/// window and a fresh hand's startup both live inside it; a later change widened
 /// every bound in this file ~2.5x — they are ceilings for a HUNG
 /// server, and the box this runs on carries other lanes at load 5–20,
 /// where 6 s tripped). Total.
@@ -137,7 +137,7 @@ fn row_field(row: str, key: str) -> str {
     ""
 }
 
-/// How many of the two hands say `serving`. ws17: the answer is 2 —
+/// How many of the two hands say `serving`. `c893226`: the answer is 2 —
 /// both adopted the master's listener. Total.
 fn serving_count(st: str) -> int {
     var n: int = 0
@@ -195,7 +195,7 @@ fn main() -> !int {
     write_conf(confp, hp, cp, "ws16_e2e/A")?
 
     var argv = List[str]()
-    // ws25 (lobo#1): the ABSOLUTE path. A master this test leaves behind
+    // lobo#1: the ABSOLUTE path. A master this test leaves behind
     // (a failure path's `os_kill` is SIGKILL; the runner's ceiling) then
     // carries this checkout's root in argv[0], where the rig's reaper
     // (tools/lib-rigproc.sh) looks; a relative `target/lobo-debug` named
@@ -244,7 +244,7 @@ fn main() -> !int {
 
     print("step 2: a GET, the hands' own stanzas, a scrape")
     // 2. served, and every hand says what it is and what it has taken
-    // ws25: a POLL, not a one-shot — under load a hand that has just
+    // A POLL, not a one-shot — under load a hand that has just
     // come up can accept and close without answering, and a single
     // GET reads that as "" (the runner saw this trap at load 5–20)
     assert(poll_body(hp, "hands-A-body"), "a GET is served (polled)")
@@ -255,7 +255,7 @@ fn main() -> !int {
         own.contains("worker: {s1}\nlistening: true\n"),
         "hand 1's own stanza names itself and says it is listening: {own}",
     )
-    assert(own.contains("\naccepted: "), "…and carries its accept count (ws17): {own}")
+    assert(own.contains("\naccepted: "), "…and carries its accept count: {own}")
     let other = shell.control_fetch(ep_o, "status") else |_| { "" }
     assert(
         other.contains("worker: {o1}\nlistening: true\n"),
@@ -271,7 +271,7 @@ fn main() -> !int {
     // 3. THE DISTRIBUTION. A run of connection-per-request GETs, then
     // both hands' accept counters read off the master's own rows: the
     // kernel spread them across the processes. This is the assertion
-    // ws16 could not make, and the whole of W6's first half.
+    // `3a9462d` could not make, and the whole of W6's first half.
     let before1 = accepted_of(st1, 1)
     let before2 = accepted_of(st1, 2)
     assert(before1 >= 0 && before2 >= 0, "both rows carry accepted=: {st1}")
@@ -283,11 +283,11 @@ fn main() -> !int {
         assert(b.contains("hands-A-body"), "GET {g} of the distribution run: {b}")
         g = g + 1
     }
-    // ws25: KEEP SENDING while the counters are read. This host
-    // distributes nothing over the shared listener (s137 — the hands
+    // KEEP SENDING while the counters are read. This host
+    // distributes nothing over the shared listener (the hands
     // race, and a hand the scheduler has parked loses every race
     // for as long as it is parked), so on a loaded box sixty
-    // connections have all gone to one hand (G5 of ws25, at line
+    // connections have all gone to one hand (G5, at line
     // 300 of the staged file, the assert's only witness). The
     // assertion is the same — accepts reach BOTH hands — over up to
     // ~600 more connections rather than a 2 s poll that sent none.

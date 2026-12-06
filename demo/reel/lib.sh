@@ -1,7 +1,7 @@
 # lib.sh: sourced by every reel script. POSIX sh.
 #
 # One variable decides the public address: REEL_PUBLIC_URL.
-#   default -> https://wolf.espadonne.com, the named tunnel
+#   default -> https://wolf.example.com, the named tunnel
 #              wolf-demo, run from REEL_TUNNEL_CONFIG (default:
 #              ./tunnel.yml beside the scripts, else the one in
 #              ~/scratch/wolf/lobo-demo)
@@ -24,9 +24,9 @@ cd "$REEL" || exit 2
 LOGS=$SITE/logs
 PORT=${REEL_PORT:-8088}   # must match `listen` in conf/site.conf
 LOCAL=http://127.0.0.1:$PORT
-OUTSIDE=${REEL_OUTSIDE:-almanta}
+OUTSIDE=${REEL_OUTSIDE:-outside-host}
 H1="hello from wolf</h1>"   # v1 and scene 4's v2 both match
-REEL_PUBLIC_URL=${REEL_PUBLIC_URL:-https://wolf.espadonne.com}
+REEL_PUBLIC_URL=${REEL_PUBLIC_URL:-https://wolf.example.com}
 if [ -f "$REEL/tunnel.yml" ]; then
     REEL_TUNNEL_CONFIG=${REEL_TUNNEL_CONFIG:-$REEL/tunnel.yml}
 else

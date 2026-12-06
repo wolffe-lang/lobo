@@ -7,10 +7,10 @@ scene "2. the dry run that means something"
 say "three locations. which one serves /files/big.bin?"
 run "grep location conf/site.conf"
 beat
-run "lobo -t --request 'GET http://wolf.espadonne.com/files/big.bin' 2>/dev/null | grep -E '^location|candidate|^decision'"
+run "lobo -t --request 'GET http://wolf.example.com/files/big.bin' 2>/dev/null | grep -E '^location|candidate|^decision'"
 beat
 say "and the home page?"
-run "lobo -t --request 'GET http://wolf.espadonne.com/' 2>/dev/null | grep -E '^location|candidate|^decision'"
+run "lobo -t --request 'GET http://wolf.example.com/' 2>/dev/null | grep -E '^location|candidate|^decision'"
 if nginx_side; then
     beat
     say "nginx -t, same locations (lobo-only lines cut)"

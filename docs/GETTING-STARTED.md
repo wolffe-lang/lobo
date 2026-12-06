@@ -96,8 +96,8 @@ that proves it against a pinned real nginx on every commit.
 
 The release archives are wolf's release tier: `x86_64-unknown-linux-gnu`
 and `aarch64-apple-darwin`. **Windows x86-64 and linux aarch64 have no
-archive**: wolf's LLVM release tier does not serve them until s60c
-upstream, and lobo refuses to build one because the binary would not
+archive**: wolf's LLVM release tier does not serve them yet,
+and lobo refuses to build one because the binary would not
 run. The gap closes when the tier does.
 
 ## Building from source

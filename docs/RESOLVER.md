@@ -1,10 +1,10 @@
-# The name resolves in time (ws13)
+# The name resolves in time
 
 nginx resolves a `proxy_pass http://name` once, at load, and never
 again, so a backend that moves is a 502 until someone reloads. That
 is trac #1064's complaint and report 11 §2 item 9's evidence: "async
 DNS for upstreams", STRONG demand, the last strong-evidence item
-wsc03 left unshipped. lobo before ws13 was worse on one axis and
+the previous campaign left unshipped. lobo before `121a93c` was worse on one axis and
 better on the other: the name reached `net_connect` as text and the
 host resolver answered it at every dial, synchronously, on the
 ONE poll loop's thread, with no deadline. Fresh addresses, but a slow
@@ -23,10 +23,10 @@ once on a second connection, a STATIC request, timing both:
 
 | | `static-ms` (the second connection) | `proxied-ms` | `cached-ms` (a second request for the name) |
 |---|---|---|---|
-| **before** — the name resolved inline on the loop thread (the pre-ws13 shape, measured by disabling the wait) | **805** | 805 | 1 |
+| **before** — the name resolved inline on the loop thread (the shape before `121a93c`, measured by disabling the wait) | **805** | 805 | 1 |
 | **after** — the request parks; the loop keeps serving | **1** | 836 | 0 |
 
-Measured 2026-09-02 on macOS/arm64 at the ws13 pin trio. The before
+Measured 2026-09-02 on macOS/arm64 at the `121a93c` pin trio. The before
 row is the stall: the static request waited the resolver's whole
 delay although it needed no name at all. In the after row the static
 request answers in one millisecond while the resolver holds its
@@ -146,7 +146,7 @@ own, and the table above lists them.
 
 ## Observability
 
-- Events (ws09 vocabulary, appended, nothing renamed; docs/
+- Events (`f283537` vocabulary, appended, nothing renamed; docs/
   DRAIN.md has the table): `upstream-resolved host=<h> addrs=<n>
   ttl-ms=<ms> took-ms=<ms>` at notice; `upstream-resolve-failed
   host=<h> reason=<nxdomain|servfail|refused|noaddr|malformed|rcode|
@@ -154,7 +154,7 @@ own, and the table above lists them.
   emission seam.
 - Metric: `lobo_upstream_resolutions_total{result="ok"|"failed"}`, a
   fixed two-value label set, both series always present; the reason
-  lives in the event, and the ws12 cardinality fence keeps it out of
+  lives in the event, and the `e6c3920` cardinality fence keeps it out of
   a label.
 
 ## The asks, filed not absorbed

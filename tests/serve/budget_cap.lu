@@ -4,23 +4,23 @@
 //! conforms: err.union, err.propagate, mem.region.cap.1, mem.region.cap.3, conc.proc.exit
 //! stage-src: serve budget conn tls proxy http config obs metrics resolver
 //!
-//! ws62, at wolf 0.2.28: the checked machine RUNS procs now (s226,
-//! ruling #63), so the `checked-refuses` line this file carried is
+//! lobo#80, at wolf 0.2.28: the checked machine RUNS procs now (wolf-lang#657),
+//! so the `checked-refuses` line this file carried is
 //! gone, and the checked lane is not declared: it runs the file to the
 //! end but answers row 4's breach as `cls=0 wcode=0 rt=18` — its
 //! ledger charges the 18-byte body under the 64-byte cap, where the
 //! native ledger's envelope breached it through wolf 0.2.41 (a
 //! region's ledger units are per tier — the wolf guide's "compare
 //! relations, never numbers";
-//! kasumi:~/lanes/ws62/t-chk.log). Native is the tier lobo ships; the
+//! t-chk.log). Native is the tier lobo ships; the
 //! cap's relations are pinned there.
 //!
-//! THE CAP IS ENFORCED BY THE RUNTIME (ws13 built it on a side branch;
-//! ws14 lands it at the 5f99b9f pin, wolf-lang#219 closed): a budgeted
+//! THE CAP IS ENFORCED BY THE RUNTIME (built first on a side branch;
+//! `c2b9655` lands it at the 5f99b9f pin, wolf-lang#219 closed): a budgeted
 //! request's body work runs inside a proc under `region r(cap: n)`,
 //! and the four relations this witness pins are the whole adoption:
-//!   1. budget OFF (0): the pre-ws13 path — no proc, the body in an
-//!      uncapped per-response region, ws12's `mem_rt` measured
+//!   1. budget OFF (0): the earlier path — no proc, the body in an
+//!      uncapped per-response region, `e6c3920`'s `mem_rt` measured
 //!      in-loop as before;
 //!   2. a budget whose LEDGER envelope covers the body (4k for an
 //!      18-byte file: cap 65536 ≥ the 496 the runtime charges): the
@@ -35,7 +35,7 @@
 //!   4. THE JOIN, driven directly (`budget.run_small` on a loopback
 //!      pair): a cap the body cannot fit (32) dies at the read with
 //!      fault(alloc-contract), contained at the proc boundary
-//!      ([mem.region.cap.3], D68) and reported as class 2 with NOTHING
+//!      ([mem.region.cap.3]) and reported as class 2 with NOTHING
 //!      on the pipe (a killed proc wrote nothing); a roomy cap answers
 //!      class 0 with the measured bytes back through the pipe. The
 //!      BOUNDARY is pinned on both sides: at wolf 0.2.42 a list's header
@@ -43,16 +43,16 @@
 //!      peaks at exactly 64 and a 64-byte cap answers class 0 with
 //!      rt=64, where through 0.2.41 the same cap breached. A runtime
 //!      change that moves the header shows here as a moved boundary.
-//! serve maps class 2 to the 503 with a name (site=region). ws15's
-//! D40 re-baselines the envelope to `16 x pow2ceil(budget)` (the
-//! growth law ws14 measured), which CLOSES the band in which the
+//! serve maps class 2 to the 503 with a name (site=region). `e1c9d31`'s
+//! The cap work re-baselines the envelope to `16 x pow2ceil(budget)` (the
+//! growth law `c2b9655` measured), which CLOSES the band in which the
 //! runtime refused a body the meter had admitted: relation 5 below is
 //! the backstop theorem, asserted over the whole shape space the
 //! meter can admit, and `tools/lobo-membudget`'s cap rounds are its
 //! end-to-end half (the same 33,000-byte file that answered 503 at
-//! ws14 now serves 200 through a real socket). The direct join —
+//! `c2b9655` now serves 200 through a real socket). The direct join —
 //! relation 4 — is what keeps `site=region` witnessed at all, because
-//! after D40 no config can reach it. `live_region_bytes()` is back at its
+//! after that no config can reach it. `live_region_bytes()` is back at its
 //! baseline after all of it: the proc's regions were reclaimed BEFORE
 //! each reason delivered.
 //! Lanes: native runs it; the checked lane is the UB machine, which
@@ -117,7 +117,7 @@ fn drive(c: config.Conf, req: str, budget: int, pw: int, pr: int) -> serve.ReqOu
     }
     let cut = req.find("\r\n\r\n") else req.len
     let head = req[0..cut]
-    // ws57: the request READS the resolver and the memo table and
+    // The request READS the resolver and the memo table and
     // notes what it would have stored (`fu`); nothing here keeps it
     let rs = resolver.new()
     let ft = serve.file_kinds_new()
@@ -160,7 +160,7 @@ fn pow2ceil_t(n: int) -> int {
 }
 
 fn main() -> !int {
-    // ws29 (lobo#2): the scratch lives under `target/`, the one
+    // lobo#11 (lobo#2): the scratch lives under `target/`, the one
     // directory this repo already treats as disposable and gitignores.
     // It used to be the bare relative path `ws13_cap`, which landed in
     // whatever the runner's cwd was — the REPO ROOT — and survived
@@ -186,25 +186,25 @@ fn main() -> !int {
     let get = "GET /small.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
 
     // 2. the envelope holds: the proc path, the number comes back.
-    // FIRST — an order that was load-bearing from ws14 to ws15 (the
+    // FIRST — an order that was load-bearing from `c2b9655` to `e1c9d31` (the
     // checked machine answered `io` at net_deadline on a socket the
     // server had reset-closed, wolf-lang#224, so the named C1 refusal
     // had to be reached before any client read) and is HISTORY at the
-    // 31170d1 pin: s135 arms the deadline on a reset socket, exactly
+    // 31170d1 pin: wolf-lang#229 arms the deadline on a reset socket, exactly
     // as native's timer wheel does, and region_measured.lu now reads
     // its reply through `?` on every lane. The order stays as it was
-    // so the drives' numbering below keeps reading against ws14's
-    // report; nothing depends on it any more (D41's residue retired).
+    // so the drives' numbering below keeps reading against `c2b9655`'s
+    // report; nothing depends on it any more (the deferred rig residue retired).
     let r1 = drive(c, get, 4096, pipe.0, pipe.1)?
-    // D40 (ws15): the envelope is 16 x pow2ceil(budget), not a flat
+    // The envelope is 16 x pow2ceil(budget), not a flat
     // 16x. At a power of two the two agree (which is why 4096 reads
-    // the same as it did at ws14); everywhere else the new envelope
+    // the same as it did at `c2b9655`); everywhere else the new envelope
     // is the larger, by up to 2x.
     assert(serve.ledger_cap(4096) == 65536, "at a power of two: 16 x 4096")
     assert(serve.ledger_cap(1) == 16, "pow2ceil(1) = 1")
     assert(serve.ledger_cap(1000) == 16384, "pow2ceil(1000) = 1024, not 1000")
     assert(serve.ledger_cap(1025) == 32768, "just past a power of two, the envelope doubles")
-    assert(serve.ledger_cap(40960) == 1048576, "the ws14 band's budget: 40k -> 16 x 65536")
+    assert(serve.ledger_cap(40960) == 1048576, "the band's budget: 40k -> 16 x 65536")
     assert(serve.ledger_cap(71680) == 2097152, "the stream witness's budget: 70k -> 16 x 131072")
     print("envelope: {r1.acc.status} rt>0 {r1.mem_rt > 0} site={r1.bud_site}")
 
@@ -243,9 +243,9 @@ fn main() -> !int {
         "join: normal cls={ok.cls} wcode={ok.wcode} rt>0 {ok.rt > 0} | breach cls={breach.cls} wcode={breach.wcode} rt={breach.rt} | boundary cls={edge.cls} wcode={edge.wcode} rt={edge.rt}",
     )
 
-    // 5. THE BACKSTOP THEOREM (D40, ws15). The ledger's growth law is
-    // charge(N) = 16 x pow2ceil(N) - 16 (ws14's measured table, in
-    // docs/BUDGET.md). Under the D40 envelope every body the METER
+    // 5. THE BACKSTOP THEOREM (`e1c9d31`). The ledger's growth law is
+    // charge(N) = 16 x pow2ceil(N) - 16 (`c2b9655`'s measured table, in
+    // docs/BUDGET.md). Under the envelope every body the METER
     // admits — N <= budget for the small path, one 64 KiB chunk for
     // the stream path — is strictly under the cap, so the runtime can
     // no longer refuse a request lobo let in. Asserted here over the

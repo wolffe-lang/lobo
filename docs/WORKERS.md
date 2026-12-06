@@ -1,22 +1,22 @@
-# Many hands (ws16, ws17)
+# Many hands
 
 nginx's `worker_processes N` is the directive that makes one server
 use N cores: a master binds the listening sockets, forks N workers,
 and the kernel hands each new connection to whichever worker accepts
 it first. This page is the CONTRACT for lobo's version of that
-directive under D73, prefork through `os.process`. Each hand keeps its
+directive under the many-hands plan, prefork through `os.process`. Each hand keeps its
 poll-based serving loop. Large-body streams and proxied exchanges now run
 beside that loop in wolf procs; the task layer is involved there, not in
 the master's process-spawn protocol.
 
-ws16 built the machinery and MEASURED that the cores stayed idle:
+`3a9462d` built the machinery and MEASURED that the cores stayed idle:
 wolf had no `SO_REUSEPORT` and no descriptor inheritance, so N hands
 were one server and N-1 standbys, and the loop time-sliced with
 deadlines instead of waiting on readiness. Three issues came out of
 that page (wolf-lang#233, #234, #235) and one of them was #127's
 customer report.
 
-At ws17 all three landed and lobo consumed them. The
+At `c893226` all three landed and lobo consumed them. The
 master binds the listeners and hands them down; every hand accepts on
 the same socket; `auto` asks the host how many cores it has; and the
 serving loop blocks on one `net_wait` instead of a deadline per
@@ -29,7 +29,7 @@ thing that is still in the way, and the numbers.
 ```nginx
 worker_processes 4;      # four hands
 worker_processes auto;   # one per cpu — where the host will say how many
-worker_processes 1;      # the default: one process, ws15's lobo, untouched
+worker_processes 1;      # the default: one process, the single-process lobo, untouched
 ```
 
 Main context, one argument, nginx's grammar and nginx's `-t`
@@ -39,13 +39,13 @@ One named delta in the reader: `0` serves as 1 (nginx accepts a master
 with no hands, which serves nothing).
 
 `auto` reads `os_cpus()` (`[os.cpus]`, wolf-lang#233, landed at the
-ws17 pin), and the number it answers is schedulable cores, not
+`c893226` pin), and the number it answers is schedulable cores, not
 installed ones: it honours a cgroup cpu quota and a cpu affinity
 mask. A container given two cpus of quota on a sixty-four-core host
-answers 2, where ws16's reader counted `processor` rows in
+answers 2, where `3a9462d`'s reader counted `processor` rows in
 `/proc/cpuinfo` and answered 64, starting sixty-two hands that would
 never get a core between them. So the retirement of that reader is a
-bug fix, not a shortening. ws16's macOS notice retires: the call
+bug fix, not a shortening. `3a9462d`'s macOS notice retires: the call
 answers there (`hw.ncpu`), on linux, and on windows
 (`GetSystemInfo`). A host that cannot answer at all is the `io` row,
 and lobo says so and runs one worker, which is a different sentence
@@ -63,7 +63,7 @@ With N >= 2, the process that ran `lobo serve` is the master:
 - it loads and validates the config, refuses a second master (the
   stale-pid check), writes the pid file, binds the config's `control`
   endpoint, and arms signal reception;
-- it binds the http and TLS listeners (ws17; since ws62 every
+- it binds the http and TLS listeners (`c893226`; since lobo#80 every
   distinct `listen` address of every server, not the first of each kind), nginx's shape, and
   reachable at this pin for the first time. It never ACCEPTS on them:
   they are not in its wait set. It holds them for its whole life,
@@ -76,20 +76,20 @@ With N >= 2, the process that ran `lobo serve` is the master:
   that numbering is the contract, so the master never learns a
   descriptor number and a hand is told only how many rode down. Three
   internal flags, none of them on the usage page: an operator never
-  types any of them. (ws17 passed a fourth, `--hands N`, so a hand
-  could compute its accept TURN; the turn retired at ws18 and the flag
+  types any of them. (`c893226` passed a fourth, `--hands N`, so a hand
+  could compute its accept TURN; the turn retired at `04e0840` and the flag
   with it, since a free-for-all hand has no reason to know how many
-  siblings it has). ws62 adds three more, for the same reasons:
+  siblings it has). lobo#80 adds three more, for the same reasons:
   `--generation G --generation-id H`, the master's generation and its
   config id, so a REPLACEMENT starts at the generation its siblings are
-  at (px25's finding (b): through 0.1.3 it came back at 1), and says
+  at (found running lobo on PAX: through 0.1.3 it came back at 1), and says
   so in a `warn` line when the file on disk is no longer generation
   G's — nginx's master hands a new worker its own copy of the config,
   lobo's hands read the file (a named delta; `reload` makes them one
   again); and `--listeners P1,P2|T1,T2`, every listener of every
   server in descriptor order (plaintext, then TLS), so a hand adopts
-  each as what it is whatever the file says by now (px25's finding
-  (a): through 0.1.3 the set was one plaintext and one TLS listener);
+  each as what it is whatever the file says by now (found running lobo
+  on PAX: through 0.1.3 the set was one plaintext and one TLS listener);
 - it supervises them (below) and fans every verb out.
 
 A hand is `serve_main`, today's one poll loop, with four
@@ -132,11 +132,11 @@ what it prints there is not visible: the corpus runner does not echo
 a test's stdout, only its verdict, so linux's delivery policy in this
 page is upstream's own measurement (`[os.net.listen.opts]`: a 4-tuple
 hash, every hand accepts), not lobo's. lobo does not take this shape
-BY DEFAULT. On macOS it would be ws16's posture with a different
+BY DEFAULT. On macOS it would be `3a9462d`'s posture with a different
 cause; on linux it would work, and a server that picks its
 architecture per host is a server with two architectures.
 
-**ws32 (lobo#5): the shape is the operator's to ask for, in nginx's
+**lobo#15 (lobo#5): the shape is the operator's to ask for, in nginx's
 own words — `listen ADDR reuseport;`** (nginx's flag, nginx's default:
 off). With it the master binds NOTHING for that listener (a group
 member that never accepts would swallow its hash share of the
@@ -146,7 +146,7 @@ hand binds its OWN member with `net_listen_with(addr, true, 0)`
 (never spent: a member's queue is never raced) and serves; a
 replacement hand binds a fresh member. The kernel then wakes ONE hand
 per connection instead of all N, which is the herd's whole cost
-(`docs/PROFILE.md`, the ws32 addendum: the candidate measured alone
+(`docs/PROFILE.md`, the lobo#15 addendum: the candidate measured alone
 against the inherited socket on one VM). What the flag buys per host
 is what it buys nginx: linux distributes by 4-tuple hash; macOS hands
 every SYN to the newest bound member (so N hands are one server and
@@ -155,7 +155,7 @@ there as nginx honors it, documented, never detected); a host whose
 runtime refuses the option BY NAME (windows, `[os.net.listen.opts]`
 `unsupported` — `docs/platforms.md` says why the alias to
 `SO_REUSEADDR` is refused) gets the bind WITHOUT it, one notice per
-hand, and the hands fall to ws16's bind-and-stand-by posture behind
+hand, and the hands fall to `3a9462d`'s bind-and-stand-by posture behind
 one holder. The trade is nginx's too: a hand that dies takes the
 connections queued on its own member with it (the shared queue loses
 none), so the kill-9 window in this shape is the queue's depth, not a
@@ -163,7 +163,7 @@ request. `tests/shell/reuseport_e2e.lu` is the witness: two hands,
 two members, every connection of a run reaches SOME member (the split
 is printed, never asserted — it is the host's), a stopped hand is
 replaced by one that binds for itself. Measured on the CI runner
-(ws32, one VM, the flagged tree ÷ the inherited socket): N=4 close
+(lobo#15, one VM, the flagged tree ÷ the inherited socket): N=4 close
 **1.044x** the req/s, `accept4` 1.09 → 1.00, the reactor's rows to
 zero, 10.29 → 9.76 syscalls a connection; keepalive 1.016x; the
 parity ledger carries both numbers.
@@ -181,13 +181,13 @@ lobo-prefork: ok — 90 connections reached ALL THREE hands
               (rows with accepted>0: 3; counts: 36/29/26)
 ```
 
-That is the ws18 head: free-for-all, with the accept turn deleted.
-ws17 read 28/32/31 through the turn on the same rig; the split
+That is the `04e0840` head: free-for-all, with the accept turn deleted.
+`c893226` read 28/32/31 through the turn on the same rig; the split
 survives the deletion, which is the thing that had to be re-checked,
 because the turn assigned slices by ordinal and the kernel does not.
 
 It is a gauntlet step, so CI asserts it on linux too, in the
-same run, on the runner's own kernel, at the ws18 head:
+same run, on the runner's own kernel, at the `04e0840` head:
 
 ```
 corpus: 253/253 lane-runs green
@@ -208,7 +208,7 @@ not a fixed shape and is not asserted as one (a second CI run over the
 same three hands read 34/25/32): the kernel picks, and what the step
 asserts is that every hand is picked.
 
-Since ws75 (lobo#119) the step no longer asserts that every hand is
+Since lobo#123 (lobo#119) the step no longer asserts that every hand is
 picked. With one socket and three accepters, which process takes a
 connection is the kernel's choice. `accept` promises no waiter a share,
 and the old row read as a regression when one hand got none: twice in
@@ -227,7 +227,7 @@ step now asserts what lobo does control, two ways:
 
 That is a directed connection per hand, which no split can give. The
 counts behind the change, and the run that went red for another reason,
-are in `notes/ws75-the-sweep.md`. The DISTRIBUTION and
+are in lobo#123. The DISTRIBUTION and
 the #242 observable are measured on both; the `req/s` table below is
 macOS only, because the bench is not a gauntlet step (a
 number depends on the box) and no CI job runs it. The linux numbers
@@ -239,7 +239,7 @@ and `net_adopt_listener` is `unsupported`, refused under that name,
 because a `SOCKET` is not a small stable number a parent can hand over
 by position. lobo's fallback is automatic and says so: a spawn that
 answers `unsupported` drops to `os_spawn` with no descriptors and the
-hand binds and stands by, which is ws16's posture kept alive for
+hand binds and stands by, which is `3a9462d`'s posture kept alive for
 this reason. Still CLAIMED rather than measured; lobo has no windows
 lane.
 
@@ -253,7 +253,7 @@ as specified: `[os.net.wait]` is level-triggered and reports what
 it saw. It is the thing a program that shares a listener owes the
 kernel.
 
-What lobo does about it, since ws18, is nothing, and that is the
+What lobo does about it, since `04e0840`, is nothing, and that is the
 design. Every hand keeps both listeners in its wait set on every
 pass. A hand that loses the race calls `net_accept` on a queue a
 sibling has already emptied, and from its side that is
@@ -263,7 +263,7 @@ and answers `timeout` when it runs out (`[os.net.accept]`). The budget
 is `arm_accept`'s 5 ms, armed once at acquisition. A lost race costs
 5 ms and nothing else.
 
-It was not always nothing. At the ws17 pin `net_accept` awaited
+It was not always nothing. At the `c893226` pin `net_accept` awaited
 readiness with the socket's deadline and then ran a *blocking*
 `accept(2)`: the deadline governed only the wait, so a losing hand
 parked in the syscall until the next connection arrived: alive at
@@ -277,11 +277,11 @@ Isolated three ways: the non-blocking ask (`net_wait(fds, 0)`) does
 not park, the blocking one does, and removing the connection handles
 from the wait set does not help, so it is the listener.
 
-ws17 shipped nginx's own answer meanwhile: hands took 10 ms TURNS off
+`c893226` shipped nginx's own answer meanwhile: hands took 10 ms TURNS off
 the wall clock (`shell.accept_turn`, `accept_wait_ms`,
 `accept_slice_ms`, and a `--hands N` flag on the hand's argv), so
 exactly one hand held the listener at any instant and there was no
-race to lose. s138 closed #242 and ws18 deleted all of it: 84
+race to lose. wolf-lang#244 closed #242 and `04e0840` deleted all of it: 84
 lines of pure surface (`src/shell/shell.lu` net −106 with the
 plumbing), four guard sites in the loop, one flag, one test section.
 What the deletion bought is in the measurement below, and it
@@ -292,7 +292,7 @@ keepalive connections was woken by the ROUND, not by its sockets.
 A turn drains, and so does a free-for-all. Up to 64 accepts a
 pass, each after the first guarded by a zero-deadline `net_wait` on
 the listener alone, the ask that cannot block. That shape is older
-than the turn (ws17) and outlives it: it keeps the common case one
+than the turn and outlives it: it keeps the common case one
 syscall wide. The difference is that a sibling can now empty the queue
 between the ask and the take, which is the race `[os.net.accept]`
 bounds.
@@ -355,7 +355,7 @@ its end does, which is nginx's behaviour everywhere. On Linux a hand
 that is running and does not accept is still replaced as below. The
 decision is one function, `shell.hand_verdict`. The rule for the rest:
 
-- a hand is probed at most every 200 ms (ws17). The probe is a
+- a hand is probed at most every 200 ms. The probe is a
   fresh TCP connection every time (there is no channel between a
   master and its hands; nginx has a socketpair, and #235's inherited
   descriptor is what would give lobo one), so probing every pass is
@@ -364,7 +364,7 @@ decision is one function, `shell.hand_verdict`. The rule for the rest:
   itself, and a transient `connect` failure on a HEALTHY hand reads as
   silence: three of them reap a hand that was serving fine, which an
   e2e run did before the interval existed. 200 ms is the rate a
-  supervisor needs, because since ws17 a dead hand costs no
+  supervisor needs, because since `c893226` a dead hand costs no
   availability at all (its siblings are already accepting) and the
   probe governs how fast the slot is REFILLED, not how fast service
   returns;
@@ -381,7 +381,7 @@ decision is one function, `shell.hand_verdict`. The rule for the rest:
   `restarts` bumped: `worker-started … restarts=1`. A hand that died
   inside a second of starting is replaced after a 250 ms pause, so a
   config that kills every hand at once cannot spin the master;
-- **since ws72 (0.1.6, lobo#110), a replacement first checks the
+- **since lobo#112 (0.1.6, lobo#110), a replacement first checks the
   executable's startup identity.** The master takes one `fs_stat` of
   `os_exe()` at start: device, inode, size and mtime (nanoseconds where
   answered). Before every later spawn, including a retry of a failed
@@ -432,9 +432,9 @@ decision is one function, `shell.hand_verdict`. The rule for the rest:
   close it). `kill -TERM` at the master is the orderly path:
   TERMINATE is `stop`, and `stop` fans out first.
 
-What a crash costs now: ws16 measured a 78 ms FAILOVER window
+What a crash costs now: `3a9462d` measured a 78 ms FAILOVER window
 here, where the serving hand died, the port came free, and a standby's
-next retry took it. ws17 has nothing to fail over, since every
+next retry took it. `c893226` has nothing to fail over, since every
 survivor already holds the same socket, so `tools/lobo-prefork`
 measures a REQUEST instead of a failover, and prints it beside the
 clock driver's own cost:
@@ -442,7 +442,7 @@ clock driver's own cost:
 ```
 lobo-prefork: ok — the service did not blink across the crash
               (gap: 43 ms, MEASURED — minus the clock driver's own
-              385 ms; ws16 measured 78 ms of FAILOVER here, ws17
+              385 ms; an earlier run measured 78 ms of FAILOVER here, this one
               measures a request)
 ```
 ## The verbs fan out
@@ -452,7 +452,7 @@ in ordinal order (docs/CONTROL.md is the verb page):
 
 | verb at the master | what the master does | what each hand does |
 |---|---|---|
-| `reload` | parses FIRST (D2: a rejected config reaches no hand and the reply names the generation that kept serving), advances its own configuration generation, then sends `reload` to hand 1, then hand 2, … | the ws08 in-process swap: a new generation serves, the old one DRAINS in place and retires — per process, watchable on that hand's own stanza |
+| `reload` | parses FIRST (D2: a rejected config reaches no hand and the reply names the generation that kept serving), advances its own configuration generation, then sends `reload` to hand 1, then hand 2, … | the `cbf52e7` in-process swap: a new generation serves, the old one DRAINS in place and retires — per process, watchable on that hand's own stanza |
 | `quit` | fans out, then waits for every hand to go, reaps each, exits 0 | drains and exits |
 | `stop` | fans out, gives each hand a moment, kills what is left | stops fast |
 | `reopen` | fans out; cycles its own error log | cycles its outputs |
@@ -460,20 +460,20 @@ in ordinal order (docs/CONTROL.md is the verb page):
 | `ping`, `upgrade` | answers itself | — |
 
 The reply names the fan-out: `reload complete (generation 2)
-workers=3/3`. The prefix is ws15's, so every script and every
+workers=3/3`. The prefix is `e1c9d31`'s, so every script and every
 differential row that reads it still reads it; the suffix is the
 count of hands that took the verb.
 
 Rolling replacement is still NOT what a lobo reload does, and the
 reason changed. nginx's reload STARTS new workers on the new config
 and tells the old ones to finish; the new workers accept on the
-inherited socket, so no connection is refused. ws16 could not do that
-at all, because a socket could not be handed to a new process. ws17
+inherited socket, so no connection is refused. `3a9462d` could not do that
+at all, because a socket could not be handed to a new process. `c893226`
 can: the master holds the listeners and `os_spawn_with` hands them to
 any child it starts, which is what the supervision path already
 does when it REPLACES a hand. What stops lobo doing it for `reload` is
 no longer the language; it is that the in-place generational drain
-(ws08) is a better answer for the same money, since an operator
+is a better answer for the same money, since an operator
 watches generation 1 drain beside generation 2 on the SAME hand's
 stanza, with no process churn and no window at all, and row 2 of the
 control differential (zero refusals across a reload) is a row lobo
@@ -505,12 +505,12 @@ worker 2: serving control=127.0.0.1:52357 generation=2 live=1 accepted=32 events
 worker 3: serving control=127.0.0.1:52358 generation=2 live=0 accepted=31 events=9 live-region-bytes=65536 budget-503s=0 restarts=0
 ```
 
-`accepted=` is ws17's field and the sprint's instrument.
+`accepted=` is `c893226`'s field and the sprint's instrument.
 It sits after `live=` in the master's row and is APPENDED as a third
 head line to a hand's own stanza; every earlier fact keeps its name
 and its value, and both readers key on `field=` rather than on
 position (`shell.stanza_int`, `stanza_field_sum`), so nothing that
-read a ws16 row stops reading one. With every hand
+read a `3a9462d` row stops reading one. With every hand
 accepting on one socket, the only way to SEE the kernel distributing
 the work is to ask each hand what it took, so an operator reads
 distribution off `lobo status` the way this page's numbers were read,
@@ -523,7 +523,7 @@ own stanza carries it too, as a third head line after `worker:` and
   `events` its own seq top, `live-region-bytes` the SUM over the
   hands; `workers:` is appended (every earlier fact keeps its place);
 - one row per hand: `serving` (holds every listener the config asks
-  for; under ws17 that is every hand), `standby` (waiting for one
+  for; under `c893226` that is every hand), `standby` (waiting for one
   another hand holds: the windows fallback, and a hand whose adopt was
   refused), `unreachable` (answered nothing), or `stopped` (left alone
   as stopped, lobo#158: the master does not dial it, so its row is the
@@ -542,7 +542,7 @@ reader never branches) and a `"workers":[…]` array of objects with
 the row's facts (`live_region_bytes`, `budget_503s`, the generation
 objects' spellings).
 
-A hand's OWN stanza is ws15's plus three head lines (`worker: N`,
+A hand's OWN stanza is `e1c9d31`'s plus three head lines (`worker: N`,
 `listening: true|false` and `accepted: K`) and, in JSON, three
 members ahead of `generations`. The single process prints none of
 them.
@@ -558,8 +558,8 @@ lobo: [notice] generation-draining gen=1 held=1 seq=9 worker=2
 lobo: [notice] listener 127.0.0.1:8080 acquired (port 8080) — serving worker=2
 ```
 
-Appended, nothing renamed: every prefix pin from ws02 to ws15 still
-matches (the ws15 line is a PREFIX of the ws16 line, asserted in
+Appended, nothing renamed: every prefix pin from `003f3cc` to `e1c9d31` still
+matches (the `e1c9d31` line is a PREFIX of the `3a9462d` line, asserted in
 `tests/shell/worker_surface.lu`), the JSON door types it as a number
 member through the same k=v decode, and the master's own lines carry
 no field at all; they are the single-process shape, byte for byte
@@ -574,7 +574,7 @@ worker=N reason=exit|signal|unreachable code=C`.
 
 ## The meter and the cap are per hand; `lobo status` is the fold
 
-`memory_budget` (ws10) admits a REQUEST; the region cap (ws14, D40)
+`memory_budget` admits a REQUEST; the region cap (`c2b9655`, the cap envelope)
 bounds a body proc. Both live inside the process that serves the
 request, so under `worker_processes N` they are per hand: a
 budget of 64k is 64k in each of N processes, never 64k across them,
@@ -585,12 +585,12 @@ carries its own. `tools/lobo-prefork` witnesses it: a 24 KiB file
 under `memory_budget 4k` is 503 on the hand that served it, that
 hand's row reads `budget-503s=1`, its siblings' read 0.
 
-`/metrics` (ws12) is served by whichever hand takes the scrape, and
-since ws17 that is a random hand, because every hand accepts. It
+`/metrics` is served by whichever hand takes the scrape, and
+since `c893226` that is a random hand, because every hand accepts. It
 reports THAT process's counters plus the gauge `lobo_worker_id`
 naming which, so a scrape says whose numbers it is and a
 scraper can tell two scrapes apart. It is not yet the SERVICE's
-numbers, and that is the open decision ws16 named for the day this
+numbers, and that is the open decision `3a9462d` named for the day this
 one arrived: a master-served aggregation, or a `worker` label on every
 series. The numbers to decide it with are now in hand and they argue
 for the aggregation: a `worker` label multiplies the 61-series
@@ -610,14 +610,14 @@ same 1 KiB file, same `ab -n 20000 -c 32`, in two shapes (a connection
 per request; `-k` keepalive), and reads cores-used as Σ cpu time over
 the process tree ÷ wall time off `ps(1)`.
 
-ws18 re-ran it as an A/B in one session, because the run-to-run
+`04e0840` re-ran it as an A/B in one session, because the run-to-run
 noise on this box is larger than some of the movements it had to
 report: the SAME source at the same pin, built twice, once at the
 commit before the deletion (the accept turn intact) and once after,
 and both benched back to back on 2026-09-06 (macOS 15 arm64, 18 cpus,
-N = 18). ws17's own table, taken 2026-09-04, is in the last column.
+N = 18). `c893226`'s own table, taken 2026-09-04, is in the last column.
 
-| server | shape | with the turn | **free-for-all** | cores (turn → free) | ws17's run |
+| server | shape | with the turn | **free-for-all** | cores (turn → free) | `c893226`'s run |
 |---|---|---|---|---|---|
 | lobo worker_processes 1 | close | 13,203.76 | **13,508.27** | 0.65 → 0.69 | 11,277.81 |
 | lobo worker_processes 1 | keepalive | 10,264.27 | **9,501.84** | 0.58 → 0.58 | 10,324.18 |
@@ -633,14 +633,14 @@ the two halves of one session, which is the scale of noise here and
 why the lobo movements worth reading are the ones measured in
 multiples.)
 
-And the direct A/B, the shape ws17 used for its 11,622-vs-17,347
+And the direct A/B, the shape `c893226` used for its 11,622-vs-17,347
 estimate: three hands, `ab -n 6000 -c 32`, connection per request,
 three runs of each binary, alternating nothing else:
 
 | build | runs | median |
 |---|---|---|
 | with the accept turn | 13,417 · 12,866 · 12,863 | **12,866 req/s** |
-| free-for-all (ws18) | 25,470 · 23,663 · 21,443 | **23,663 req/s** |
+| free-for-all | 25,470 · 23,663 · 21,443 | **23,663 req/s** |
 
 1.84x, against the 1.49x the fix was predicted to be worth. The
 prediction was made on the accept path alone; the measurement found
@@ -658,14 +658,14 @@ hand's WHOLE `net_wait` budget at the turn boundary, so a hand serving
 thirty-two established keepalive connections woke on the ROUND rather
 than on its own sockets, and stopped waiting on them at every slice
 edge. The accept turn was throttling the serving path to keep the
-accept path correct, and nothing in ws17 could see that, because with
+accept path correct, and nothing in `c893226` could see that, because with
 the turn there was no other posture to compare against.
 
 2. `worker_processes N` is finally N-ish. The cores-used column is
 the plainest reading: 0.84 → 3.08 on close and 0.65 → 4.54 on
-keepalive at N=18. ws16 could not put a connection on a second
-process; ws17 put them on all of them but let only one accept at a
-time; ws18 lets them all work at once. Eighteen hands is still not
+keepalive at N=18. `3a9462d` could not put a connection on a second
+process; `c893226` put them on all of them but let only one accept at a
+time; `04e0840` lets them all work at once. Eighteen hands is still not
 eighteen times (the 1 KiB static file and the loopback client are the
 ceiling, and `ab -c 32` offers 32 connections to 18 processes) but
 the shape of the curve changed sign.
@@ -687,15 +687,15 @@ W8's, not this sprint's.
 
 The gates, in the order this campaign found them:
 
-| gate | ws16 | ws17 | ws18 |
+| gate | `3a9462d` | `c893226` | `04e0840` |
 |---|---|---|---|
 | the loop had no readiness surface (#127) | **the front gate**: 0.01 cores, one accept per pass | **gone** — 300x on the close shape | — |
 | the kernel distributed nothing (#234/#235) | filed, unlanded | **gone** — 28/32/31 over three hands | still even free-for-all: 36/29/26 |
 | `net_accept` parks after its readiness wait (#242) | not reachable — one hand held the listener | **the front gate**: the accept turn is the workaround and it caps N at one hand's accept rate | **gone** — the turn is deleted, 1.84x at three hands and 4.1x on keepalive at eighteen |
 
-Idle cost is unchanged and was re-measured to say so. ws17's own
+Idle cost is unchanged and was re-measured to say so. `c893226`'s own
 A/B (the same binary built twice with only the wait swapped, 120 s
-idle holding one keepalive connection) reported 0.32 s of cpu the ws16
+idle holding one keepalive connection) reported 0.32 s of cpu the `3a9462d`
 way against 0.26 s, about 19% and not upstream's 37x, because lobo's
 idle loop was asleep in a timer rather than busy. The turn's deletion
 does not touch that: an idle hand with no connections waits the same
@@ -706,10 +706,10 @@ instead of on the round.
 
 - `tests/config/worker_processes.lu`, the directive on all three
   lanes: the reader's table, the oracle's `-t` diagnostic, and
-  `auto`'s 0 sentinel (the RESOLVER left this surface at ws17; it is
+  `auto`'s 0 sentinel (the RESOLVER left this surface at `c893226`; it is
   `os_cpus()` in main's `serve` arm now, and the count is the
   runner's, so what is asserted is a relation, never a value).
-- `tests/shell/reuseport_e2e.lu` (ws32), `listen … reuseport` end to
+- `tests/shell/reuseport_e2e.lu`, `listen … reuseport` end to
   end: two hands on two members, the sum of the accepts moves by the
   run, a stopped hand's replacement binds its own member.
 - `tests/serve/reuse_port_posture.lu`, why lobo does not take
@@ -718,11 +718,11 @@ instead of on the round.
   printed as the finding. Asserts only what `[os.net.listen.opts]`
   promises everywhere (the group binds; every dial is accepted by
   SOME member; the survivor takes the rest after the others close).
-  native + checked; lupin 0.1.25 predates s137.
+  native + checked; lupin 0.1.25 predates wolf-lang#240.
 - `tests/shell/worker_surface.lu`, the pure surface: the hand's argv
   and the args builder `os_spawn_with` wants (no shell, one value per
   element, the three internal flags), the two events, the trailing
-  field (the ws15 line is a prefix of the ws16 line, which is a prefix
+  field (the `e1c9d31` line is a prefix of the `3a9462d` line, which is a prefix
   of nothing new; `accepted:` is a stanza head, not a log field), the
   master's rows and readers, and the accept turn's DELETION:
   `--hands` takes the ordinary unknown-option road, and `--inherit`,
@@ -742,36 +742,36 @@ instead of on the round.
   blinking, the master's `worker-exited reason=signal code=-1` /
   `worker-started restarts=1` and the replacement SERVING, the rolling
   reload's drain watched on whichever hand took the held connection
-  (ws17 cannot assume; the kernel picks), the per-hand budget, the
+  (`c893226` cannot assume; the kernel picks), the per-hand budget, the
   log shapes both ways, `kill -TERM` at the master stopping the tree.
 - `tools/lobo-prefork-bench`: the table above, re-runnable.
 
-## ws62 — what the master keeps, and what a hand is told
+## What the master keeps, and what a hand is told
 
-- **The master's memory** (px25's finding (c)). Through 0.1.3 every
+- **The master's memory** (found running lobo on PAX). Through 0.1.3 every
   supervision pass rebuilt two lists per hand and built its wait set,
   its probes' endpoints and its log lines in the master's root region,
   never freed: +340 KB a minute at four idle hands on wolf 0.2.27,
-  +259 KB on 0.2.28 (`kasumi:~/lanes/ws62/rss-t2{7,8}idle/`). A pass
+  +259 KB on 0.2.28 (`rss-t2{7,8}idle/`). A pass
   now runs in `region pass`, the hand table is stored in place (a
   hand's endpoint kept as its port; a `unix:` sibling's path is
   derived), and a reload's model and log output are built under
-  `in life`, bounded by the reloads, as the hands have done since ws57.
+  `in life`, bounded by the reloads, as the hands have done since lobo#71.
   Measured: 0 KB over 300 s idle; `tools/lobo-membudget`'s master row
   (60 s, bound 64 KB) read 392 KB at trunk and 0 after.
 - **A hand's pid.** The master's `status` rows carry `pid=` for each
   hand (`os_proc_pid` of its spawn handle), and the pid file holds the
   master's (docs/CONTROL.md).
 
-## ws63 — a master with no `control` directive, and signals by name
+## A master with no `control` directive, and signals by name
 
 - **A master hears signals whether or not it has a control listener.**
-  Through ws62 the master built its wait set, and waited at all, only
+  Through lobo#80 the master built its wait set, and waited at all, only
   when the configuration had a `control` directive. Without one it
   never waited on its signal forwarder: it used a whole core and
   answered no signal (measured at `af0fa41` with `worker_processes 2`:
   500 cpu ticks in 5 s idle, nothing after `kill -HUP` or `kill
-  -TERM`; `kasumi:~/lanes/ws63/logs/nomaster-t28.log`,
+  -TERM`; `logs/nomaster-t28.log`,
   `nomaster-t29.log`). The forwarder's read end is in the wait set
   either way now: 0 ticks idle, a HUP fans `reload` out to every hand
   and a TERM stops the tree (`nomaster-wip.log`;
@@ -789,7 +789,7 @@ instead of on the round.
   0.2.29 a hand serves as many as its descriptors and the host's
   threads allow, where it stopped at `4·max(cpus, 2) - 1`.
 
-## ws64 — `worker_connections` is each hand's own (lobo#84)
+## `worker_connections` is each hand's own (lobo#84)
 
 - **The limit is per process**, as nginx's is per worker: each hand
   holds `worker_connections - listeners - 1` client connections
@@ -835,11 +835,11 @@ instead of on the round.
   lobo#84 was. Set the limit where lobo is started.
 
 
-## ws67 — the hands drop to `user`; the master keeps root (lobo#96)
+## The hands drop to `user`; the master keeps root (lobo#96)
 
 nginx's master, started as root, keeps root and runs its workers as the
-`user` directive's user and group. lobo does the same since ws67, with
-`std.process.set_ids` (wolf 0.2.30+, s236; ruling #78's wrapper): one
+`user` directive's user and group. lobo does the same since lobo#98, with
+`std.process.set_ids` (wolf 0.2.30+, wolf-lang#747): one
 call that sets the supplementary groups, the group ids and the user ids
 in that order and reads them back, so a hand is wholly the user or the
 call fails.
@@ -856,7 +856,7 @@ call fails.
   the second argument, else the group NAMED like the user (nginx's
   rule); the supplementary groups are that group and every group that
   lists the user as a member (`std.os.users.groups_of`). Measured
-  against the pinned nginx as root in a container (notes/ws67-contract.md
+  against the pinned nginx as root in a container (lobo#98
   §2): `user lw lwx;` gives `Uid: 1500 ×4`, `Gid: 1600 ×4`, `Groups:
   1600`, and `user lw;` gives `Gid: 1500 ×4`, `Groups: 1500 1600`, the
   same lines from lobo's hands as from nginx's workers
@@ -879,12 +879,12 @@ call fails.
   root with `user` on macOS is refused by name.
 - **Named deltas.** Root with NO `user` line kept lobo's one root
   process and said so in one `[warn]`; nginx drops to its default
-  `nobody nobody` (ws68 retires this one: below). A hand reads a
+  `nobody nobody` (lobo#103 retires this one: below). A hand reads a
   reload's files as the user, so a
   reload whose configuration or key only root may read is refused by
   every hand: the master answers `reload complete (generation 2)
   workers=0/2` and the hands keep serving the generation they had
-  (measured, `kasumi:~/lanes/ws67/ev/reload96-h96.log`).
+  (measured, `ev/reload96-h96.log`).
 
 That quoted reply is historical. In unreleased 0.1.6, fewer than N
 worker acknowledgements produce `reload incomplete (generation M)
@@ -895,14 +895,14 @@ reload has advanced their own generation counters. Master-to-worker
 configuration/key transfer remains lobo#101; `tools/lobo-user` holds the
 truthful reply and the surviving workers' behavior.
 
-## ws68 — root with no `user` line drops to nginx's default
+## Root with no `user` line drops to nginx's default
 
 The `user` default was a ruling asked at audit; the recommendation,
 "match nginx", with the warning kept where `nobody` does not exist, is
-what lobo does since ws68. nginx documents its default as `user nobody
+what lobo does since lobo#103. nginx documents its default as `user nobody
 nobody;`. As root with no `user` line its workers take ids by a rule
 measured on the pinned 1.30.4 as root in containers
-(notes/ws68-contract.md §3), never read from its source:
+(lobo#103), never read from its source:
 
 - the names are resolved when nginx starts, through the host's name
   service: `nobody` renumbered to 99:99 gives `Uid: 99`, `Gid: 99`;
@@ -950,7 +950,7 @@ configuration or key only root may read is refused by every hand
 (lobo#101, above), where it took before.
 
 
-## The exchange pool (ws69; remeasured at ws73)
+## The exchange pool (lobo#107; remeasured at lobo#113)
 
 On the normal exchange path, a proxied request does not wait inside the
 serving loop. The loop prepares
@@ -958,7 +958,7 @@ its exchange and sends its job to an idle proc of the pool; when none is
 idle it makes a proc and a loopback job connection. The proc reports the
 account before its completion line, then waits for another job on the
 same connection. There is no new job socket or wolf proc per steady-state
-request. This design landed in ws69, not ws73.
+request. This design landed in lobo#107, not lobo#113.
 
 - If the job listener or job pair cannot be made, the existing named
   inline fallback remains. This is not a promise of nonblocking connect
@@ -975,7 +975,7 @@ request. This design landed in ws69, not ws73.
   ledger. The pool is not a nonblocking connect implementation:
   wolf-lang#835 and #836 remain open.
 - Runtime threads are not wolf procs. A nearly constant Threads reading
-  can hide repeated compensation-thread creation. ws73 observed 1,981
+  can hide repeated compensation-thread creation. lobo#113 observed 1,981
   distinct TIDs in a 20,000-request sample while Threads stayed 11–12;
   the sample misses short-lived threads and is a lower bound.
 

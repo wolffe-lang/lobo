@@ -1,18 +1,18 @@
 # The nginx differential harness
 
 The drop-in claim gets tested: same config, same requests → same
-responses as a pinned REAL nginx, on loopback, in CI. At ws00 the
+responses as a pinned REAL nginx, on loopback, in CI. At `830eb55` the
 harness is a skeleton: the pin, the case format, the differ, one
-static-file case green. From ws02 on, lobo runs beside the oracle and
+static-file case green. From `003f3cc` on, lobo runs beside the oracle and
 both replies go through the same differ.
 
-## The pin, and the D33-safe build ritual
+## The pin, and the one-time build ritual
 
 `tests/differential/NGINX-PIN` records the oracle's version, source
 tarball SHA-256, and configure line. The binary itself is
 NEVER committed (`tests/differential/bin/` is gitignored) and the
-harness never builds it: D33 (no build scripts in the wolf
-ecosystem) means building the oracle is a documented ONE-TIME
+harness never builds it: the package rules (no build scripts in the wolf
+ecosystem) mean building the oracle is a documented ONE-TIME
 human/agent action, part of entering this repo, like building the
 wolf toolchain into `.wolf-bin/`:
 
@@ -32,9 +32,9 @@ cp objs/nginx <repo>/tests/differential/bin/nginx
 ```
 
 CI builds the same thing in a cached step keyed on the pin file. A
-CI step falls outside D33's meaning of a build script (wolf-lang's
-own CI compiles things); the wsc00 closeout records that
-interpretation for review.
+CI step falls outside the package rules' meaning of a build script (wolf-lang's
+own CI compiles things); that interpretation was recorded
+for review.
 
 `tools/lobo-differential` REFUSES, naming the pin, when the binary is
 absent or `bin/nginx -v` disagrees with the pinned version. A
@@ -47,7 +47,7 @@ The configure line drops rewrite (PCRE) and gzip (zlib) so the
 oracle builds from a bare toolchain everywhere; neither module
 affects the static-file corpus this harness serves, and a future case
 that needs one changes the PIN and leaves the harness alone. That
-route has been walked once, at wsm04: `--with-http_ssl_module` joined
+route has been walked once, at `f3dc03a`: `--with-http_ssl_module` joined
 the line so the oracle can serve the https UPSTREAM of the proxy
 differential's https case and dial `proxy_pass https://` itself
 (OpenSSL headers are a build-time need; the recipe above notes the
@@ -63,7 +63,7 @@ then a `--- expect` section holding
 the expected reply, stored pre-normalized (see below). git must
 never translate these files (no autocrlf).
 
-An optional `--- server` section (ws41) holds directives spliced into
+An optional `--- server` section holds directives spliced into
 BOTH servers' `server {}` block at the templates' `@SERVER@` line, so
 a case can carry the one directive it is about (`max_ranges 1;`)
 without a second template pair. A case without one splices nothing.
@@ -72,11 +72,11 @@ without a second template pair. A case without one splices nothing.
 
 `tests/differential/NORMALIZE` lists the response headers whose
 VALUES the differ replaces with `<normalized>`, on BOTH sides, before
-byte-comparing. At ws00 it is `Server` and `Date`, each with its
+byte-comparing. At `830eb55` it is `Server` and `Date`, each with its
 reason in the file. Everything else byte-compares, CRLF included.
 Adding an entry requires a why-comment in the file.
 
-One entry is a BODY rule (ws41): `@error-footer`. A default error page
+One entry is a BODY rule: `@error-footer`. A default error page
 ends in the server's identity footer (`<hr><center>nginx/1.30.4
 </center>` on the oracle, lobo's token on lobo), so a 416's body and
 its `Content-Length` differ by exactly the token. On a 4xx/5xx reply
@@ -85,7 +85,7 @@ whose body carries that footer line, the footer's text becomes
 length equals the body's real byte count, so a wrong length still
 reds.
 
-## Range (ws41)
+## Range
 
 Nineteen `range_*` cases over the 79-byte `index.html`: single,
 suffix, open and clamped ranges; a multipart set (a fresh nginx's
@@ -94,7 +94,7 @@ the same way); a set with one unsatisfiable member; four 416 shapes;
 an unknown unit and an oversized set (both a full 200); `If-Range` by
 ETag, by a stale ETag and by date; `HEAD`; a 304 that outranks the
 range; and `max_ranges 1` / `max_ranges 0`. At trunk `d65cce0` lobo
-matched 4 of them and 15 were red (`notes/ws41-prediction.md`).
+matched 4 of them and 15 were red (lobo#40).
 
 ## Determinism
 
