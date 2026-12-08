@@ -22,13 +22,20 @@ lobo -s stop -c conf/lobo.conf
 `lobo -v` prints the version and the compiler that built it:
 
 ```
-lobo version: lobo/0.1.5+dev (built with wolf 0.2.42, pin 95e4053)
+lobo version: lobo/0.1.6 (built with wolf 0.2.42, pin 95e4053)
 ```
 
-> **Version 0.1.5.** Static serving, reverse proxy, TLS, ACME, prefork
+> **Version 0.1.6.** Static serving, reverse proxy, TLS, ACME, prefork
 > workers, reload with connection draining, structured logs and a
 > control socket all work and are tested. It has not carried anyone's
 > production traffic. Please file what breaks.
+>
+> **Upgrade from 0.1.5: a `control` directive must name a loopback
+> address or a `unix:` path.** A configuration whose control endpoint
+> is bound to a public address, such as `0.0.0.0:9001`, no longer
+> starts; `lobo -t` names it. A reload that a worker refuses or does not
+> acknowledge now exits 1.
+> [`CHANGELOG.md`](CHANGELOG.md) has the upgrade steps.
 >
 > **Upgrade from 0.1.4: as root with no `user` line, the workers are no
 > longer root.** On linux they run as `nobody`, nginx's default, and
