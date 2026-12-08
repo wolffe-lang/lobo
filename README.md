@@ -5,7 +5,9 @@ It reads nginx configuration files and works with the certificate
 tooling you already have.
 
 ```sh
-brew install wolffe-lang/wolf/lobo     # macOS arm64
+brew trust wolffe-lang/wolf            # macOS arm64; once, before the tap
+brew tap   wolffe-lang/wolf
+brew install lobo
 yay -S lobo-bin                        # Arch x86-64
 ```
 
