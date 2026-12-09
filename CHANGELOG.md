@@ -1,6 +1,107 @@
 # Changelog
 
-## Unreleased — 0.1.6
+## 0.1.6 — 2026-12-09 — a TLS handshake or request, a slow request body and a silent control connection no longer hold the serving loop; a stopped worker is left alone; a control endpoint must be on loopback; built with wolf 0.2.42
+
+The seventh release. **If a `control` directive in your configuration
+names an address that is not loopback, read the first section before
+you upgrade**: that configuration no longer starts. One slow client no
+longer delays the others when it is slow to finish a TLS handshake or
+a request on a TLS connection, sends a request body slowly, or opens a
+control connection and sends nothing. A worker stopped by a signal or a
+debugger is left alone, the master's TCP connections to its workers
+give up after 250 ms, and a worker that ends is replaced even when
+another socket holds its port. The binary is built with wolf 0.2.42.
+The command line is 0.1.5's; the configuration format is 0.1.5's apart
+from the `control` address check. The sections after `lobo -v`
+describe each change.
+
+### Upgrading from 0.1.5
+
+**A `control` directive whose TCP address is not loopback is
+refused**, by `lobo -t` and at start: anything but 127.0.0.0/8,
+`localhost` or `[::1]`, for example `0.0.0.0:9001`. 0.1.5 bound the
+address as written, although docs/CONTROL.md has always said the
+endpoint is loopback only. Use a loopback address (with the token arm
+on a shared host) or `unix:<path>`. The directive's other `-t` errors,
+a misspelt token arm or an empty path, now refuse a start too.
+
+Other changes an operator may notice:
+
+- `lobo -s reload` and `lobo control reload` exit 1 when a worker
+  rejects the reload or does not acknowledge it, and the reply reads
+  `reload incomplete (generation M) workers=K/N: …`. 0.1.5 answered
+  `reload complete` and exited 0.
+- A worker killed by a signal is logged `worker-exited … reason=signal
+  code=-1`, as docs/DRAIN.md's table defines it; 0.1.5 logged
+  `reason=unreachable`. The log has two new lines, `worker-stopped
+  worker=N by=signal` (or `by=trace`) and `worker-continued worker=N`,
+  and `lobo status` shows such a worker `stopped`.
+- TLS connections count against `worker_connections` and are closed
+  when idle after `keepalive_timeout`, as plaintext connections are. A
+  site with many TLS clients may need a larger `worker_connections`.
+- `/metrics` has three new counters: `lobo_connections_refused_total`,
+  `lobo_connections_evicted_total` and
+  `lobo_accept_failures_total{reason="emfile|enfile|other"}`.
+- A proxied request whose exchange the host cannot give sockets (out
+  of descriptors) is answered 500 and closed; 0.1.5 ran it on the
+  serving loop.
+- A request body that stops arriving is logged 408, and one whose
+  client closes mid-body 400. 0.1.5 logged them with no status.
+- A control command line has 2,000 ms from the connection's accept to
+  arrive. `lobo status`, `lobo control` and `lobo -s` send their line
+  at once and see no change.
+
+Then the upgrade itself:
+
+1. Install 0.1.6 (below) or unpack the archive over a copy of your
+   prefix. `lobo -v` must print `lobo/0.1.6`.
+2. Test your configuration with the new binary: `lobo -t -c
+   conf/lobo.conf`. This is where a non-loopback `control` address is
+   reported.
+3. **Stop the old server and start the new one, soon after the
+   install**: `lobo -s stop -c conf/lobo.conf`, then `lobo -c
+   conf/lobo.conf serve`. A reload keeps the running binary, and a
+   0.1.5 master that replaces a worker before the restart starts the
+   replacement from the new binary on disk (0.1.5's known issue). From
+   0.1.6 on, a master refuses that replacement and asks for a restart
+   in one `[emerg]` line (below).
+
+### Install
+
+```sh
+brew trust wolffe-lang/wolf            # macOS arm64; once, before the tap
+brew tap   wolffe-lang/wolf
+brew install lobo
+yay -S lobo-bin                        # Arch x86-64
+```
+
+or download the archive for your host, unpack it, and run it in place:
+
+```sh
+tar -xzf lobo-0.1.6-x86_64-unknown-linux-gnu.tar.gz   # macOS: lobo-0.1.6-aarch64-apple-darwin
+cd lobo-0.1.6-x86_64-unknown-linux-gnu
+./lobo -v
+./lobo -t -c conf/lobo.conf
+./lobo -c conf/lobo.conf serve      # then: curl -i http://127.0.0.1:8080/
+```
+
+The Linux archive needs glibc 2.39 or newer, as 0.1.3 to 0.1.5 did
+(lobo#174). `GETTING-STARTED.md` in the archive is the learner path.
+The release workflow's last job downloads the published archive with
+no credentials on a clean runner, checks its digest, runs `lobo -v`,
+serves the stock page and compares the bytes; on macOS it then starts
+the archive as root and checks its one `[warn]`.
+
+### `lobo -v`
+
+```
+lobo version: lobo/0.1.6 (built with wolf 0.2.42, pin 95e4053)
+```
+
+`wolf-toolchain.toml` pins wolf 0.2.42 (`95e4053`), lupin 0.1.63
+(`2becebc`) and wolf-std `d58f9e1` (0.1.5: 0.2.33, 0.1.54, `cceda63`);
+the release workflow builds that toolchain from source on each host,
+and the archive's `BUILD` file records it.
 
 ### No worker is started once the master is stopping (lobo#165)
 
@@ -359,6 +460,32 @@ is witnessed at 4, 8 and 16 CPUs. A new end-to-end test carries 128 large
 POSTs and responses through the job pool on one keepalive connection.
 See `docs/PROFILE.md`, `docs/BUDGET.md` and the lobo#113 note for the measured
 ceiling, the older pre-pool memory regression and the rejected candidates.
+
+### The hosts, and what is still known wrong or limited
+
+The hosts are 0.1.5's: `x86_64-unknown-linux-gnu` and
+`aarch64-apple-darwin` archives; windows and linux aarch64 not built.
+
+- The Linux archive needs glibc 2.39 or newer (lobo#174), above.
+- A TLS response larger than a write slice, read slowly, still
+  holds the serving loop until the client reads it or the write
+  deadline passes (lobo#166).
+- A reload of files only root may read is still refused by
+  dropped workers. The master's reply now says so and `lobo -s reload`
+  exits 1, but the master does not roll back its generation or pass
+  the files to the workers.
+- Control connections over `unix:` endpoints are not bounded: a
+  running worker that hangs behind a full unix queue still holds the
+  master on Linux.
+- A verb sent to the workers while one is starting is lost to that
+  worker, and a lost `quit` leaves the master waiting (lobo#169).
+- A refused method is answered with a close, so a request
+  pipelined after it is lost (lobo#146).
+- `cert auto` under `user` is unverified (lobo#102); with no `user`
+  line lobo keeps root for it.
+- As in 0.1.5: a proxied exchange's CPU cost at four clients and more
+  (lobo#100), per-server limits, logs and metrics (lobo#82), and the
+  limits follow-ups (lobo#87).
 
 
 ## 0.1.5 — 2026-10-21 — as root with no `user` line the workers run as nginx's default user; `user` drops privilege; a proxied request holds only itself and ends when its client closes; built with wolf 0.2.33
