@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.6 — unreleased — a TLS handshake or request, a slow request body and a silent control connection no longer hold the serving loop; a stopped worker is left alone; a control endpoint must be on loopback; built with wolf 0.2.42
+## 0.1.6 — 2026-12-09 — a TLS handshake or request, a slow request body and a silent control connection no longer hold the serving loop; a stopped worker is left alone; a control endpoint must be on loopback; built with wolf 0.2.42
 
 The seventh release. **If a `control` directive in your configuration
 names an address that is not loopback, read the first section before
@@ -10,10 +10,10 @@ a request on a TLS connection, sends a request body slowly, or opens a
 control connection and sends nothing. A worker stopped by a signal or a
 debugger is left alone, the master's TCP connections to its workers
 give up after 250 ms, and a worker that ends is replaced even when
-another socket holds its port. The binary is
-built with wolf 0.2.42. The command line is 0.1.5's; the configuration
-format is 0.1.5's apart from the `control` address check. The sections
-after `lobo -v` describe each change.
+another socket holds its port. The binary is built with wolf 0.2.42.
+The command line is 0.1.5's; the configuration format is 0.1.5's apart
+from the `control` address check. The sections after `lobo -v`
+describe each change.
 
 ### Upgrading from 0.1.5
 
@@ -471,8 +471,9 @@ The hosts are 0.1.5's: `x86_64-unknown-linux-gnu` and
   holds the serving loop until the client reads it or the write
   deadline passes (lobo#166).
 - A reload of files only root may read is still refused by
-  dropped workers. The master now says so and exits 1, but it does not
-  roll back its generation or pass the files to the workers.
+  dropped workers. The master's reply now says so and `lobo -s reload`
+  exits 1, but the master does not roll back its generation or pass
+  the files to the workers.
 - Control connections over `unix:` endpoints are not bounded: a
   running worker that hangs behind a full unix queue still holds the
   master on Linux.
@@ -482,9 +483,9 @@ The hosts are 0.1.5's: `x86_64-unknown-linux-gnu` and
   pipelined after it is lost (lobo#146).
 - `cert auto` under `user` is unverified (lobo#102); with no `user`
   line lobo keeps root for it.
-- A proxied exchange's CPU cost at four clients and more (lobo#100),
-  per-server limits, logs and metrics (lobo#82) and the limits
-  follow-ups (lobo#87), as 0.1.5.
+- As in 0.1.5: a proxied exchange's CPU cost at four clients and more
+  (lobo#100), per-server limits, logs and metrics (lobo#82), and the
+  limits follow-ups (lobo#87).
 
 
 ## 0.1.5 — 2026-10-21 — as root with no `user` line the workers run as nginx's default user; `user` drops privilege; a proxied request holds only itself and ends when its client closes; built with wolf 0.2.33
