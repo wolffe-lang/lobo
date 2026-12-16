@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### A refused method no longer drops the next request (lobo#146)
+
+A 405 on a connection that permits keep-alive no longer closes it.
+The server finishes reading or discarding the rejected request's body
+before it handles the next request on that connection. Explicit
+connection closes and malformed body framing still end the connection.
+
 ### A worker still starting receives deferred control orders (lobo#169)
 
 If a worker's control endpoint refuses the connection, the master now
