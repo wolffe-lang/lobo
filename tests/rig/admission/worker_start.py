@@ -64,7 +64,7 @@ def exercise(binary, fixture, gate, held):
     user = "user root;\n" if os.geteuid() == 0 else ""
     config.write_text(
         f"{user}worker_processes 2;\npid {gate}/pid;\ncontrol unix:{master};\n"
-        f"error_log stderr notice;\nevents {{ worker_connections 16; }}\n"
+        "events { worker_connections 16; }\n"
         f"http {{ server {{ listen 127.0.0.1:{port}; root {gate}; }} }}\n"
     )
     env = dict(os.environ, LD_PRELOAD=str(fixture), LOBO_TEST_START_GATE=str(gate))
@@ -103,10 +103,12 @@ def exercise(binary, fixture, gate, held):
             return "a worker survived the master's exit"
         data = logfile.read_text(errors="replace")
         for worker in (1, 2):
-            observed = re.findall(
-                rf"signal-received sig=\S+ verb=(reload|reopen|quit) source=control seq=\d+ worker={worker}$",
+            events = re.findall(
+                rf"(?:signal-received sig=\S+ verb=(reload|quit) source=control seq=\d+|"
+                rf"(reopening log files)) worker={worker}$",
                 data, re.MULTILINE,
             )
+            observed = [verb or "reopen" for verb, _ in events]
             if observed != ["reload", "reopen", "quit"]:
                 return f"worker {worker} received {observed!r}"
         return None
