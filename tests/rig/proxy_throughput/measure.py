@@ -148,6 +148,19 @@ def runner(hosted):
 
 
 class RatchetTests(unittest.TestCase):
+    def test_host_tcp_namespace_is_refused(self):
+        with mock.patch("os.readlink", return_value="net:[42]"), mock.patch("os.geteuid", return_value=1001):
+            with self.assertRaisesRegex(RuntimeError, "still in the host network namespace"):
+                require_private_namespace("net:[42]")
+
+    def test_private_tcp_namespace_is_recorded(self):
+        with mock.patch("os.readlink", return_value="net:[43]"), mock.patch("os.geteuid", return_value=1001):
+            self.assertEqual(require_private_namespace("net:[42]"), "net:[43]")
+
+    def test_privileged_tcp_measurement_is_refused(self):
+        with mock.patch("os.readlink", return_value="net:[43]"), mock.patch("os.geteuid", return_value=0):
+            with self.assertRaisesRegex(RuntimeError, "must run unprivileged"):
+                require_private_namespace("net:[42]")
     def rows(self, head):
         return [dict(round=i, name=name, rate=speed) for i in range(5)
                 for name, speed in [("reference", 100), ("head", head)]]
