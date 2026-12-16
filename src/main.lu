@@ -6522,88 +6522,46 @@ fn hand_eps(ctrl_ep: str, wport: List[int]) -> List[str] {
     out
 }
 
-/// A refusal comes from the dial, before a byte of the order is sent.
-/// An absent reply after a write is not proof that the hand missed it.
-/// The first result says the hand acknowledged; the second says it is
-/// safe to try again. Total.
-fn hand_order(ep: str, ctok: str, verb: str) -> (bool, bool) {
-    let line = shell.control_line(ctok, verb)
-    let r = shell.control_send_within(ep, line, shell.hand_dial_ms()) else |e| match e {
-        refused => {
-            return (false, true)
-        },
-        timeout => {
-            return (false, false)
-        },
-        io => {
-            return (false, false)
-        },
-    }
-    let ok = r != "unauthorized" &&
-        !r.starts_with("reload rejected") &&
-        !r.starts_with("unknown verb")
-    (ok, false)
-}
-
-/// Send to reachable hands in ordinal order and count immediate
-/// acknowledgements. A stopped hand or a refused dial owes this verb
-/// (1 reload, 2 reopen, 4 quit). Coalesce each missed verb once, and
-/// let supervision deliver pending orders together. Stop (0) never
-/// queues or waits for pending orders to clear. Total.
-fn fan_out(
-    verb: str,
-    wctl: List[str],
-    ctok: str,
-    wstop: List[int],
-    bit: int,
-    mut wowe: List[int],
-) -> int {
+/// Send `verb` to every reachable hand, in order (a `reload` is
+/// therefore ROLLING: hand 1 swaps and starts draining before hand 2
+/// is told), and answer how many replied with something other than
+/// a refusal or a rejection. A hand with no endpoint yet is skipped,
+/// and so is a hand left alone as stopped (lobo#158: `wstop`; the caller
+/// owes it the verb). Each dial is bounded by D. Total.
+fn fan_out(verb: str, wctl: List[str], ctok: str, wstop: List[int]) -> int {
     var ok: int = 0
     var i: int = 0
-    while i < wctl.len {
-        let ep = wctl[i]
-        let stopped = wstop[i] != 0
-        if !ep.is_empty() {
-            var defer_order = stopped || (bit > 0 && wowe[i] != 0)
-            if !defer_order {
-                let answer = hand_order(ep, ctok, verb)
-                if answer.0 {
-                    ok = ok + 1
-                }
-                defer_order = answer.1
-            }
-            if defer_order && bit > 0 && wowe[i] / bit % 2 == 0 {
-                wowe[i] = wowe[i] + bit
-            }
-        }
+    for ep in wctl {
+        let stopped = i < wstop.len && wstop[i] != 0
         i = i + 1
+        if ep.is_empty() || stopped {
+            continue
+        }
+        let line = shell.control_line(ctok, verb)
+        let r = shell.control_send_within(ep, line, shell.hand_dial_ms()) else |_| {
+            continue
+        }
+        if r == "unauthorized" ||
+            r.starts_with("reload rejected") ||
+            r.starts_with("unknown verb") {
+            continue
+        }
+        ok = ok + 1
     }
     ok
 }
 
-/// Retry in order. On a refused dial, leave that order and the orders
-/// after it pending for the next probe. Otherwise never send it twice.
-fn replay_orders(ep: str, ctok: str, owed: int) -> int {
-    var pending = owed
-    if pending % 2 == 1 {
-        if hand_order(ep, ctok, "reload").1 {
-            return pending
+/// lobo#158: each hand left alone as stopped is owed the verb `bit`
+/// stands for (1 reload, 2 reopen, 4 quit), once however many times it
+/// missed it. Index stores only. Total.
+fn owe_stopped(mut wowe: List[int], wstop: List[int], bit: int) {
+    var i: int = 0
+    while i < wowe.len && i < wstop.len {
+        if wstop[i] != 0 && wowe[i] / bit % 2 == 0 {
+            wowe[i] = wowe[i] + bit
         }
-        pending = pending - 1
+        i = i + 1
     }
-    if pending / 2 % 2 == 1 {
-        if hand_order(ep, ctok, "reopen").1 {
-            return pending
-        }
-        pending = pending - 2
-    }
-    if pending / 4 % 2 == 1 {
-        let answer = hand_order(ep, ctok, "quit")
-        if !answer.1 {
-            pending = pending - 4
-        }
-    }
-    pending
 }
 
 /// The master's status stanza: `status_head_text`'s facts with the
@@ -6998,9 +6956,10 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     // leaves one. `wstop`: 0 running, 1 stopped by a signal (the wait
     // reports it), 2 stopped under a debugger (only its state shows it).
     // `wwstop`: the wait reported a stop for it this pass. `wowe`: the
-    // verbs deferred by a stop or a refused dial, each queued once per
-    // worker (1 reload, 2 reopen, 4 quit). `wping`: when a stopped hand
-    // was last pinged, on a host that cannot say a hand's state.
+    // verbs it missed while stopped, sent when it continues, one each
+    // however many were missed (1 reload, 2 reopen, 4 quit). `wping`:
+    // when a stopped hand was last pinged, on a host that cannot say a
+    // hand's state.
     var wstop = List[int]()
     var wwstop = List[int]()
     var wowe = List[int]()
@@ -7232,11 +7191,14 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                         "{master_stanza(n, wslot, wctl, wrest, wstop, mgen, quitting, true, elog.seq, ctok)}\n",
                     )
                 } else if verb == "stop" {
-                    let k = fan_out("stop", wctl, ctok, wstop, 0, mut wowe)
+                    let k = fan_out("stop", wctl, ctok, wstop)
                     reply(cc, "stop: shutting down (generation {mgen}) workers={k}/{n}\n")
                     running = false
                 } else if verb == "quit" {
-                    let k = fan_out("quit", wctl, ctok, wstop, 4, mut wowe)
+                    let k = fan_out("quit", wctl, ctok, wstop)
+                    in life {
+                        owe_stopped(mut wowe, wstop, 4)
+                    }
                     reply(cc, "quit: draining then exiting (generation {mgen}) workers={k}/{n}\n")
                     quitting = true
                 } else if verb == "reopen" {
@@ -7246,7 +7208,10 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                     if drops {
                         give_logs(mconf, prefix, drop_uid, mut elog)
                     }
-                    let k = fan_out("reopen", wctl, ctok, wstop, 2, mut wowe)
+                    let k = fan_out("reopen", wctl, ctok, wstop)
+                    in life {
+                        owe_stopped(mut wowe, wstop, 2)
+                    }
                     // the error log's pending lines go to the file they
                     // were meant for, then the file is closed so the next
                     // flush reopens it at its configured path (the hands'
@@ -7332,7 +7297,10 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                         }
                     }
                     if took {
-                        let k = fan_out("reload", wctl, ctok, wstop, 1, mut wowe)
+                        let k = fan_out("reload", wctl, ctok, wstop)
+                        in life {
+                            owe_stopped(mut wowe, wstop, 1)
+                        }
                         if k == n {
                             reply(cc, "reload complete (generation {mgen}) workers={k}/{n}\n")
                         } else {
@@ -7517,15 +7485,38 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                     }
                     if v == "continued" {
                         wstop[j] = 0
+                        wfail[j] = 0
                         wprobe[j] = now
                         ev_event(mut elog, "notice", shell.ev_worker_continued(j + 1))
-                    }
-                    if v == "continued" || v == "healthy" {
-                        wfail[j] = 0
+                        // what it missed, one of each, in the order sent
                         let owed = wowe[j]
-                        if owed != 0 {
-                            wowe[j] = replay_orders(ep, ctok, owed)
+                        wowe[j] = 0
+                        if owed % 2 == 1 {
+                            let _r = shell.control_send_within(
+                                ep,
+                                shell.control_line(ctok, "reload"),
+                                shell.hand_dial_ms(),
+                            ) else |_| { "" }
                         }
+                        if owed / 2 % 2 == 1 {
+                            let _o = shell.control_send_within(
+                                ep,
+                                shell.control_line(ctok, "reopen"),
+                                shell.hand_dial_ms(),
+                            ) else |_| { "" }
+                        }
+                        if owed / 4 % 2 == 1 {
+                            let _q = shell.control_send_within(
+                                ep,
+                                shell.control_line(ctok, "quit"),
+                                shell.hand_dial_ms(),
+                            ) else |_| { "" }
+                        }
+                        j = j + 1
+                        continue
+                    }
+                    if v == "healthy" {
+                        wfail[j] = 0
                         j = j + 1
                         continue
                     }
