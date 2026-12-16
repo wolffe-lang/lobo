@@ -16,11 +16,10 @@
 //!   * `pipelined`: the `chunked` body on a kept-alive connection, a
 //!     `GET /r.html` in the same write after it;
 //!   * `pipelined-file`: the same body and request after it, on a `GET`
-//!     of the static file (a route that reads the body whole when it
-//!     arrived with its head). Not a `POST`: lobo answers a POST to a
-//!     file 405 and closes, where nginx keeps the connection, a delta of
-//!     its own that this row does not hold.
-//! The same five go through the pinned nginx (the oracle,
+//!     of the static file;
+//!   * `pipelined-file-refused`: the same pipeline, but the first
+//!     request is a POST to the file and should receive 405.
+//! The same cases go through the pinned nginx (the oracle,
 //! tests/differential/bin/nginx) and lobo's debug tier, and lobo is held
 //! to the oracle:
 //!   * `proxy-chunked-body`: the upstream receives `hello world`;
@@ -312,7 +311,7 @@ fn upstream(up: int, ms: int) -> Sent {
     s
 }
 
-/// The five cases, in order: (name, the whole request). Total.
+/// The cases, in order: (name, the whole request). Total.
 fn cases() -> List[(str, str)] {
     let h = "POST /up HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
     let ka = "Host: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
@@ -323,10 +322,11 @@ fn cases() -> List[(str, str)] {
         ("trailers", "{h}5\r\nhello\r\n6\r\n world\r\n0\r\nX-Sum: 11\r\n\r\n"),
         ("pipelined", "POST /up HTTP/1.1\r\n{ka}{next}"),
         ("pipelined-file", "GET /r.html HTTP/1.1\r\n{ka}{next}"),
+        ("pipelined-file-refused", "POST /r.html HTTP/1.1\r\n{ka}{next}"),
     ]
 }
 
-/// The five cases through one proxy: `kind` 0 is the oracle, 1 a lobo.
+/// The cases through one proxy: `kind` 0 is the oracle, 1 a lobo.
 /// Total: a proxy that does not start is a named failure.
 fn through(mut fails: List[str], who: str, kind: int, bin: str) -> List[Sent] {
     var out = List[Sent]()
@@ -373,7 +373,7 @@ fn through(mut fails: List[str], who: str, kind: int, bin: str) -> List[Sent] {
             s.line = "(the proxy refused the client)"
         } else {
             net_write(c, k.1) else |_| {}
-            let wait = if k.0 == "over" || k.0 == "pipelined-file" { 1500 } else { 3000 }
+            let wait = if k.0 == "over" || k.0.starts_with("pipelined-file") { 1500 } else { 3000 }
             s = upstream(up, wait)
             s.kase = k.0
             net_deadline(c, 3000) else |_| {}
@@ -488,6 +488,16 @@ fn main() -> !int {
     }
     if heard {
         check_against(mut fails, nc, lc, no, lo, np, lp, nf, lf, nt, lt)
+        let nr = pick(ng, "pipelined-file-refused")
+        let lr = pick(lb, "pipelined-file-refused")
+        let want = "HTTP/1.1 405 Not Allowed + HTTP/1.1 200 OK (READY)"
+        if nr.reply != want || lr.reply != want || !lr.line.starts_with("(no connection") {
+            note(
+                mut fails,
+                "method-refusal-pipeline",
+                "expected {want}; lobo {shape(lr)}; the oracle {shape(nr)}",
+            )
+        }
     }
     if !lb.is_empty() && lc.body != "hello world" {
         note(
@@ -508,6 +518,7 @@ fn main() -> !int {
         "proxy-chunked-over",
         "proxy-chunked-framing",
         "proxy-chunked-pipelined",
+        "method-refusal-pipeline",
         "proxy-chunked-trailers",
         "proxy-chunked-body",
         "proxy-chunked-oracle-silent",
