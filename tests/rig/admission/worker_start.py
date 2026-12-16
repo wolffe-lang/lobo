@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import socket
 import subprocess
@@ -35,10 +36,17 @@ def owned_worker(gate, worker, master_pid):
     if not text:
         return None
     pid = int(text)
-    with Path(f"/proc/{pid}/status").open() as status:
-        if not any(line.split() == ["PPid:", str(master_pid)] for line in status):
-            return None
-    return os.pidfd_open(pid)
+    fd = os.pidfd_open(pid)
+    try:
+        with Path(f"/proc/{pid}/status").open() as status:
+            owned = any(line.split() == ["PPid:", str(master_pid)] for line in status)
+        if owned:
+            return fd
+    except OSError:
+        os.close(fd)
+        raise
+    os.close(fd)
+    return None
 
 
 def exercise(binary, fixture, gate, held):
@@ -91,6 +99,8 @@ def exercise(binary, fixture, gate, held):
             return "master did not exit within 5 s after worker startup"
         if code != 0:
             return f"master exited {code}"
+        if set(select.select(worker_fds, [], [], 0)[0]) != set(worker_fds):
+            return "a worker survived the master's exit"
         data = logfile.read_text(errors="replace")
         for worker in (1, 2):
             observed = re.findall(
