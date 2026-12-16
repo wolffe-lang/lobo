@@ -2837,6 +2837,15 @@ keep them below the ceiling. macOS reports no capacity and is unchanged.
 Each drive's decision is kept in its row as `tcp_guard`, and a wait's
 JSON as `settle-<drive>.json`.
 
+On hosted Linux, the measurement runs unprivileged in a private network
+namespace with only loopback. Builds and any reference fetch still use
+the host. Runner traffic kept the host table at 59–64 entries for an
+entire 120-second quiet wait before the first drive ran. The private
+namespace removes that background traffic without changing the zero
+starting count, the capacity checks, or any measurement bar. The log
+shows both namespaces and their starting counts. Failure to isolate is
+fatal; the instrument does not fall back to the host namespace.
+
 
 ### Hosted-runner method boundary (lobo#113 history)
 
