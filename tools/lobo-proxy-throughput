@@ -60,31 +60,4 @@ if [ -z "$ref" ]; then
 fi
 [ -x "$ref" ] && [ -x "$head" ] || { echo 'lobo-proxy-throughput: FAILED — reference or head binary missing' >&2; exit 1; }
 echo "lobo-proxy-throughput: reference $ref_label; mandatory reference-self then relative ab -k -c 32; fresh backend per drive (actual platform shape printed below)"
-if [ "$(uname -s)" = Linux ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
-    # Runner services can keep the host TIME_WAIT table nonzero even
-    # before the first drive. Isolate only the local measurement, after
-    # the build and any fetch. Never run a benchmark child as root.
-    outside=$(readlink /proc/self/ns/net)
-    uid=$(id -u)
-    gid=$(id -g)
-    [ "$uid" -ne 0 ] || { echo 'lobo-proxy-throughput: FAILED — hosted measurement needs a non-root runner user' >&2; exit 1; }
-    mkdir -p "$scratch/measure-env/home" "$scratch/measure-env/tmp"
-    host_tw=$(awk '$1 == "TCP:" {for (i = 2; i < NF; i += 2) if ($i == "tw") print $(i+1)}' /proc/net/sockstat)
-    printf 'lobo-proxy-throughput: HOST TCP NAMESPACE %s TIME_WAIT=%s\n' "$outside" "${host_tw:-unknown}"
-    sudo -n /usr/bin/unshare --net -- /bin/sh -c '
-        set -eu
-        uid=$1 gid=$2 outside=$3 scratch_env=$4
-        shift 4
-        if [ "$(/usr/bin/readlink /proc/self/ns/net)" = "$outside" ]; then
-            printf "%s\n" "lobo-proxy-throughput: FAILED — still in the host network namespace" >&2
-            exit 1
-        fi
-        /usr/sbin/ip link set dev lo up
-        exec /usr/bin/setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
-            /usr/bin/env -i PATH=/usr/bin:/bin HOME="$scratch_env/home" SHELL=/bin/sh \
-            TMPDIR="$scratch_env/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true \
-            /usr/bin/python3 -I tests/rig/proxy_throughput/measure.py --outside-netns "$outside" "$@"
-    ' sh "$uid" "$gid" "$outside" "$scratch/measure-env" "$NG" "$ref" "$head" "$scratch"
-else
-    python3 -I tests/rig/proxy_throughput/measure.py "$NG" "$ref" "$head" "$scratch"
-fi
+python3 -I tests/rig/proxy_throughput/measure.py "$NG" "$ref" "$head" "$scratch"
