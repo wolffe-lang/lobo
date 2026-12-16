@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### A worker still starting receives deferred control orders (lobo#169)
+
+If a worker's control endpoint refuses the connection, the master now
+keeps one pending `reload`, `reopen` or `quit` of each kind and sends
+it once the worker is reachable. A worker still starting no longer
+misses `quit` and leaves the master waiting for it indefinitely. The
+command reply still shows the number that acknowledged immediately.
+
 ## 0.1.6 — 2026-12-09 — a TLS handshake or request, a slow request body and a silent control connection no longer hold the serving loop; a stopped worker is left alone; a control endpoint must be on loopback; built with wolf 0.2.42
 
 The seventh release. **If a `control` directive in your configuration

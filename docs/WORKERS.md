@@ -421,11 +421,15 @@ decision is one function, `shell.hand_verdict`. The rule for the rest:
   `shell.slot_action`; witnesses: `tests/shell/slot_action.lu` (every
   case) and the admission drive's `shutdown` mode, which forces a
   hand's end and the stop into one pass from outside;
-- a hand left alone as stopped misses `reload`, `reopen` and `quit`,
-  and is sent each it missed, once, when it continues. `stop` kills it
-  with the rest at the shutdown (SIGKILL ends a stopped process), and a
-  `quit` waits for it, as nginx's master waits: it stays until it
-  continues and drains, or until `stop`;
+- a hand left alone as stopped, or whose control endpoint refuses a
+  dial before a command is sent, is owed `reload`, `reopen` and `quit`.
+  The master sends each missed verb once, in that order, after a
+  successful probe or when the hand continues. A rejection or a missing
+  reply after a possible send is not retried. The original control reply
+  counts only immediate acknowledgements. Orders are not carried over
+  to a replacement worker. `stop` kills a stopped hand with the rest
+  at shutdown (SIGKILL ends a stopped process), and `quit` waits until
+  it continues and drains, or until `stop`;
 - a SIGKILLed master leaves its hands serving (nginx's workers
   notice a dead master through their socketpair channel; lobo's have
   none at this pin; a named delta, and #235's descriptor is what would
