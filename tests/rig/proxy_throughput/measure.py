@@ -897,6 +897,16 @@ def measure(nginx, reference, head, scratch, requests=20000, warmup=2000, pairs=
     return _report_pairing(rows, pairs, "[same-binary]" if identical else "comparison", report_only, control=identical)
 
 
+def require_private_namespace(outside):
+    """Refuse a hosted measurement if the isolation failed."""
+    inside = os.readlink("/proc/self/ns/net")
+    if inside == outside:
+        raise RuntimeError("[tcp-settle] still in the host network namespace")
+    if os.geteuid() == 0:
+        raise RuntimeError("[tcp-settle] measurement must run unprivileged")
+    return inside
+
+
 def main():
     if sys.argv[1:] == ["--self-test"]:
         unittest.main(argv=[sys.argv[0]])
@@ -905,7 +915,12 @@ def main():
     parser.add_argument("--requests",type=int); parser.add_argument("--warmup",type=int); parser.add_argument("--pairs",type=int)
     parser.add_argument("--report-only",action="store_true")
     parser.add_argument("--control-only",action="store_true")
+    parser.add_argument("--outside-netns")
     args=parser.parse_args()
+    if args.outside_netns is not None:
+        inside = require_private_namespace(args.outside_netns)
+        print(f"lobo-proxy-throughput: TCP NAMESPACE outside={args.outside_netns} "
+              f"inside={inside} uid={os.geteuid()} initial-TIME_WAIT={time_wait_count()}", flush=True)
     return measure(args.nginx,args.reference,args.head,args.scratch,control_only=args.control_only,
                    **settings(platform.system(),args.requests,args.warmup,args.pairs,args.report_only,ci=os.environ.get("GITHUB_ACTIONS")=="true"))
 
