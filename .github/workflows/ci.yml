@@ -158,12 +158,77 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  record-proxy-namespace:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/lo01-176-recording'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install recorder dependencies
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/proxy-evidence"
+          exec > >(tee "$RUNNER_TEMP/proxy-evidence/dependencies.log") 2>&1
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apache2-utils libssl-dev iproute2
+      - name: Prepare the recorder and its pinned inputs
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.WOLF_CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          exec > >(tee "$RUNNER_TEMP/proxy-evidence/prepare.log") 2>&1
+          bash ci/proxy-recording/stage.sh "$RUNNER_TEMP/proxy-input"
+          cp "$RUNNER_TEMP/proxy-input/HEADS" "$RUNNER_TEMP/proxy-input/SHA256SUMS" "$RUNNER_TEMP/proxy-evidence/"
+      - name: Record the Linux plants and compare both setups on one build
+        timeout-minutes: 40
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpus=$(python3 -I -c 'import os; print(",".join(str(cpu) for cpu in sorted(os.sched_getaffinity(0))[:2]))')
+          [[ "$cpus" == *,* ]]
+          out="$RUNNER_TEMP/proxy-evidence"
+          rc=0
+          timeout --foreground --kill-after=30s 37m taskset -c "$cpus" bash "$RUNNER_TEMP/proxy-input/run.sh" "$RUNNER_TEMP/proxy-input" "$out" || rc=$?
+          if test -s "$out/run.log"; then tail -n 60 "$out/run.log"; fi
+          printf 'END proxy-namespace-record exit=%s\n' "$rc" | tee "$out/exit.txt"
+          exit "$rc"
+      - name: Upload proxy measurement evidence, including failed arms
+        if: ${{ always() && !cancelled() }}
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v4
+        with:
+          name: proxy-namespace-abba
+          path: |
+            ${{ runner.temp }}/proxy-evidence/*.log
+            ${{ runner.temp }}/proxy-evidence/HEADS
+            ${{ runner.temp }}/proxy-evidence/SHA256SUMS
+            ${{ runner.temp }}/proxy-evidence/exit.txt
+            ${{ runner.temp }}/proxy-evidence/l176.*/oracle-build.log
+            ${{ runner.temp }}/proxy-evidence/l176.*/*-unit.log
+            ${{ runner.temp }}/proxy-evidence/l176.*/guard.log
+            ${{ runner.temp }}/proxy-evidence/l176.*/*-?/reference-self/*.json
+            ${{ runner.temp }}/proxy-evidence/l176.*/*-?/reference-self/*.ab
+            ${{ runner.temp }}/proxy-evidence/l176.*/*-?/reference-self/*.stderr
+          if-no-files-found: error
+          retention-days: 14
+
   # Which jobs this run runs, and on which hosts (THE TIERS, above), decided
   # once by `ci/tiers.py plan` from the event, the label and (for a pull
   # request) the paths its merge commit changes, and printed path by path,
   # so a run's log says why it has the jobs it has. The planner's own proof
   # runs first: a planner that cannot say no plans nothing.
   plan:
+    if: github.ref != 'refs/heads/lo01-176-recording' && github.head_ref != 'lo01-176-recording'
     name: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -620,7 +685,7 @@ jobs:
   # verdict). lane-audit.sh reads this job's name and conclusion.
   tier:
     name: tier ${{ needs.plan.outputs.tier || 'unplanned' }}
-    if: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix') || contains(github.event.pull_request.labels.*.name, 'ci') || contains(github.event.pull_request.labels.*.name, 'release-matrix')) && (!cancelled()) }}
+    if: ${{ github.ref != 'refs/heads/lo01-176-recording' && github.head_ref != 'lo01-176-recording' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix') || contains(github.event.pull_request.labels.*.name, 'ci') || contains(github.event.pull_request.labels.*.name, 'release-matrix')) && (!cancelled()) }}
     needs:
       - plan
       - gauntlet
