@@ -761,6 +761,16 @@ fn write_bytes_all(mut cn: conn.Conn, body: List[byte]) -> () ! {closed, io} {
 /// the header-too-large body shape when true. `date` and `token` are
 /// the Date/Server values. Total (pure string building).
 pub fn error_response(code: int, special_header_body: bool, date: str, token: str) -> str {
+    error_response_for(code, special_header_body, date, token, false)
+}
+
+fn error_response_for(
+    code: int,
+    special_header_body: bool,
+    date: str,
+    token: str,
+    keep: bool,
+) -> str {
     let phrase = status_phrase(code)
     var body = error_body(code, token)
     if special_header_body {
@@ -771,7 +781,7 @@ pub fn error_response(code: int, special_header_body: bool, date: str, token: st
     head = "{head}{hline("Date", date)}"
     head = "{head}{hline("Content-Type", "text/html")}"
     head = "{head}{hline("Content-Length", "{body.len}")}"
-    head = "{head}{hline("Connection", "close")}"
+    head = "{head}{hline("Connection", keep_token(keep))}"
     "{head}\r\n{body}"
 }
 
@@ -2843,8 +2853,12 @@ fn handle_request(
     if req.method != "GET" && !is_head {
         acc.status = 405
         acc.body_bytes = err_len(405, false, token)
-        send_err(mut cn, 405, false, token)
-        return true
+        // The request body has been read, or its discard state will
+        // be carried out to the connection row before another request.
+        let keep_error = keep && !chg.disc_bad
+        let response = error_response_for(405, false, now_date(), token, keep_error)
+        conn.conn_write(mut cn, response)?
+        return !keep_error
     }
 
     // The ACME HTTP-01 challenge self-serves. When a challenge
