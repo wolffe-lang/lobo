@@ -590,6 +590,7 @@ struct Charge {
     disc_st: int,
     disc_n: int,
     disc_t: int,
+    disc_cap: int,
     disc_bad: bool,
 }
 
@@ -612,6 +613,7 @@ fn charge_new(budget: int, pipe_w: int, pipe_r: int) -> Charge {
         disc_st: 0,
         disc_n: 0,
         disc_t: 0,
+        disc_cap: 0,
         disc_bad: false,
     }
 }
@@ -860,7 +862,7 @@ struct HeadRead {
 /// `io` (a genuinely broken socket); `timeout`/`closed`/`utf8` are
 /// turned into a HeadRead status here (utf8 → 400, the request head
 /// was not valid UTF-8). Chosen so the lifecycle reads one value.
-fn read_head(mut cn: conn.Conn, carry: str, limits: http.Limits) -> HeadRead ! {io} {
+fn read_head(mut cn: conn.Conn, carry: str, ceiling: int) -> HeadRead ! {io} {
     var buf = carry
     // maybe the carry already holds a full head (pipelined)
     loop {
@@ -886,7 +888,7 @@ fn read_head(mut cn: conn.Conn, carry: str, limits: http.Limits) -> HeadRead ! {
             let rest = buf[marker + mlen..buf.len]
             return HeadRead { status: 0, special: false, head: head, rest: rest, closed: false }
         }
-        if buf.len > limits.max_header_total {
+        if buf.len > ceiling {
             return HeadRead { status: 400, special: true, head: "", rest: "", closed: false }
         }
         let piece = conn.conn_read(mut cn, 4096) else |e| match e {
@@ -3432,7 +3434,7 @@ pub fn serve_conn_cn(
             conn.conn_close(mut cn)
             return
         }
-        let hr = read_head(mut cn, carry, limits) else |_| {
+        let hr = read_head(mut cn, carry, http.head_ceiling(c, laddr, limits)) else |_| {
             conn.conn_close(mut cn)
             return
         }
@@ -3452,7 +3454,7 @@ pub fn serve_conn_cn(
         }
 
         var should_close = false
-        let req = http.parse_request(hr.head, limits) else |e| match e {
+        let req = http.parse_request_at(hr.head, limits, c, laddr) else |e| match e {
             malformed => {
                 send_err(mut cn, 400, false, opts.token)
                 conn.conn_close(mut cn)
@@ -3473,6 +3475,13 @@ pub fn serve_conn_cn(
                 conn.conn_close(mut cn)
                 return
             },
+        }
+
+        let srv = config.server_pick(c, laddr, req.host)
+        let limits = if config.server_count(c) > 1 {
+            http.limits_at(c, srv, limits)
+        } else {
+            copy limits
         }
 
         // `206f5ab`, the `head` site: fences (414/400) already spoke above;
@@ -3588,7 +3597,6 @@ pub fn serve_conn_cn(
         // downstream is `fa4f42d` residue (proxy/ threaded through this seam).
         // lobo#80 (finding (a)): the server this request is for, at
         // the listener it arrived on, by its host
-        let srv = config.server_pick(c, laddr, req.host)
         let pplan = proxy.plan_at(c, srv, norm)
         if pplan.is_proxy {
             if conn.is_tls(cn) {
@@ -3723,6 +3731,7 @@ pub struct ReqOut {
     disc_st: int,
     disc_n: int,
     disc_t: int,
+    disc_cap: int,
     disc_bad: bool,
 }
 
@@ -3756,6 +3765,7 @@ fn req_out(close: bool, carry: str, take acc: obs.Access, chg: Charge) -> ReqOut
         disc_st: chg.disc_st,
         disc_n: chg.disc_n,
         disc_t: chg.disc_t,
+        disc_cap: chg.disc_cap,
         disc_bad: chg.disc_bad,
     }
 }
@@ -3792,6 +3802,7 @@ fn req_out_wait(take acc: obs.Access, chg: Charge, need: proxy.Need) -> ReqOut {
         disc_st: 0,
         disc_n: 0,
         disc_t: 0,
+        disc_cap: 0,
         disc_bad: false,
     }
 }
@@ -3827,6 +3838,7 @@ fn req_out_admin(close: bool, carry: str, take acc: obs.Access, chg: Charge, kin
         disc_st: chg.disc_st,
         disc_n: chg.disc_n,
         disc_t: chg.disc_t,
+        disc_cap: chg.disc_cap,
         disc_bad: chg.disc_bad,
     }
 }
@@ -3913,7 +3925,7 @@ pub fn serve_request_cn(
     var chg = charge_new(limits.memory_budget, opts.pipe_w, opts.pipe_r)
     chg.stream_w = opts.stream_w
     chg.procs_ok = opts.proc_room
-    let req = http.parse_request(head, limits) else |e| match e {
+    let req = http.parse_request_at(head, limits, c, laddr) else |e| match e {
         malformed => {
             acc.status = 400
             acc.body_bytes = err_len(400, false, opts.token)
@@ -3944,6 +3956,7 @@ pub fn serve_request_cn(
     // listener it arrived on (`laddr`), then its host; a one-server
     // config answers 0 with no compare
     let srv = config.server_pick(c, laddr, req.host)
+    let limits = if config.server_count(c) > 1 { http.limits_at(c, srv, limits) } else { limits }
 
     // `206f5ab`, the `head` site: the fences above (414/400) fire first;
     // the budget rules what they admitted (docs/BUDGET.md's order).
@@ -3989,6 +4002,7 @@ pub fn serve_request_cn(
     var whole = true
     var owed = false
     let short = body_short(req.body_mode, req.content_length, rest0, limits, chg.used)
+    chg.disc_cap = if short { limits.max_body } else { 0 }
     let admin_on = opts.metrics_on && (req.method == "GET" || req.method == "HEAD")
     if short && !tls_on && opts.stream_w >= 0 && owed_route(c, srv, req.path, admin_on) {
         whole = false
@@ -4354,6 +4368,7 @@ pub struct ConnStep {
     disc_st: int,
     disc_n: int,
     disc_t: int,
+    disc_cap: int,
 }
 
 /// A ConnStep with NO served request (idle poll, peer close, a
@@ -4397,6 +4412,7 @@ fn step_out(
         disc_st: 0,
         disc_n: 0,
         disc_t: 0,
+        disc_cap: 0,
     }
 }
 
@@ -4460,6 +4476,7 @@ pub struct StepOut {
     disc_st: int,
     disc_n: int,
     disc_t: int,
+    disc_cap: int,
 }
 
 /// Pack a step's result for the copy out of its region (`StepOut`).
@@ -4525,6 +4542,7 @@ pub fn step_pack(take s: ConnStep, keep_acc: bool) -> StepOut {
         disc_st: s.disc_st,
         disc_n: s.disc_n,
         disc_t: s.disc_t,
+        disc_cap: s.disc_cap,
     }
 }
 
@@ -4642,6 +4660,7 @@ fn step_serve(
         disc_st: dst,
         disc_n: ro.disc_n,
         disc_t: ro.disc_t,
+        disc_cap: ro.disc_cap,
     }
 }
 
@@ -4672,10 +4691,11 @@ pub fn conn_step(
     dst: int,
     dn: int,
     dt: int,
+    disc_cap: int,
 ) -> ConnStep {
     if dst != 0 {
         var dcn = conn_mod_plain(conn)
-        return discard_step(mut dcn, limits, dst, dn, dt, served, poll_ms)
+        return discard_step(mut dcn, disc_cap, dst, dn, dt, served, poll_ms)
     }
     var buf = carry
     let pre = head_cut(buf)
@@ -4696,7 +4716,7 @@ pub fn conn_step(
             now,
         )
     }
-    if buf.len > limits.max_header_total {
+    if buf.len > http.head_ceiling(c, laddr, limits) {
         // The conn seam is built in the arms that write through
         // it (`tls.no_sess()` is six list headers), not on every step
         var cn = conn_mod_plain(conn)
@@ -4790,16 +4810,17 @@ pub fn tls_step(
     dst: int,
     dn: int,
     dt: int,
+    disc_cap: int,
 ) -> ConnStep {
     if dst != 0 {
-        return discard_step(mut cn, limits, dst, dn, dt, served, poll_ms)
+        return discard_step(mut cn, disc_cap, dst, dn, dt, served, poll_ms)
     }
     var buf = carry
     let pre = head_cut(buf)
     if pre.ready {
         return step_serve(mut cn, c, opts, limits, local_port, laddr, buf, pre, served, rs, ft, now)
     }
-    if buf.len > limits.max_header_total {
+    if buf.len > http.head_ceiling(c, laddr, limits) {
         send_err(mut cn, 400, true, opts.token)
         var acc4 = obs.access_new()
         acc4.request = raw_line(buf)
@@ -4900,6 +4921,7 @@ pub fn tls_row_step(
     dst: int,
     dn: int,
     dt: int,
+    disc_cap: int,
 ) -> TlsRowOut {
     let ph = conn.state_phase(state)
     if ph == 2 {
@@ -4920,6 +4942,7 @@ pub fn tls_row_step(
             dst,
             dn,
             dt,
+            disc_cap,
         )
         if st.close {
             conn.conn_notify(mut cn)
@@ -5019,6 +5042,7 @@ pub fn tls_step_pack(take t: TlsRowOut) -> StepOut {
         disc_st: s.disc_st,
         disc_n: s.disc_n,
         disc_t: s.disc_t,
+        disc_cap: s.disc_cap,
     }
 }
 
@@ -5034,7 +5058,7 @@ pub fn tls_step_pack(take t: TlsRowOut) -> StepOut {
 /// read that completes no record counts as a read that moved. Total.
 fn discard_step(
     mut cn: conn.Conn,
-    limits: http.Limits,
+    cap: int,
     dst: int,
     dn: int,
     dt: int,
@@ -5082,7 +5106,7 @@ fn discard_step(
             }
         } else {
             got = true
-            let d = discard_scan(st, n, t, b, 0, limits.max_body)
+            let d = discard_scan(st, n, t, b, 0, cap)
             if d.bad {
                 return step_out(true, true, "", served, false, take obs.access_new())
             }
@@ -5116,6 +5140,7 @@ fn discard_step(
     w.disc_st = if close_after { 0 - st } else { st }
     w.disc_n = n
     w.disc_t = t
+    w.disc_cap = cap
     w
 }
 

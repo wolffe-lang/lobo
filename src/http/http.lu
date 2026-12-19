@@ -697,13 +697,67 @@ pub fn parse_request(head: str, limits: Limits) -> Request ! {
     too_large,
     unimplemented,
 } {
-    if head.len > limits.max_header_total {
+    parse_request_impl(head, limits, config.parse_str("", ""), "", false)
+}
+
+/// Preserve the generation's other policy but use this server's frozen
+/// body and header fences. Absent directives retain the built-in defaults.
+pub fn limits_at(c: config.Conf, s: int, basic: Limits) -> Limits {
+    let f = config.request_fences(c, s)
+    let defaults = default_limits()
+    var lim = basic
+    lim.max_body = if f.0 == 0 {
+        999999999999999
+    } else if f.0 > 0 {
+        f.0
+    } else {
+        defaults.max_body
+    }
+    lim.max_request_line = if f.1 > 0 { f.1 } else { defaults.max_request_line }
+    lim.max_header_line = if f.1 > 0 { f.1 } else { defaults.max_header_line }
+    lim.max_header_total = if f.2 > 0 { f.2 } else { defaults.max_header_total }
+    lim
+}
+
+/// Buffer incomplete heads up to the largest configured limit on their
+/// listener. The parser enforces the actual fence for each completed line.
+pub fn head_ceiling(c: config.Conf, laddr: str, basic: Limits) -> int {
+    if config.server_count(c) <= 1 { return basic.max_header_total }
+    config.listener_head_ceiling(c, laddr, default_limits().max_header_total)
+}
+
+/// Parse under the listener default, then apply the selected server's
+/// limits after parsing its authority. Errors match `parse_request`.
+#[allow(w0602)]
+pub fn parse_request_at(head: str, limits: Limits, c: config.Conf, laddr: str) -> Request ! {
+    malformed,
+    uri_too_long,
+    too_large,
+    unimplemented,
+} {
+    if config.server_count(c) <= 1 {
+        return parse_request_impl(head, limits, c, laddr, false)
+    }
+    let initial = limits_at(c, config.server_pick(c, laddr, ""), limits)
+    parse_request_impl(head, initial, c, laddr, true)
+}
+
+#[allow(w0602)]
+fn parse_request_impl(
+    head: str,
+    limits: Limits,
+    c: config.Conf,
+    laddr: str,
+    vhosts: bool,
+) -> Request ! {malformed, uri_too_long, too_large, unimplemented} {
+    if !vhosts && head.len > limits.max_header_total {
         return too_large
     }
     if head.is_empty() {
         return malformed
     }
 
+    var active_limits = copy limits
     var r = empty_request()
     var sn = Seen {
         pend: 0,
@@ -806,7 +860,7 @@ pub fn parse_request(head: str, limits: Limits) -> Request ! {
                         mut r,
                         mut sn,
                         head,
-                        limits,
+                        active_limits,
                         ls,
                         i - 1,
                         st,
@@ -821,7 +875,7 @@ pub fn parse_request(head: str, limits: Limits) -> Request ! {
                         mut r,
                         mut sn,
                         head,
-                        limits,
+                        active_limits,
                         ls,
                         i - 1,
                         st,
@@ -834,6 +888,25 @@ pub fn parse_request(head: str, limits: Limits) -> Request ! {
                 }
                 if !ok {
                     return malformed
+                }
+                if vhosts && !sn.past {
+                    if i - 1 > active_limits.max_header_total { return too_large }
+                    if line == 0 && !sn.host_target.is_empty() {
+                        active_limits = limits_at(
+                            c,
+                            config.server_pick(c, laddr, sn.host_target),
+                            limits,
+                        )
+                    } else if sn.host_target.is_empty() &&
+                        sn.host_count == 1 &&
+                        !r.hnames.is_empty() &&
+                        r.hnames[r.hnames.len - 1] == "host" {
+                        active_limits = limits_at(
+                            c,
+                            config.server_pick(c, laddr, sn.host_val),
+                            limits,
+                        )
+                    }
                 }
             }
             line = line + 1
@@ -886,9 +959,35 @@ pub fn parse_request(head: str, limits: Limits) -> Request ! {
     // the final segment (no trailing CRLF) is the last line
     if ls < head.len && !sn.past {
         let ok = if line == 0 {
-            end_request_line(mut r, mut sn, head, limits, ls, head.len, st, bad, sp1, sp2, q, t0)
+            end_request_line(
+                mut r,
+                mut sn,
+                head,
+                active_limits,
+                ls,
+                head.len,
+                st,
+                bad,
+                sp1,
+                sp2,
+                q,
+                t0,
+            )
         } else {
-            end_header_line(mut r, mut sn, head, limits, ls, head.len, st, bad, colon, up, vlo, vhi)
+            end_header_line(
+                mut r,
+                mut sn,
+                head,
+                active_limits,
+                ls,
+                head.len,
+                st,
+                bad,
+                colon,
+                up,
+                vlo,
+                vhi,
+            )
         }
         if !ok {
             return malformed
@@ -897,7 +996,7 @@ pub fn parse_request(head: str, limits: Limits) -> Request ! {
     if sn.pend == 1 {
         return uri_too_long
     }
-    if sn.pend == 2 {
+    if sn.pend == 2 || vhosts && head.len > active_limits.max_header_total {
         return too_large
     }
 

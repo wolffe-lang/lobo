@@ -4,8 +4,8 @@
 //! `large_client_header_buffers` — nginx-named, oracle-probed
 //! diagnostics) and the lobo-native `memory_budget` (the per-request
 //! admitted-bytes budget; docs/BUDGET.md is the model). Resolution is
-//! v0's first-server-else-http, the pattern logconf set — server
-//! selection is host-blind at this pin, so one effective server; a
+//! per-server for body and headers, and first-server-else-http
+//! for the memory and TCP settings that still use the first block. A
 //! location-level `client_max_body_size` parses and is NAMED inert
 //! (lint LOBO-L009, the L005 pattern). serve/ assembles these into
 //! http.Limits (`serve.resolve_limits`) — config cannot import http
@@ -74,6 +74,71 @@ pub fn mem_budget(c: Conf) -> int {
         return 0
     }
     v
+}
+
+/// Header and body fences are indexed once per immutable configuration.
+/// Slot zero is http; server ordinal s uses slot s + 1. A negative
+/// entry means use the HTTP parser's existing built-in default.
+fn build_fences(mut c: Conf) {
+    var hbody: int = -1
+    var hline: int = -1
+    var htotal: int = -1
+    for name in ["client_max_body_size", "large_client_header_buffers"] {
+        let row = fence_row(c, c.ix_http, name)
+        if row >= 0 {
+            if name == "client_max_body_size" {
+                hbody = offset_bytes(c.argp[c.args_at[row]])
+            } else {
+                let h = fence_pair(c, row)
+                hline = h.0
+                htotal = h.1
+            }
+        }
+    }
+    (mut c.fence_body).push(hbody)
+    (mut c.fence_header_line).push(hline)
+    (mut c.fence_header_total).push(htotal)
+    var s: int = 0
+    while s < c.srv_rows.len {
+        let server = c.srv_rows[s]
+        let br = fence_row(c, server, "client_max_body_size")
+        let hr = fence_row(c, server, "large_client_header_buffers")
+        let body = if br < 0 { hbody } else { offset_bytes(c.argp[c.args_at[br]]) }
+        let pair = if hr < 0 { (hline, htotal) } else { fence_pair(c, hr) }
+        (mut c.fence_body).push(body)
+        (mut c.fence_header_line).push(pair.0)
+        (mut c.fence_header_total).push(pair.1)
+        s = s + 1
+    }
+}
+
+fn fence_row(c: Conf, parent: int, name: str) -> int {
+    if parent < 0 { return -1 }
+    let at = c.kid_at[parent + 1]
+    let n = c.kid_n[parent + 1]
+    var j: int = 0
+    while j < n {
+        let row = c.kids[at + j]
+        if c.names[row] == name && c.args_n[row] >= 1 { return row }
+        j = j + 1
+    }
+    -1
+}
+
+fn fence_pair(c: Conf, row: int) -> (int, int) {
+    if c.args_n[row] < 2 { return (-1, -1) }
+    let n = digits_of(c.argp[c.args_at[row]])
+    let sz = size_bytes(c.argp[c.args_at[row] + 1])
+    if n <= 0 || sz <= 0 || n > 9223372036854775807 / sz { return (-1, -1) }
+    (sz, n * sz)
+}
+
+/// Body bytes, single header bytes, total header bytes. A negative
+/// value is absent or invalid; body zero retains its unlimited meaning.
+pub fn request_fences(c: Conf, server: int) -> (int, int, int) {
+    if c.fence_body.is_empty() { return (-1, -1, -1) }
+    let slot = if server >= 0 && server < c.srv_rows.len { server + 1 } else { 0 }
+    (c.fence_body[slot], c.fence_header_line[slot], c.fence_header_total[slot])
 }
 
 /// Parse an nginx OFFSET ("32768", "16k", "1m", "4g") into bytes; -1
