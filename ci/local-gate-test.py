@@ -18,6 +18,10 @@ GATE = "github.event_name != 'pull_request' || contains(github.event.pull_reques
 EVENT = "github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'release-matrix') && 'push' || github.event_name"
 CHEAP = f"      - name: local evidence gate\n        if: ${{{{ !({GATE}) }}}}\n        run: echo 'Local gauntlet evidence is the gate; request ci or full-matrix for CI.'\n"
 
+PLAN_PERMISSIONS = "    permissions:\n      contents: read\n      actions: read\n"
+PLAN_CHECKOUT = "      - uses: actions/checkout@v4\n        with:\n"
+GLIBC_WITNESS = "      - name: the Linux archive glibc ceiling witness\n        run: python3 -I -B ci/glibc-floor-test.py\n"
+
 
 def blocks(text):
     return dict(re.findall(r"^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", text.split("\njobs:\n", 1)[1], re.M | re.S))
@@ -63,8 +67,11 @@ class Gate(unittest.TestCase):
         b = blocks(self.main())
         self.assertIn("plan", b)
         self.assertIn(CHEAP, b["plan"])
+        self.assertIn(PLAN_PERMISSIONS, b["plan"])
+        self.assertIn(PLAN_CHECKOUT, b["plan"])
+        self.assertIn("          persist-credentials: false\n" + GLIBC_WITNESS, b["plan"])
         self.assertTrue(expression("!(" + GATE + ")", "pull_request"))
-        count = 3 if BASE["new_router"] else len(re.findall(r"^      - ", BASE["workflows"][BASE["main"]]["plan"], re.M)) + 1
+        count = 2 if BASE["new_router"] else len(re.findall(r"^      - ", BASE["workflows"][BASE["main"]]["plan"], re.M))
         self.assertEqual(b["plan"].count("        if: ${{ " + GATE + " }}"), count)
         for job, body in b.items():
             if job in ["plan"] + BASE["exempt_jobs"]:
@@ -126,6 +133,8 @@ class Gate(unittest.TestCase):
                 new = new.replace("        if: ${{ " + GATE + " }}\n", "")
                 new = new.replace("          EVENT: ${{ " + EVENT + " }}", "          EVENT: ${{ github.event_name }}")
                 new = new.replace(CHEAP, "").replace("      - name: local gate wiring proof\n        run: python3 -I ci/local-gate-test.py\n", "")
+                if job == "plan" and name == BASE["main"]:
+                    new = new.replace(PLAN_PERMISSIONS, "").replace("          persist-credentials: false\n", "").replace(GLIBC_WITNESS, "")
                 self.assertEqual(new, old, (name, job))
         if BASE["new_router"]:
             self.assertEqual(blocks(self.main())["plan"], BASE["router_body"])
