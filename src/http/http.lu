@@ -697,7 +697,25 @@ pub fn parse_request(head: str, limits: Limits) -> Request ! {
     too_large,
     unimplemented,
 } {
-    parse_request_impl(head, limits, config.parse_str("", ""), "", false)
+    if head.len > limits.max_header_total {
+        return too_large
+    }
+    if head.is_empty() {
+        return malformed
+    }
+    var r = empty_request()
+    var sn = unseen()
+    let _ = walk_head(mut r, mut sn, head, limits, 0, 0, false)?
+    if sn.pend == 1 {
+        return uri_too_long
+    }
+    if sn.pend == 2 {
+        return too_large
+    }
+    settle_request(mut r, sn)?
+    // the absolute-form authority, else the one Host field, else none
+    r.host = if sn.host_target.is_empty() { sn.host_val } else { sn.host_target }
+    r
 }
 
 /// Preserve the generation's other policy but use this server's frozen
@@ -727,7 +745,10 @@ pub fn head_ceiling(c: config.Conf, laddr: str, basic: Limits) -> int {
 }
 
 /// Parse under the listener default, then apply the selected server's
-/// limits after parsing its authority. Errors match `parse_request`.
+/// limits after parsing its authority. The walk stops after the line
+/// that names it and resumes at the next line under the selected
+/// server's limits, so the plain parser needs no configuration.
+/// Errors match `parse_request`.
 #[allow(w0602)]
 pub fn parse_request_at(head: str, limits: Limits, c: config.Conf, laddr: str) -> Request ! {
     malformed,
@@ -736,30 +757,40 @@ pub fn parse_request_at(head: str, limits: Limits, c: config.Conf, laddr: str) -
     unimplemented,
 } {
     if config.server_count(c) <= 1 {
-        return parse_request_impl(head, limits, c, laddr, false)
-    }
-    let initial = limits_at(c, config.server_pick(c, laddr, ""), limits)
-    parse_request_impl(head, initial, c, laddr, true)
-}
-
-#[allow(w0602)]
-fn parse_request_impl(
-    head: str,
-    limits: Limits,
-    c: config.Conf,
-    laddr: str,
-    vhosts: bool,
-) -> Request ! {malformed, uri_too_long, too_large, unimplemented} {
-    if !vhosts && head.len > limits.max_header_total {
-        return too_large
+        return parse_request(head, limits)
     }
     if head.is_empty() {
         return malformed
     }
-
-    var active_limits = copy limits
+    let initial = limits_at(c, config.server_pick(c, laddr, ""), limits)
+    var active = copy initial
     var r = empty_request()
-    var sn = Seen {
+    var sn = unseen()
+    var next = walk_head(mut r, mut sn, head, active, 0, 0, true)?
+    while next.0 >= 0 {
+        let s = if sn.host_target.is_empty() {
+            config.server_pick(c, laddr, sn.host_val)
+        } else {
+            config.server_pick(c, laddr, sn.host_target)
+        }
+        active = limits_at(c, s, initial)
+        next = walk_head(mut r, mut sn, head, active, next.0, next.1, true)?
+    }
+    if sn.pend == 1 {
+        return uri_too_long
+    }
+    if sn.pend == 2 || head.len > active.max_header_total {
+        return too_large
+    }
+    settle_request(mut r, sn)?
+    // the absolute-form authority, else the one Host field, else none
+    r.host = if sn.host_target.is_empty() { sn.host_val } else { sn.host_target }
+    r
+}
+
+/// What a walk has seen before the head's first byte. Total.
+fn unseen() -> Seen {
+    Seen {
         pend: 0,
         past: false,
         is11: false,
@@ -772,12 +803,34 @@ fn parse_request_impl(
         te_val: "",
         conn_val: "",
     }
+}
 
+/// Walk `head` from byte `from`, where line `line0` begins, under
+/// `limits`: the one walk `parse_request` describes. With `vhosts`
+/// set it also holds each line's end to the total, and it stops after
+/// the line that names the authority, answering where the next line
+/// begins (its byte and its line). Otherwise, and when no such line
+/// comes, it walks to the end and answers -1 with the line count.
+fn walk_head(
+    mut r: Request,
+    mut sn: Seen,
+    head: str,
+    limits: Limits,
+    from: int,
+    line0: int,
+    vhosts: bool,
+) -> (int, int) ! {malformed, too_large} {
     // the walk's place: byte `i`, on line `line`, which began at `ls`
-    var i: int = 0
-    var line: int = 0
-    var ls: int = 0
-    var st: int = 0
+    var i: int = from
+    var line: int = line0
+    var ls: int = from
+    var st: int = if line0 == 0 {
+        0
+    } else if sn.past {
+        5
+    } else {
+        3
+    }
     // the byte before this one was a CR
     var cr = false
     // this line holds a byte its place refuses
@@ -790,7 +843,7 @@ fn parse_request_impl(
     var up = false
     var vlo: int = -1
     var vhi: int = -1
-    for b_raw in head.bytes() {
+    for b_raw in head[from..head.len].bytes() {
         let b = b_raw as int
         if b > 13 {
             // a CR is only legal immediately before LF (or another CR)
@@ -860,7 +913,7 @@ fn parse_request_impl(
                         mut r,
                         mut sn,
                         head,
-                        active_limits,
+                        limits,
                         ls,
                         i - 1,
                         st,
@@ -875,7 +928,7 @@ fn parse_request_impl(
                         mut r,
                         mut sn,
                         head,
-                        active_limits,
+                        limits,
                         ls,
                         i - 1,
                         st,
@@ -890,22 +943,17 @@ fn parse_request_impl(
                     return malformed
                 }
                 if vhosts && !sn.past {
-                    if i - 1 > active_limits.max_header_total { return too_large }
+                    if i - 1 > limits.max_header_total { return too_large }
+                    // this line named the authority: the caller selects
+                    // its server and resumes at the next line
                     if line == 0 && !sn.host_target.is_empty() {
-                        active_limits = limits_at(
-                            c,
-                            config.server_pick(c, laddr, sn.host_target),
-                            limits,
-                        )
-                    } else if sn.host_target.is_empty() &&
+                        return (i + 1, line + 1)
+                    }
+                    if sn.host_target.is_empty() &&
                         sn.host_count == 1 &&
                         !r.hnames.is_empty() &&
                         r.hnames[r.hnames.len - 1] == "host" {
-                        active_limits = limits_at(
-                            c,
-                            config.server_pick(c, laddr, sn.host_val),
-                            limits,
-                        )
+                        return (i + 1, line + 1)
                     }
                 }
             }
@@ -959,60 +1007,27 @@ fn parse_request_impl(
     // the final segment (no trailing CRLF) is the last line
     if ls < head.len && !sn.past {
         let ok = if line == 0 {
-            end_request_line(
-                mut r,
-                mut sn,
-                head,
-                active_limits,
-                ls,
-                head.len,
-                st,
-                bad,
-                sp1,
-                sp2,
-                q,
-                t0,
-            )
+            end_request_line(mut r, mut sn, head, limits, ls, head.len, st, bad, sp1, sp2, q, t0)
         } else {
-            end_header_line(
-                mut r,
-                mut sn,
-                head,
-                active_limits,
-                ls,
-                head.len,
-                st,
-                bad,
-                colon,
-                up,
-                vlo,
-                vhi,
-            )
+            end_header_line(mut r, mut sn, head, limits, ls, head.len, st, bad, colon, up, vlo, vhi)
         }
         if !ok {
             return malformed
         }
     }
-    if sn.pend == 1 {
-        return uri_too_long
-    }
-    if sn.pend == 2 || vhosts && head.len > active_limits.max_header_total {
-        return too_large
-    }
+    (-1, line)
+}
 
+/// The head was walked: the Host, framing and persistence rules of
+/// `parse_request` over what the walk saw. The caller stores the
+/// effective host. Total over its rows.
+fn settle_request(mut r: Request, sn: Seen) -> () ! {malformed, too_large, unimplemented} {
     // ---- Host (§3.2 / §5.4): exactly one on 1.1, absolute wins ----
     if sn.host_count > 1 {
         return malformed
     }
-    if !sn.host_target.is_empty() {
-        r.host = sn.host_target
-    } else if sn.host_count == 1 {
-        r.host = sn.host_val
-    } else {
-        if sn.is11 {
-            return malformed
-        }
-        r.host = ""
+    if sn.host_target.is_empty() && sn.host_count == 0 && sn.is11 {
+        return malformed
     }
 
     // ---- body framing (RFC 9110 §8.6, RFC 9112 §6) ----
@@ -1061,8 +1076,6 @@ fn parse_request_impl(
         }
     }
     r.keepalive = alive
-
-    r
 }
 
 // ------------------------------------------------------------------
