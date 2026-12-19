@@ -104,6 +104,10 @@ if [ -z "$TAR" ]; then
 fi
 [ -n "$TAR" ] || refuse "no GNU tar (\$TAR, gtar, or a tar that says GNU) — the reproducible pack needs --sort/--mtime; \`brew install gnu-tar\` on macOS"
 command -v curl > /dev/null 2>&1 || refuse "no curl — the smoke fetches the served page with it"
+if [ "$host" = x86_64-unknown-linux-gnu ]; then
+    command -v python3 > /dev/null 2>&1 || refuse "no python3 — the Linux archive glibc ceiling is required"
+    command -v readelf > /dev/null 2>&1 || refuse "no readelf — the Linux archive glibc ceiling is required"
+fi
 sha256() {
     if command -v sha256sum > /dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
     else shasum -a 256 "$1" | cut -d' ' -f1; fi
@@ -184,6 +188,11 @@ sum=$(sha256 "$dist/$name.tar.gz")
 again=$(sha256 "$dist/$name.tar.gz.again")
 rm -f "$dist/$name.tar.gz.again"
 [ "$sum" = "$again" ] || fail "the pack is not reproducible: $sum then $again from the same stage"
+# Rehearsal and release both reach this check before accepting the archive.
+if [ "$host" = x86_64-unknown-linux-gnu ]; then
+    python3 -I -B tools/lobo-elf-floor --ceiling 2.35 "$dist/$name.tar.gz" \
+        || fail "the Linux archive did not meet the GLIBC_2.35 ceiling"
+fi
 printf '%s  %s\n' "$sum" "$name.tar.gz" > "$dist/$name.tar.gz.sha256"
 bytes=$(wc -c < "$dist/$name.tar.gz" | tr -d ' ')
 echo "lobo-dist: $dist/$name.tar.gz ($bytes bytes, sha256 $sum; packed twice, identical)"

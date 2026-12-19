@@ -11,6 +11,11 @@ brew install lobo
 yay -S lobo-bin                        # Arch x86-64
 ```
 
+The next Linux x86-64 release targets glibc 2.35 (Ubuntu 22.04) or
+newer. Its archive must not require a glibc symbol newer than 2.35.
+This applies to the next release, not the already published 0.1.6
+Linux archive, which requires glibc 2.39.
+
 To serve the stock page:
 
 ```sh
