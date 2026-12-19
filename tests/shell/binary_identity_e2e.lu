@@ -183,13 +183,16 @@ fn run_row(root: str, kind: str) -> bool ! {
     } else if kind != "unchanged" {
         let source = if kind == "different-build" {
             env_get("LOBO_OTHER_BIN") else "{root}/target/lobo-release"
+        } else if kind == "cleanup-stage-failure" {
+            "{dir}/absent"
         } else {
             bin
         }
-        assert(
-            command("cp -p \"$1\" \"$2.new\" && chmod 755 \"$2.new\"", source, bin),
-            "stage replacement",
-        )
+        let staged = command("cp -p \"$1\" \"$2.new\" && chmod 755 \"$2.new\"", source, bin)
+        if kind == "cleanup-stage-failure" && !staged {
+            fs_write_text("{dir}/copy-refused", "yes\n")?
+        }
+        assert(staged, "stage replacement")
         if kind == "appended" {
             assert(command("printf x >> \"$1.new\"", bin, ""), "append one byte")
         }
@@ -252,10 +255,25 @@ fn main() -> !int {
     fs_remove_dir_all("{root}/ws72_e2e") else |_| {}
     var okay = true
     let only = env_get("WS72_CASE") else ""
-    for kind in ["unchanged", "appended", "identical", "different-build", "missing", "mtime"] {
+    for kind in [
+        "unchanged",
+        "appended",
+        "identical",
+        "different-build",
+        "missing",
+        "mtime",
+        "cleanup-stage-failure",
+    ] {
         if !only.is_empty() && only != kind { continue }
         let got = run_row(root, kind)?
-        okay = okay && got
+        if kind == "cleanup-stage-failure" {
+            let dir = "{root}/ws72_e2e/{kind}"
+            let clean = !got && fs_exists("{dir}/copy-refused") && !fs_exists("{dir}/lobo.pid")
+            print("binary identity {kind}: {if clean { "GREEN" } else { "RED" }}")
+            okay = okay && clean
+        } else {
+            okay = okay && got
+        }
     }
     fs_remove_dir_all("{root}/ws72_e2e") else |_| {}
     assert(okay, "binary identity rows (see RED lines)")
