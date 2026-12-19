@@ -127,6 +127,25 @@ pub fn listener_default(c: Conf, i: int) -> int {
     c.lst_def[i]
 }
 
+/// Maximum explicit aggregate head fence among the listener's servers.
+/// An unknown listener uses all servers, for the standalone driver.
+/// The caller supplies the built-in aggregate default for absent rows.
+pub fn listener_head_ceiling(c: Conf, laddr: str, fallback: int) -> int {
+    let li = listener_index(c, laddr)
+    let n = if li >= 0 { c.lst_srv_n[li] } else { c.srv_rows.len }
+    let at = if li >= 0 { c.lst_srv_at[li] } else { 0 }
+    var cap: int = 0
+    var j: int = 0
+    while j < n {
+        let server = if li >= 0 { c.lst_srv[at + j] } else { j }
+        let lim = c.fence_header_total[server + 1]
+        let size = if lim > 0 { lim } else { fallback }
+        if size > cap { cap = size }
+        j = j + 1
+    }
+    if cap > 0 { cap } else { fallback }
+}
+
 /// The index of the listener bound at `addr`, or -1. Total.
 pub fn listener_index(c: Conf, addr: str) -> int {
     var i: int = 0
@@ -393,12 +412,7 @@ pub fn vhost_notes(c: Conf) -> str {
 /// block only (`limitsconf`'s effective rows, `logconf`'s access
 /// outputs, `metricsconf`'s switch). Pure and total.
 fn first_server_only(name: str) -> bool {
-    name == "client_max_body_size" ||
-        name == "large_client_header_buffers" ||
-        name == "memory_budget" ||
-        name == "tcp_nodelay" ||
-        name == "access_log" ||
-        name == "metrics"
+    name == "memory_budget" || name == "tcp_nodelay" || name == "access_log" || name == "metrics"
 }
 
 /// Derive the server, name and listener tables (`build_index`'s third
