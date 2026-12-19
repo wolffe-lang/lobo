@@ -1,0 +1,196 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//! stage-src: shell config
+//!
+//! Body and header limits on a shared listener follow the selected host.
+
+use shell
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Poll an endpoint until it answers `ping`, up to ~15 s. Total.
+fn wait_alive(ep: str) -> bool {
+    var i: int = 0
+    while i < 300 {
+        if shell.control_alive(ep) {
+            return true
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    false
+}
+
+/// Start a server on `conf`; -1 when it never answers on `ep`. Total.
+fn start(conf: str, ep: str) -> int {
+    var argv = List[str]()
+    let root = os_cwd() else |_| "."
+    (mut argv).push("{root}/target/lobo-debug")
+    (mut argv).push("serve")
+    (mut argv).push("-p")
+    (mut argv).push(".")
+    (mut argv).push("-c")
+    (mut argv).push(conf)
+    let h = os_spawn(argv) else |_| { -1 }
+    if h < 0 {
+        return -1
+    }
+    if !wait_alive(ep) {
+        os_kill(h) else |_| {}
+        let _ = os_wait(h) else |_| {
+            0
+        }
+        return -1
+    }
+    h
+}
+
+/// Stop over `ep` and reap; the exit code. Total.
+fn stop(ep: str, h: int) -> int {
+    let _s = shell.control_send(ep, "stop") else |_| { "" }
+    os_wait(h) else |_| { -1 }
+}
+
+fn config_text(d: str, cp: int, hp: int, cap: int) -> str {
+    let a = "127.0.0.1:{hp}"
+    "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nhttp {{\n  client_max_body_size 16; large_client_header_buffers 4 2k;\n  server {{ listen {a} default_server; root {d}/default; client_max_body_size 32; }}\n  server {{ listen {a}; server_name narrow.test; root {d}/named; client_max_body_size {cap}; large_client_header_buffers 4 1k; }}\n  server {{ listen {a}; server_name inherited.test; root {d}/inherited; }}\n}}\n"
+}
+
+fn dial(port: int) -> int {
+    net_connect_within("127.0.0.1:{port}", 1000) else -1
+}
+
+fn answer(c: int, suffix: str) -> str {
+    if c < 0 { return "" }
+    defer { net_close(c) else |_| {} }
+    net_deadline(c, 2000) else |_| { return "" }
+    net_write(c, suffix) else |_| { return "" }
+    var out = ""
+    while out.len < 8192 {
+        let piece = net_read(c, 4096) else ""
+        if piece.is_empty() { break }
+        out = "{out}{piece}"
+    }
+    out
+}
+
+fn request(port: int, host: str, fields: str, body: str) -> str {
+    answer(
+        dial(port),
+        "GET /index.html HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{fields}Content-Length: {body.len}\r\n\r\n{body}",
+    )
+}
+
+fn expect(response: str, n: int, site: str, label: str) -> bool {
+    let ok = response.starts_with("HTTP/1.1 {n} ") &&
+        (site.is_empty() || response.ends_with("site-{site}\n"))
+    if !ok {
+        let first = response.find("\r\n") else response.len
+        print("{label}: expected {n} {site}; got [{response[0..first]}]")
+    }
+    ok
+}
+
+fn body_row(port: int) -> bool {
+    let eight = "abcdefgh"
+    let long = "{eight}{eight}{eight}"
+    let a = expect(request(port, "default.test", "", eight), 200, "default", "default eight")
+    let b = expect(request(port, "narrow.test", "", eight), 413, "", "named eight")
+    let c = expect(request(port, "inherited.test", "", eight), 200, "inherited", "inherited eight")
+    let d = expect(request(port, "default.test", "", long), 200, "default", "default twenty-four")
+    let e = expect(request(port, "inherited.test", "", long), 413, "", "inherited twenty-four")
+    a && b && c && d && e
+}
+
+fn header_row(port: int) -> bool {
+    var line = ""
+    while line.len < 1200 { line = "{line}abcdefghij" }
+    let fields = "X-Large: {line}\r\n"
+    let a = expect(request(port, "default.test", fields, ""), 200, "default", "default field")
+    let b = expect(request(port, "narrow.test", fields, ""), 400, "", "named field")
+    let c = expect(request(port, "inherited.test", fields, ""), 200, "inherited", "inherited field")
+    a && b && c
+}
+
+fn wait_old(ep: str) -> bool {
+    let until = time_unix_ms() + 3000
+    while time_unix_ms() < until {
+        let s = shell.control_fetch(ep, "status") else ""
+        if s.contains("generation 1: current live=1 ") { return true }
+        time_sleep_ms(20)
+    }
+    false
+}
+
+fn reload_row(d: str, conf: str, ep: str, cp: int, hp: int) -> bool {
+    let old = dial(hp)
+    if old < 0 { return false }
+    let prefix = "GET /index.html HTTP/1.1\r\nHost: narrow.test\r\n"
+    net_deadline(old, 2000) else |_| {
+        net_close(old) else |_| {}
+        return false
+    }
+    net_write(old, prefix) else |_| {
+        net_close(old) else |_| {}
+        return false
+    }
+    if !wait_old(ep) {
+        net_close(old) else |_| {}
+        print("old connection was not observed at generation 1")
+        return false
+    }
+    fs_write_text(conf, config_text(d, cp, hp, 16)) else |_| {
+        net_close(old) else |_| {}
+        return false
+    }
+    let rr = shell.control_send(ep, "reload") else ""
+    let status = shell.control_fetch(ep, "status") else ""
+    let stayed = status.contains("generation 1: draining live=1 ")
+    let fresh = expect(request(hp, "narrow.test", "", "abcdefgh"), 200, "named", "new generation")
+    let previous = expect(
+        answer(old, "Connection: close\r\nContent-Length: 8\r\n\r\nabcdefgh"),
+        413,
+        "",
+        "draining generation",
+    )
+    if !stayed { print("old connection missing from draining generation: {status}") }
+    if !rr.starts_with("reload complete (generation 2)") { print("reload did not complete: {rr}") }
+    stayed && fresh && previous && rr.starts_with("reload complete (generation 2)")
+}
+
+fn main() -> !int {
+    let d = "target/vhost-fences"
+    fs_remove_dir_all(d) else |_| {}
+    for site in "default named inherited".words() {
+        fs_create_dir_all("{d}/{site}")?
+        fs_write_text("{d}/{site}/index.html", "site-{site}\n")?
+    }
+    let hp = free_port()?
+    let cp = free_port()?
+    let ep = "127.0.0.1:{cp}"
+    let conf = "{d}/lobo.conf"
+    fs_write_text(conf, config_text(d, cp, hp, 4))?
+    let server = start(conf, ep)
+    assert(server >= 0, "server started")
+    let body = body_row(hp)
+    let head = header_row(hp)
+    let reload = reload_row(d, conf, ep, cp, hp)
+    let stopped = stop(ep, server)
+    print("vhost-body-fence: {if body { "GREEN" } else { "RED" }}")
+    print("vhost-header-fence: {if head { "GREEN" } else { "RED" }}")
+    print("vhost-generation-fence: {if reload { "GREEN" } else { "RED" }}")
+    assert(stopped == 0 && body && head && reload, "vhost fence rows above")
+    fs_remove_dir_all(d) else |_| {}
+    0
+}
