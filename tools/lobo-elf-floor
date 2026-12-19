@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Reject GLIBC version needs above the requested Linux release ceiling."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+def number(text):
+    if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)+', text):
+        raise ValueError(f'invalid version: {text}')
+    result = tuple(int(part) for part in text.split('.'))
+    while len(result) > 2 and result[-1] == 0:
+        result = result[:-1]
+    return result
+
+
+def version_name(v):
+    return 'GLIBC_' + '.'.join(map(str, v))
+
+
+def requirements(text, member):
+    heading = r'^Version needs section .*\n'
+    sections = re.split(heading, text, flags=re.M)
+    if len(sections) != 2:
+        raise RuntimeError(f'{member}: expected one ELF version-needs section')
+    section = re.split(r'^Version \w+ section ', sections[1], 1, flags=re.M)[0]
+    names = re.findall(r'\bName:\s+(\S+)', section)
+    counts = re.findall(r'\bFile:\s+\S+\s+Cnt:\s+(\d+)', section)
+    if not counts or len(names) != sum(int(count) for count in counts):
+        raise RuntimeError(f'{member}: inconsistent ELF version-needs inventory')
+    versions = []
+    for name in names:
+        if name.startswith('GLIBC_'):
+            try:
+                versions.append(number(name.removeprefix('GLIBC_')))
+            except ValueError as e:
+                raise RuntimeError(f'{member}: unsupported glibc requirement {name}') from e
+    if not versions:
+        raise RuntimeError(f'{member}: no glibc version needs found')
+    return versions
+
+
+def inspect(bundle, ceiling):
+    inventory = []
+    seen = set()
+    with tarfile.open(bundle, 'r:gz') as archive, tempfile.TemporaryDirectory() as td:
+        image = Path(td) / 'elf'
+        for member in archive:
+            if member.name in seen:
+                raise RuntimeError(f'{member.name}: duplicate archive member')
+            seen.add(member.name)
+            if member.isdir():
+                continue
+            if not member.isfile():
+                raise RuntimeError(f'{member.name}: expected a regular archive file')
+            stream = archive.extractfile(member)
+            if stream is None:
+                raise RuntimeError(f'{member.name}: unable to read archive member')
+            with stream:
+                magic = stream.read(4)
+                if magic != b'\x7fELF':
+                    continue
+                with image.open('wb') as f:
+                    f.write(magic)
+                    shutil.copyfileobj(stream, f)
+                result = subprocess.run(['readelf', '--version-info', '--wide', str(image)],
+                                        capture_output=True, text=True, env={**os.environ, 'LC_ALL': 'C'},
+                                        timeout=30, check=False)
+                if result.returncode or result.stderr:
+                    raise RuntimeError(f'{member.name}: unable to read ELF version needs: {result.stderr.strip()}')
+                largest = max(requirements(result.stdout, member.name))
+                if largest > ceiling:
+                    raise RuntimeError(f'{member.name}: requires {version_name(largest)}, above {version_name(ceiling)}')
+                inventory.append((member.name, largest))
+    if not inventory:
+        raise RuntimeError('no ELF members')
+    return inventory
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--ceiling', type=number, required=True)
+    ap.add_argument('archive', type=Path)
+    args = ap.parse_args(argv)
+    try:
+        for member, highest in inspect(args.archive, args.ceiling):
+            print(f'lobo-elf-floor: {member}: {version_name(highest)} <= {version_name(args.ceiling)}')
+    except (OSError, RuntimeError, ValueError, tarfile.TarError, subprocess.SubprocessError) as e:
+        print(f'lobo-elf-floor: {e}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
