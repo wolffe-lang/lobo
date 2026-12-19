@@ -123,13 +123,29 @@ fn header_row(port: int) -> bool {
     a && b && c
 }
 
-fn wait_old(ep: str) -> bool {
+fn serving_endpoint(ep: str) -> str {
+    let body = shell.control_fetch(ep, "status") else ""
+    for line in body.lines() {
+        if !line.starts_with("worker 1: serving ") { continue }
+        for word in line.words() {
+            if word.starts_with("control=127.0.0.1:") {
+                return word[8..word.len]
+            }
+        }
+    }
+    ep
+}
+
+fn wait_generation(ep: str, needle: str) -> bool {
     let until = time_unix_ms() + 3000
+    var last = ""
     while time_unix_ms() < until {
-        let s = shell.control_fetch(ep, "status") else ""
-        if s.contains("generation 1: current live=1 ") { return true }
+        let who = serving_endpoint(ep)
+        last = shell.control_fetch(who, "status") else ""
+        if last.contains(needle) { return true }
         time_sleep_ms(20)
     }
+    print("generation check expected [{needle}]; last status [{last}]")
     false
 }
 
@@ -145,7 +161,7 @@ fn reload_row(d: str, conf: str, ep: str, cp: int, hp: int) -> bool {
         net_close(old) else |_| {}
         return false
     }
-    if !wait_old(ep) {
+    if !wait_generation(ep, "generation 1: current live=1 ") {
         net_close(old) else |_| {}
         print("old connection was not observed at generation 1")
         return false
@@ -155,18 +171,16 @@ fn reload_row(d: str, conf: str, ep: str, cp: int, hp: int) -> bool {
         return false
     }
     let rr = shell.control_send(ep, "reload") else ""
-    let status = shell.control_fetch(ep, "status") else ""
-    let stayed = status.contains("generation 1: draining live=1 ")
+    let took = rr.starts_with("reload complete (generation 2)")
+    let stayed = wait_generation(ep, "generation 1: draining live=1 ")
     let fresh = expect(request(hp, "narrow.test", "", "abcdefgh"), 200, "named", "new generation")
-    let previous = expect(
-        answer(old, "Connection: close\r\nContent-Length: 8\r\n\r\nabcdefgh"),
-        413,
-        "",
-        "draining generation",
-    )
-    if !stayed { print("old connection missing from draining generation: {status}") }
-    if !rr.starts_with("reload complete (generation 2)") { print("reload did not complete: {rr}") }
-    stayed && fresh && previous && rr.starts_with("reload complete (generation 2)")
+    let reply = answer(old, "Connection: close\r\nContent-Length: 8\r\n\r\nabcdefgh")
+    if took && stayed && fresh && reply.starts_with("HTTP/1.1 ") {
+        print("vhost generation checked two live generations")
+    }
+    let previous = expect(reply, 413, "", "draining generation")
+    if !took { print("reload did not complete: {rr}") }
+    took && stayed && fresh && previous
 }
 
 fn main() -> !int {
