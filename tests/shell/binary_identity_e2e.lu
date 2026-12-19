@@ -153,13 +153,16 @@ fn run_row(root: str, kind: str) -> bool ! {
         let _ = shell.control_send(ep, "stop") else ""
         let _ = os_wait(child) else -1
     }
+    // Return on a failed check while the server is live: a trap skips the stop and wait above.
     let readiness_start = time_unix_ms()
     let ready = wait_ready(ep)
     let readiness_elapsed = time_unix_ms() - readiness_start
-    named_assert(
-        ready,
-        "binary identity {kind} readiness: source=[{original}] source-size={original_size} copy=[{bin}] copy-size={copied_size} endpoint=[{ep}] deadline-ms=15000 elapsed-ms={readiness_elapsed}",
-    )
+    if !ready {
+        print(
+            "binary identity {kind} readiness: source=[{original}] source-size={original_size} copy=[{bin}] copy-size={copied_size} endpoint=[{ep}] deadline-ms=15000 elapsed-ms={readiness_elapsed}",
+        )
+        return false
+    }
     let before = status(ep)
     let startup = fs_stat(bin)?
     print(
@@ -167,19 +170,27 @@ fn run_row(root: str, kind: str) -> bool ! {
     )
     let victim = field(row(before, 1), "pid").to_int() else -1
     let survivor = field(row(before, 2), "pid")
-    assert(victim > 0, "victim's pid is recorded")
+    if victim <= 0 {
+        print("victim's pid was not recorded")
+        return false
+    }
     if kind == "missing" {
         fs_remove(bin)?
     } else if kind == "mtime" {
-        assert(command("touch -m -t 202001010000 \"$1\"", bin, ""), "change mtime only")
+        if !command("touch -m -t 202001010000 \"$1\"", bin, "") {
+            print("could not change mtime")
+            return false
+        }
         let changed = fs_stat(bin)?
-        assert(
+        if !(
             changed[9] == startup[9] &&
                 changed[10] == startup[10] &&
                 changed[1] == startup[1] &&
-                changed[14] != startup[14],
-            "mtime-only mutation",
-        )
+                changed[14] != startup[14]
+        ) {
+            print("expected an mtime-only mutation")
+            return false
+        }
     } else if kind != "unchanged" {
         let source = if kind == "different-build" {
             env_get("LOBO_OTHER_BIN") else "{root}/target/lobo-release"
@@ -192,20 +203,27 @@ fn run_row(root: str, kind: str) -> bool ! {
         if kind == "cleanup-stage-failure" && !staged {
             fs_write_text("{dir}/copy-refused", "yes\n")?
         }
-        assert(staged, "stage replacement")
-        if kind == "appended" {
-            assert(command("printf x >> \"$1.new\"", bin, ""), "append one byte")
+        if !staged {
+            print("could not stage replacement")
+            return false
+        }
+        if kind == "appended" && !command("printf x >> \"$1.new\"", bin, "") {
+            print("could not append one byte")
+            return false
         }
         fs_rename("{bin}.new", bin)?
         if kind == "identical" {
             let changed = fs_stat(bin)?
-            assert(changed[9] != startup[9] || changed[10] != startup[10], "new inode")
-            assert(
-                changed[1] == startup[1] &&
-                    changed[14] == startup[14] &&
-                    changed[15] == startup[15],
-                "same size and exact mtime: inode is decisive",
-            )
+            if changed[9] == startup[9] && changed[10] == startup[10] {
+                print("expected a new inode")
+                return false
+            }
+            if !(
+                changed[1] == startup[1] && changed[14] == startup[14] && changed[15] == startup[15]
+            ) {
+                print("expected the same size and exact mtime")
+                return false
+            }
         }
     }
     os_signal_send(victim, shell.sig_terminate()) else |_| { return io }
