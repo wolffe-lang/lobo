@@ -338,9 +338,9 @@ serve linux aarch64.
 - **Several server blocks.** Every `server` serves (through 0.1.3
   only the first did), chosen by the address a connection arrived on
   and its host's `server_name`. Still read from the first server
-  only: `client_max_body_size`, `large_client_header_buffers`,
-  `memory_budget`, `tcp_nodelay`, `access_log` and `metrics` (`-t`
-  warns when a later server sets one). A `server_name` regular
+  only: `memory_budget`, `tcp_nodelay`, `access_log` and `metrics` (`-t`
+  warns when a later server sets one). Body and header limits follow
+  the selected server and freeze at reload. A `server_name` regular
   expression never matches. A reload re-routes among the addresses
   bound at start and opens no new one.
 - **An idle lobo is not quiet.** A master and four workers with no

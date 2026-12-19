@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Apply body and header limits to the selected virtual host, keeping the
+  old limits on connections draining after a reload (#82).
+
 ### A refused method no longer drops the next request (lobo#146)
 
 A 405 on a connection that permits keep-alive no longer closes it.
