@@ -76,6 +76,11 @@ warnings denied, the nginx differential and the witnesses, and that nothing of
 the run is left running or left in the tree. **It is green before every
 commit.** `tools/lobo-dist` builds and smoke-tests a release archive.
 
+Run it as an unprivileged user. A lobo started as root runs its workers as
+`nobody` (`docs/WORKERS.md`), which cannot write the scratch a test made as
+root, so `tools/lobo-corpus` refuses root by name. A test keeps its scratch
+under `target/`, which git ignores, so a failed run leaves the tree clean.
+
 ## What a change must bring
 
 - Tests are first class and land in the same commit as the code they cover.
