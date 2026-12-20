@@ -68,7 +68,7 @@ fn pad(n: int) -> str {
 }
 
 fn main() -> !int {
-    let root = "ws10_br"
+    let root = "target/ws10_br"
     fs_remove_dir_all(root) else |_| {}
     fs_create_dir_all(root)?
     // a 16 KiB file — the `file` site's body
@@ -79,7 +79,7 @@ fn main() -> !int {
     fs_write_text("{root}/big.html", big)?
     fs_write_text("{root}/index.html", "<html>ok</html>\n")?
 
-    let base = "http {{\n  types {{ text/html html; }}\n  memory_budget 2k;\n  server {{ listen 8080; root ws10_br; }}\n}}\n"
+    let base = "http {{\n  types {{ text/html html; }}\n  memory_budget 2k;\n  server {{ listen 8080; root target/ws10_br; }}\n}}\n"
 
     // ---- site `head`: a 3 KiB head under the fences, over the budget
     let r1 = round(
@@ -97,7 +97,7 @@ fn main() -> !int {
 
     // ---- interplay 1: over BOTH client_max_body_size and the budget
     // -> the fence's 413 (the more specific error wins)
-    let fenced = "http {{\n  types {{ text/html html; }}\n  client_max_body_size 100;\n  memory_budget 2k;\n  server {{ listen 8080; root ws10_br; }}\n}}\n"
+    let fenced = "http {{\n  types {{ text/html html; }}\n  client_max_body_size 100;\n  memory_budget 2k;\n  server {{ listen 8080; root target/ws10_br; }}\n}}\n"
     let r3 = round(
         fenced,
         "POST /index.html HTTP/1.1\r\nHost: x\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n",
@@ -137,7 +137,7 @@ fn main() -> !int {
     // ---- the perimeter moves the fence statuses (nginx-named knobs):
     // a request line over the buffer size -> 414; a header line over
     // it -> 400 with the header-too-large body
-    let buffed = "http {{\n  types {{ text/html html; }}\n  large_client_header_buffers 2 1k;\n  server {{ listen 8080; root ws10_br; }}\n}}\n"
+    let buffed = "http {{\n  types {{ text/html html; }}\n  large_client_header_buffers 2 1k;\n  server {{ listen 8080; root target/ws10_br; }}\n}}\n"
     let r8 = round(buffed, "GET /{pad(1500)} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")?
     assert(r8.starts_with("HTTP/1.1 414 Request-URI Too Large"), "shrunk line fence: {r8}")
     let r9 = round(
@@ -148,7 +148,7 @@ fn main() -> !int {
     assert(r9.contains("Request Header Or Cookie Too Large"), "the special 400 body: {r9}")
 
     // ---- and with no budget armed, the big file serves whole
-    let open = "http {{\n  types {{ text/html html; }}\n  server {{ listen 8080; root ws10_br; }}\n}}\n"
+    let open = "http {{\n  types {{ text/html html; }}\n  server {{ listen 8080; root target/ws10_br; }}\n}}\n"
     let r10 = round(open, "GET /big.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")?
     assert(r10.starts_with("HTTP/1.1 200 OK"), "no budget, no refusal: {r10}")
     assert(r10.contains("0123456789abcdef"), "the body arrived")
