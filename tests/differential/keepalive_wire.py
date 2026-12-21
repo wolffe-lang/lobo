@@ -114,6 +114,7 @@ class Server:
         self.config = directory / "test.conf"
         self.control = directory / "control.sock"
         self.port = free_port()
+        (directory / "logs").mkdir(parents=True)
         for root, body in (("old", BODY), ("new", NEW)):
             dest = directory / root
             dest.mkdir(parents=True)
@@ -125,7 +126,7 @@ class Server:
         if self.name == "nginx":
             master = "daemon off;\nerror_log stderr;\nevents {}\n"
         else:
-            master = f"master_process off;\ncontrol unix:{self.control};\n"
+            master = f"control unix:{self.control};\n"
         new_config = self.config.with_suffix(".new")
         new_config.write_text(
             f"{master}worker_processes 1;\npid {self.directory}/server.pid;\n"
