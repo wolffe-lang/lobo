@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import io
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -15,6 +16,21 @@ loader = importlib.machinery.SourceFileLoader('lobo_elf_floor', str(ROOT / 'tool
 spec = importlib.util.spec_from_loader(loader.name, loader)
 subject = importlib.util.module_from_spec(spec)
 loader.exec_module(subject)
+
+
+def floor():
+    """The one declared floor: tools/GLIBC-FLOOR's `glibc = X.Y` line."""
+    values = re.findall(r'^glibc = (\S+)$', (ROOT / 'tools/GLIBC-FLOOR').read_text(), re.M)
+    if len(values) != 1:
+        raise AssertionError(f'tools/GLIBC-FLOOR must hold exactly one glibc line, found {values}')
+    subject.number(values[0])
+    return values[0]
+
+
+def jobs(path):
+    """Top-level jobs of a workflow file, by name, as their text."""
+    body = (ROOT / path).read_text().split('\njobs:\n', 1)[1]
+    return dict(re.findall(r'^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)', body, re.M | re.S))
 
 
 def fake_readelf(args, **kwargs):
@@ -45,6 +61,28 @@ class ArchiveFloor(unittest.TestCase):
             self.bundle(p, [('dist/readme', b'docs')])
             with self.assertRaisesRegex(RuntimeError, 'no ELF members'):
                 subject.inspect(p, (2, 35))
+
+
+class DeclaredFloor(unittest.TestCase):
+    def test_dist_gate_reads_the_declared_floor(self):
+        dist = (ROOT / 'tools/lobo-dist').read_text()
+        self.assertIsNone(re.search(r'--ceiling\s+[0-9]', dist), 'tools/lobo-dist names its own ceiling')
+        self.assertIn('tools/GLIBC-FLOOR', dist, 'tools/lobo-dist does not read tools/GLIBC-FLOOR')
+        self.assertIn('--ceiling "$glibc_floor"', dist)
+
+    def test_readme_states_the_declared_floor(self):
+        readme = ' '.join((ROOT / 'README.md').read_text().split())
+        want = f'needs glibc {floor()} or newer'
+        self.assertTrue(want in readme, f'README.md does not say "{want}"')
+
+    def test_release_builds_linux_on_the_gauntlet_image(self):
+        dist = jobs('.github/workflows/release.yml')['dist']
+        linux = re.findall(r'- os: (\S+)\n\s+host: x86_64-unknown-linux-gnu\n', dist)
+        gauntlet = re.findall(r'^    runs-on: (\S+)$', jobs('.github/workflows/ci.yml')['gauntlet'], re.M)
+        self.assertEqual(len(linux), 1, linux)
+        self.assertEqual(len(gauntlet), 1, gauntlet)
+        self.assertFalse(linux[0].endswith('-latest'), f'the Linux archive is built on a moving image: {linux[0]}')
+        self.assertEqual(linux[0], gauntlet[0], 'the Linux archive is not built on the image the gauntlet measures')
 
 
 if __name__ == '__main__':
