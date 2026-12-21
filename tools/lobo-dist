@@ -107,6 +107,13 @@ command -v curl > /dev/null 2>&1 || refuse "no curl — the smoke fetches the se
 if [ "$host" = x86_64-unknown-linux-gnu ]; then
     command -v python3 > /dev/null 2>&1 || refuse "no python3 — the Linux archive glibc ceiling is required"
     command -v readelf > /dev/null 2>&1 || refuse "no readelf — the Linux archive glibc ceiling is required"
+    # The one declared floor (#174): README.md states it, and no ELF member
+    # of the archive may need a newer GLIBC_ symbol version.
+    glibc_floor=$(sed -n 's/^glibc = //p' tools/GLIBC-FLOOR)
+    case "$glibc_floor" in
+        [0-9]*.[0-9]*) ;;
+        *) refuse "tools/GLIBC-FLOOR declares no glibc floor (a \`glibc = X.Y\` line)" ;;
+    esac
 fi
 sha256() {
     if command -v sha256sum > /dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
@@ -190,8 +197,8 @@ rm -f "$dist/$name.tar.gz.again"
 [ "$sum" = "$again" ] || fail "the pack is not reproducible: $sum then $again from the same stage"
 # Rehearsal and release both reach this check before accepting the archive.
 if [ "$host" = x86_64-unknown-linux-gnu ]; then
-    python3 -I -B tools/lobo-elf-floor --ceiling 2.35 "$dist/$name.tar.gz" \
-        || fail "the Linux archive did not meet the GLIBC_2.35 ceiling"
+    python3 -I -B tools/lobo-elf-floor --ceiling "$glibc_floor" "$dist/$name.tar.gz" \
+        || fail "the Linux archive did not meet the GLIBC_$glibc_floor ceiling (tools/GLIBC-FLOOR)"
 fi
 printf '%s  %s\n' "$sum" "$name.tar.gz" > "$dist/$name.tar.gz.sha256"
 bytes=$(wc -c < "$dist/$name.tar.gz" | tr -d ' ')
