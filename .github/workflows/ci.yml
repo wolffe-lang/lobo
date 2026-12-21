@@ -363,15 +363,15 @@ jobs:
           openssl version
 
       - name: lobo-gauntlet
-        if: inputs.parity != true && inputs.profile != true && inputs.syscalls != true
+        if: ${{ inputs.parity != true && inputs.profile != true && inputs.syscalls != true && !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/lo03-wire-ci') }}
         shell: bash
         working-directory: lobo
         run: tools/lobo-gauntlet
 
       - name: keep-alive wire observations (report only)
         id: keepalive
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.parity != true && inputs.profile != true && inputs.syscalls != true }}
-        timeout-minutes: 4
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/lo03-wire-ci' && inputs.parity != true && inputs.profile != true && inputs.syscalls != true }}
+        timeout-minutes: 8
         shell: bash
         working-directory: lobo
         run: |
@@ -385,9 +385,11 @@ jobs:
           test -n "$pin"
           nginx=tests/differential/bin/nginx
           test -x "$nginx"
-          test -x target/lobo-release
           test "$("$nginx" -v 2>&1)" = "nginx version: nginx/$pin"
           python3 -I -B tests/differential/keepalive_wire.py --self-test
+          mkdir -p target
+          export WOLF_STD="$PWD/.wolf-bin/std"
+          env -u WOLF_MIDEND .wolf-bin/wolf build --release ./src/main.lu -o target/lobo-release
           result=0
           python3 -I -B tests/differential/keepalive_wire.py \
             --nginx "$nginx" --lobo target/lobo-release --scratch "$scratch/wire" \
