@@ -4,6 +4,9 @@
 
 - Apply body and header limits to the selected virtual host, keeping the
   old limits on connections draining after a reload (#82).
+- Build the Linux x86-64 archive on Ubuntu 24.04 and refuse one in which
+  any program needs a glibc symbol newer than 2.34. The archive needs
+  glibc 2.34 or newer; 0.1.3 to 0.1.6 needed 2.39 (#174).
 
 ### A refused method no longer drops the next request (lobo#146)
 
