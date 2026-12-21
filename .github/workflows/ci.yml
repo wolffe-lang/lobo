@@ -368,6 +368,48 @@ jobs:
         working-directory: lobo
         run: tools/lobo-gauntlet
 
+      - name: keep-alive wire observations (report only)
+        id: keepalive
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.parity != true && inputs.profile != true && inputs.syscalls != true }}
+        timeout-minutes: 4
+        shell: bash
+        working-directory: lobo
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          scratch="$(mktemp -d "$RUNNER_TEMP/lobo-keepalive.XXXXXX")"
+          printf 'wire_dir=%s\n' "$scratch" >> "$GITHUB_OUTPUT"
+          mkdir "$scratch/home"
+          export HOME="$scratch/home" SHELL=/bin/sh
+          pin="$(sed -n 's/^version = //p' tests/differential/NGINX-PIN)"
+          test -n "$pin"
+          nginx=tests/differential/bin/nginx
+          test -x "$nginx"
+          test -x target/lobo-release
+          test "$("$nginx" -v 2>&1)" = "nginx version: nginx/$pin"
+          python3 -I -B tests/differential/keepalive_wire.py --self-test
+          result=0
+          python3 -I -B tests/differential/keepalive_wire.py \
+            --nginx "$nginx" --lobo target/lobo-release --scratch "$scratch/wire" \
+            > "$scratch/wire.log" 2>&1 || result=$?
+          cat "$scratch/wire.log"
+          printf 'Keep-alive wire calibration exit: `%s` (0 match, 1 differs, 3 unverified). Not a compatibility gate.\n' \
+            "$result" >> "$GITHUB_STEP_SUMMARY"
+          case "$result" in
+            0) ;;
+            1) echo '::warning::The two servers differ on keep-alive rows; see the wire report.' ;;
+            3) echo '::warning::Some keep-alive observations are unverified; see the wire report.' ;;
+            *) exit "$result" ;;
+          esac
+
+      - name: upload keep-alive wire report
+        if: ${{ !cancelled() && steps.keepalive.outputs.wire_dir != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: keepalive-wire
+          path: ${{ steps.keepalive.outputs.wire_dir }}/**/*.log
+          if-no-files-found: warn
+
       # The W8 bar on the one linux x86-64 the org has hands on.
       # docs/PARITY.md names this runner as a gating HOST and its noise
       # as the reason the statistic is a same-box ratio; a refused set
