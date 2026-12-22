@@ -1,12 +1,128 @@
 # Changelog
 
-## Unreleased
+## 0.1.7 — 2026-12-22 — the Linux archive starts on glibc 2.34; a server block's own body and header limits apply to it; a refused method keeps the connection; a starting worker gets the orders it missed; built with wolf 0.2.47
 
-- Apply body and header limits to the selected virtual host, keeping the
-  old limits on connections draining after a reload (#82).
-- Build the Linux x86-64 archive on Ubuntu 24.04 and refuse one in which
-  any program needs a glibc symbol newer than 2.34. The archive needs
-  glibc 2.34 or newer; 0.1.3 to 0.1.6 needed 2.39 (#174).
+The eighth release. **The Linux x86-64 archive now needs glibc 2.34 or
+newer** (Ubuntu 21.10 and later), where 0.1.3 to 0.1.6 needed 2.39, and
+the release refuses an archive that needs more. **A server block's
+own `client_max_body_size` and `large_client_header_buffers` now apply
+to the requests routed to it**; 0.1.6 read both from the first server
+block only. A 405 no longer closes a keep-alive connection, and a
+worker that is still starting receives the `reload`, `reopen` or
+`quit` it missed. The binary is built with wolf 0.2.47. The command
+line and the configuration format are 0.1.6's. The sections after
+`lobo -v` describe each change.
+
+### Upgrading from 0.1.6
+
+**A later server block's body and header limits now apply.** A request
+is held to the `client_max_body_size` and `large_client_header_buffers`
+of the server block its listener and host select, inherited from
+`http` where that block sets none. 0.1.6 held every request to the
+first server block's values and warned at `lobo -t` that a later
+block's were not applied. A site whose later server blocks set lower
+limits now answers 413 for a body over the limit, and 400 for a header
+field or 414 for a request line over the buffers, where 0.1.6 served
+the request. `lobo -t` no longer warns about these two directives.
+
+Other changes an operator may notice:
+
+- A 405 on a connection that permits keep-alive leaves the connection
+  open, and a request pipelined after the refused one is answered.
+- `lobo -s reload`, `reopen` and `quit` sent while a worker is still
+  starting now reach that worker once it listens.
+
+Then the upgrade itself:
+
+1. Install 0.1.7 (below) or unpack the archive over a copy of your
+   prefix. `lobo -v` must print `lobo/0.1.7`.
+2. Test your configuration with the new binary: `lobo -t -c
+   conf/lobo.conf`.
+3. Stop the old server and start the new one, soon after the install:
+   `lobo -s stop -c conf/lobo.conf`, then `lobo -c conf/lobo.conf
+   serve`. A reload keeps the running binary, and a master refuses to
+   start a replacement worker from a changed binary on disk, asking
+   for a restart in one `[emerg]` line.
+
+### Install
+
+```sh
+brew trust wolffe-lang/wolf            # macOS arm64; once, before the tap
+brew tap   wolffe-lang/wolf
+brew install lobo
+yay -S lobo-bin                        # Arch x86-64
+```
+
+or download the archive for your host, unpack it, and run it in place:
+
+```sh
+tar -xzf lobo-0.1.7-x86_64-unknown-linux-gnu.tar.gz   # macOS: lobo-0.1.7-aarch64-apple-darwin
+cd lobo-0.1.7-x86_64-unknown-linux-gnu
+./lobo -v
+./lobo -t -c conf/lobo.conf
+./lobo -c conf/lobo.conf serve      # then: curl -i http://127.0.0.1:8080/
+```
+
+The Linux archive needs glibc 2.34 or newer (lobo#174, below).
+`GETTING-STARTED.md` in the archive is the learner path. The release
+workflow's last job downloads the published archive with no
+credentials on a clean runner, checks its digest, runs `lobo -v`,
+serves the stock page and compares the bytes; on macOS it then starts
+the archive as root and checks its one `[warn]`.
+
+### `lobo -v`
+
+```
+lobo version: lobo/0.1.7 (built with wolf 0.2.47, pin 14ed91f)
+```
+
+`wolf-toolchain.toml` pins wolf 0.2.47 (`14ed91f`), lupin 0.1.63
+(`2becebc`) and wolf-std `20e8dab` (0.1.6: wolf 0.2.42, lupin 0.1.63,
+wolf-std `d58f9e1`); the release workflow builds that toolchain from
+source on each host, and the archive's `BUILD` file records it.
+
+### The Linux archive starts on glibc 2.34 (lobo#174)
+
+The 0.1.3 to 0.1.6 Linux archives need glibc 2.39 and do not start on
+older systems. The wolf runtime referred to two `pidfd` functions that
+the build host's glibc 2.39 provides, and those references became a
+hard requirement of the binary (wolf-lang#1243). wolf 0.2.47 removes
+them.
+
+The release now builds the Linux archive on Ubuntu 24.04, the image
+the CI gauntlet builds and measures on, instead of whichever image
+`ubuntu-latest` names (0.1.6's was Ubuntu 26.04). `tools/lobo-dist`
+reads every program in the archive and refuses the archive when any of
+them needs a glibc symbol version newer than the floor declared in
+`tools/GLIBC-FLOOR`, naming the program, the version and the floor.
+Every pull request runs a check that keeps that file, the README's
+sentence and the build image in agreement.
+
+Measured on this release's tree: the archive's highest need is
+GLIBC_2.34, a binding requirement carried by 13 symbols
+(`__libc_start_main` and the thread and `dlsym` functions glibc 2.34
+moved into libc). On Ubuntu 21.10 (glibc 2.34) the archive, run as an
+unprivileged user, served the stock page as one process and as a
+master with two workers, each on that system's C library. On Ubuntu
+21.04 (glibc 2.33) the loader refused it before it ran:
+``./lobo: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.34' not
+found (required by ./lobo)``. Systems with an older glibc, such as
+Ubuntu 20.04, Debian 11 and RHEL 8, cannot run the archive. The
+published 0.1.3 to 0.1.6 archives are not replaced.
+
+### Request limits follow the selected server block (lobo#82, part)
+
+`client_max_body_size` and `large_client_header_buffers` are now read
+per server block, as nginx reads them. The parser reads a request's
+head under the limits of its listener's default server until the line
+that names its host, then under the limits of the server block that
+host selects. A reload freezes the new values for new connections; a
+connection still draining on the old generation keeps the values it
+started with.
+`memory_budget`, `tcp_nodelay`, `access_log` and `metrics` are still
+read from the first server block only (`lobo -t` warns when a later
+block sets one), and lobo#82 stays open for those, for a
+regular-expression `server_name` and for listeners added at reload.
 
 ### A refused method no longer drops the next request (lobo#146)
 
@@ -22,6 +138,42 @@ keeps one pending `reload`, `reopen` or `quit` of each kind and sends
 it once the worker is reachable. A worker still starting no longer
 misses `quit` and leaves the master waiting for it indefinitely. The
 command reply still shows the number that acknowledged immediately.
+
+### Testing
+
+- The corpus runner refuses to run as root, naming why: a lobo
+  started as root drops its workers to `nobody`, and they cannot write
+  what a test made as root. Corpus tests keep their scratch under
+  `target/`, so a failed run leaves the tree clean (`CONTRIBUTING.md`).
+- The binary identity test stops its server before it reports a
+  failed row (lobo#157).
+- The hosted Linux proxy benchmark runs in its own network namespace,
+  away from the runner's own traffic, which had turned the nightly run
+  red (lobo#176).
+
+### The hosts, and what is still known wrong or limited
+
+The hosts are 0.1.6's: `x86_64-unknown-linux-gnu` and
+`aarch64-apple-darwin` archives; windows and linux aarch64 not built.
+
+- The Linux archive needs glibc 2.34 or newer (lobo#174), above.
+- Over 150,000 keep-alive requests a serving lobo's memory rises by
+  84 KiB or more, where nginx's does not (lobo#184).
+- A TLS response larger than a write slice, read slowly, still
+  holds the serving loop until the client reads it or the write
+  deadline passes (lobo#166).
+- A reload of files only root may read is still refused by
+  dropped workers. The master's reply says so and `lobo -s reload`
+  exits 1, but the master does not roll back its generation or pass
+  the files to the workers.
+- Control connections over `unix:` endpoints are not bounded: a
+  running worker that hangs behind a full unix queue still holds the
+  master on Linux.
+- `cert auto` under `user` is unverified (lobo#102); with no `user`
+  line lobo keeps root for it.
+- As in 0.1.6: a proxied exchange's CPU cost at four clients and more
+  (lobo#100), the rest of per-server limits, logs and metrics
+  (lobo#82), and the limits follow-ups (lobo#87).
 
 ## 0.1.6 — 2026-12-09 — a TLS handshake or request, a slow request body and a silent control connection no longer hold the serving loop; a stopped worker is left alone; a control endpoint must be on loopback; built with wolf 0.2.42
 
