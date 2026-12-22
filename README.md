@@ -29,13 +29,21 @@ lobo -s stop -c conf/lobo.conf
 `lobo -v` prints the version and the compiler that built it:
 
 ```
-lobo version: lobo/0.1.6 (built with wolf 0.2.42, pin 95e4053)
+lobo version: lobo/0.1.7 (built with wolf 0.2.47, pin 14ed91f)
 ```
 
-> **Version 0.1.6.** Static serving, reverse proxy, TLS, ACME, prefork
+> **Version 0.1.7.** Static serving, reverse proxy, TLS, ACME, prefork
 > workers, reload with connection draining, structured logs and a
 > control socket all work and are tested. It has not carried anyone's
 > production traffic. Please file what breaks.
+>
+> **Upgrade from 0.1.6: a later server block's body and header limits
+> now apply.** A request is held to the `client_max_body_size` and
+> `large_client_header_buffers` of the server block that serves it;
+> 0.1.6 used the first block's and warned. A site whose later blocks
+> set lower limits now answers 413, 400 or 414 where 0.1.6 served. The
+> Linux archive needs glibc 2.34 or newer instead of 2.39.
+> [`CHANGELOG.md`](CHANGELOG.md) has the upgrade steps.
 >
 > **Upgrade from 0.1.5: a `control` directive must name a loopback
 > address or a `unix:` path.** A configuration whose control endpoint
