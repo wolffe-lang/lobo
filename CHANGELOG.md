@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**The archive says whose code it holds.** lobo contains wolf's runtime
+library, and with it Rust's standard library and the crates inside that. Each
+archive now ships `THIRD-PARTY-NOTICES` with their licence texts and, on
+Linux, those of the C start files. `tools/lobo-dist` refuses an archive
+without it.
+
 ## 0.1.7 — 2026-12-22 — the Linux archive starts on glibc 2.34; a server block's own body and header limits apply to it; a refused method keeps the connection; a starting worker gets the orders it missed; built with wolf 0.2.47
 
 The eighth release. **The Linux x86-64 archive now needs glibc 2.34 or
