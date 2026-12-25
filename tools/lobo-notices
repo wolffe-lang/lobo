@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""The third-party notices of a release archive, for tools/lobo-dist.
+
+    tools/lobo-notices write --compiler LINE --host TRIPLE --toolchain DIR --out FILE
+    tools/lobo-notices check ARCHIVE
+
+lobo is a wolf program, so it contains wolf's runtime library, and with it Rust's standard library and the crates inside that.
+`write` puts together THIRD-PARTY-NOTICES: first the runtime's notices, then, for Linux, those of the C start files this build
+machine links in. The runtime's come from RUNTIME-NOTICES beside the compiler (DIR) when the toolchain ships one; older
+toolchains do not, and for them tools/notices/RUNTIME-NOTICES is the file wolf-lang generates, for exactly the compilers
+tools/notices/runtime.json lists (LINE is the compiler's first --version line). Any other compiler is refused.
+
+`check` refuses an archive whose file is missing, is not the one its BUILD records, or lacks a section.
+
+Prints one PASS line, or REFUSED and the cause with exit 1."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+
+HERE = Path(__file__).resolve().parent / 'notices'
+NAME = 'THIRD-PARTY-NOTICES'
+RUNTIME_TITLE, START_TITLE = b'NOTICES FOR THE WOLF RUNTIME\n', b'NOTICES FOR THE C START FILES\n'
+BAR = '=' * 100 + '\n'
+RULE = b'\n' + b'#' * 100 + b'\n\n'
+
+
+class Refused(Exception):
+    pass
+
+
+def runtime(compiler, toolchain):
+    shipped = toolchain / 'RUNTIME-NOTICES'
+    if shipped.is_file():
+        return shipped.read_bytes(), 'the toolchain'
+    pin, data = json.loads((HERE / 'runtime.json').read_text()), (HERE / 'RUNTIME-NOTICES').read_bytes()
+    if hashlib.sha256(data).hexdigest() != pin['sha256']:
+        raise Refused('tools/notices/RUNTIME-NOTICES is not the file runtime.json pins')
+    version = re.match(r'wolf (\S+)', compiler)
+    if not version or version[1] not in pin['compilers']:
+        raise Refused(f'no notices are known for the runtime of {compiler!r}')
+    return data, 'tools/notices'
+
+
+def run(*argv):
+    r = subprocess.run(argv, capture_output=True, text=True)
+    if r.returncode:
+        raise Refused(f'`{" ".join(argv)}` failed: {(r.stderr or r.stdout).strip()}')
+    return r.stdout.strip()
+
+
+def start_files():
+    """The same text as `ci/notices.py start-files` of wolf-lang: the copyright files of the packages that own the start files
+    `cc` links on this Debian or Ubuntu system, and the common licences they point to."""
+    owners = {}
+    for name in ('Scrt1.o', 'crti.o', 'crtbeginS.o', 'crtendS.o', 'crtn.o'):
+        path = run('cc', f'-print-file-name={name}')
+        if not os.path.isabs(path):
+            raise Refused(f'cc finds no {name}')
+        owners.setdefault(run('dpkg', '-S', os.path.realpath(path)).split(':')[0], []).append(name)
+    out = START_TITLE.decode() + ('\nThe programs in this archive contain these objects of the system they were linked on, and may contain code from two static\n'
+                                  'libraries of the same packages, libgcc.a and libc_nonshared.a. glibc itself and libgcc_s are loaded from the running system\n'
+                                  'and are not included.\n\n')
+    texts, names, same = [], set(), {}
+    for package, objects in sorted(owners.items()):
+        version = run('dpkg-query', '-W', '-f=${Version}', package)
+        out += f'  {package} {version}: {", ".join(objects)}\n'
+        texts.append((f'{package} {version}, its copyright file', Path(f'/usr/share/doc/{package}/copyright').read_text(errors='replace')))
+        names |= set(re.findall(r'/usr/share/common-licenses/([A-Za-z0-9.-]*[A-Za-z0-9])', texts[-1][1]))
+    for name in sorted(names):  # GPL and GPL-3 are one text under two names
+        same.setdefault(Path('/usr/share/common-licenses', name).read_text(errors='replace'), []).append(name)
+    texts += [(f'the common licence {" = ".join(n)}', text) for text, n in same.items()]
+    return (out + ''.join(f'\n{BAR}{title}\n{BAR}{text.rstrip()}\n' for title, text in texts)).encode()
+
+
+def write(compiler, host, toolchain, out):
+    data, source = runtime(compiler, toolchain)
+    parts = [b'THIRD-PARTY NOTICES FOR LOBO\n\nThe program in this archive contains the parts listed below, each under its own licence.\n', data]
+    if host.endswith('-linux-gnu'):
+        parts.append(start_files())
+    out.write_bytes(RULE.join(parts))
+    return f'{NAME} sha256 {hashlib.sha256(out.read_bytes()).hexdigest()}, the runtime\'s from {source}'
+
+
+def check(archive):
+    top = archive.name.removesuffix('.tar.gz')
+    with tarfile.open(archive) as t:
+        held = {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile() and m.name in (f'{top}/{NAME}', f'{top}/BUILD')}
+    data = held.get(f'{top}/{NAME}')
+    if data is None:
+        raise Refused(f'{archive.name} holds no {NAME}')
+    if f'\nnotices: {NAME} sha256 {hashlib.sha256(data).hexdigest()}' not in held.get(f'{top}/BUILD', b'').decode():
+        raise Refused(f'{archive.name}: its BUILD does not record this {NAME}')
+    parts = data.split(RULE)
+    if len(parts) < 2 or not parts[1].startswith(RUNTIME_TITLE) or b'\nPARTS\n' not in parts[1]:
+        raise Refused(f'{archive.name}: its {NAME} has no notices of the wolf runtime')
+    if top.endswith('-linux-gnu') and not (len(parts) > 2 and parts[2].startswith(START_TITLE) and b'Scrt1.o' in parts[2]):
+        raise Refused(f'{archive.name}: its {NAME} has no notices of the C start files')
+    return archive.name
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest='action', required=True)
+    p = sub.add_parser('write')
+    for name, kind in (('compiler', str), ('host', str), ('toolchain', Path), ('out', Path)):
+        p.add_argument('--' + name, type=kind, required=True)
+    sub.add_parser('check').add_argument('archive', type=Path)
+    a = ap.parse_args()
+    try:
+        done = check(a.archive) if a.action == 'check' else write(a.compiler, a.host, a.toolchain, a.out)
+    except Exception as e:  # whatever went wrong, no archive passes
+        print(f'lobo-notices: REFUSED {e if isinstance(e, Refused) else f"{type(e).__name__}: {e}"}')
+        return 1
+    print(f'lobo-notices: PASS {a.action} {done}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
