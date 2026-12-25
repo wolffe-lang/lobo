@@ -20,6 +20,7 @@ CHEAP = f"      - name: local evidence gate\n        if: ${{{{ !({GATE}) }}}}\n 
 
 PLAN_CHECKOUT = "      - uses: actions/checkout@v4\n        with:\n"
 GLIBC_WITNESS = "      - name: the Linux archive glibc ceiling witness\n        run: python3 -I -B ci/glibc-floor-test.py\n"
+NOTICES_WITNESS = "      - name: a release archive carries its third-party notices\n        run: python3 -I -B ci/notices-test.py\n"
 
 
 def blocks(text):
@@ -69,7 +70,7 @@ class Gate(unittest.TestCase):
         # read-only through the workflow's own permissions (ci/tiers-test.py T13)
         self.assertNotIn("\n    permissions:", "\n" + b["plan"])
         self.assertIn(PLAN_CHECKOUT, b["plan"])
-        self.assertIn("          persist-credentials: false\n" + GLIBC_WITNESS, b["plan"])
+        self.assertIn("          persist-credentials: false\n" + GLIBC_WITNESS + NOTICES_WITNESS, b["plan"])
         self.assertTrue(expression("!(" + GATE + ")", "pull_request"))
         count = 2 if BASE["new_router"] else len(re.findall(r"^      - ", BASE["workflows"][BASE["main"]]["plan"], re.M))
         self.assertEqual(b["plan"].count("        if: ${{ " + GATE + " }}"), count)
@@ -134,7 +135,7 @@ class Gate(unittest.TestCase):
                 new = new.replace("          EVENT: ${{ " + EVENT + " }}", "          EVENT: ${{ github.event_name }}")
                 new = new.replace(CHEAP, "").replace("      - name: local gate wiring proof\n        run: python3 -I ci/local-gate-test.py\n", "")
                 if job == "plan" and name == BASE["main"]:
-                    new = new.replace("          persist-credentials: false\n", "").replace(GLIBC_WITNESS, "")
+                    new = new.replace("          persist-credentials: false\n", "").replace(GLIBC_WITNESS, "").replace(NOTICES_WITNESS, "")
                 self.assertEqual(new, old, (name, job))
         if BASE["new_router"]:
             self.assertEqual(blocks(self.main())["plan"], BASE["router_body"])
