@@ -34,7 +34,8 @@
 # `wolf-<version>-<host>` shape), flat: the binary, LICENSE, the stock
 # `conf/lobo.conf` and the `html/index.html` it serves, an empty
 # `logs/` for the pid file and the logs, GETTING-STARTED.md, README.md,
-# CHANGELOG.md, docs/, and BUILD — the provenance record (what `-v`
+# CHANGELOG.md, docs/, THIRD-PARTY-NOTICES (whose code the binary
+# holds: tools/lobo-notices), and BUILD — the provenance record (what `-v`
 # prints, the pins, the host, the source commit, the epoch) that the
 # learner smoke reads back against the binary. A dev-channel build is
 # named `+dev` in the archive name too, so it can never be mistaken
@@ -104,8 +105,8 @@ if [ -z "$TAR" ]; then
 fi
 [ -n "$TAR" ] || refuse "no GNU tar (\$TAR, gtar, or a tar that says GNU) — the reproducible pack needs --sort/--mtime; \`brew install gnu-tar\` on macOS"
 command -v curl > /dev/null 2>&1 || refuse "no curl — the smoke fetches the served page with it"
+command -v python3 > /dev/null 2>&1 || refuse "no python3 — the archive's third-party notices, and on Linux its glibc ceiling, are required"
 if [ "$host" = x86_64-unknown-linux-gnu ]; then
-    command -v python3 > /dev/null 2>&1 || refuse "no python3 — the Linux archive glibc ceiling is required"
     command -v readelf > /dev/null 2>&1 || refuse "no readelf — the Linux archive glibc ceiling is required"
     # The one declared floor (#174): README.md states it, and no ELF member
     # of the archive may need a newer GLIBC_ symbol version.
@@ -168,6 +169,9 @@ for d in docs/*.md; do
     esac
     cp "$d" "$stage/docs/"
 done
+notices=$(python3 -I -B tools/lobo-notices write --compiler "$have_wolf" --host "$host" \
+    --toolchain "$(dirname "$WOLF")" --out "$stage/THIRD-PARTY-NOTICES") || fail "$notices"
+echo "$notices"
 {
     echo "lobo $version$channel"
     echo "version_line: $version_line"
@@ -178,6 +182,7 @@ done
     echo "source: $commit${tags:+ (tags: $tags)}${dirty:+ (DIRTY working tree)}"
     echo "source_date_epoch: $epoch"
     echo "build: wolf build --release ./src/main.lu"
+    echo "notices: ${notices#lobo-notices: PASS write }"
     echo "pins: wolf-toolchain.toml at the source commit above; tools/lobo-dist packed this"
 } > "$stage/BUILD"
 # every staged file gets the ONE timestamp; the tar flags restate it
@@ -195,7 +200,8 @@ sum=$(sha256 "$dist/$name.tar.gz")
 again=$(sha256 "$dist/$name.tar.gz.again")
 rm -f "$dist/$name.tar.gz.again"
 [ "$sum" = "$again" ] || fail "the pack is not reproducible: $sum then $again from the same stage"
-# Rehearsal and release both reach this check before accepting the archive.
+# Rehearsal and release both reach these checks before accepting the archive.
+python3 -I -B tools/lobo-notices check "$dist/$name.tar.gz" || fail "the archive does not carry its third-party notices"
 if [ "$host" = x86_64-unknown-linux-gnu ]; then
     python3 -I -B tools/lobo-elf-floor --ceiling "$glibc_floor" "$dist/$name.tar.gz" \
         || fail "the Linux archive did not meet the GLIBC_$glibc_floor ceiling (tools/GLIBC-FLOOR)"
