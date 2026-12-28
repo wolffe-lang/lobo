@@ -12,7 +12,8 @@
 //! fixed length's count, fed whole and fed one byte at a time:
 //!   * where a body ends, the index of the first byte after it;
 //!   * a body that goes on, its state carried to the next piece;
-//!   * a malformed frame, `bad`; a cost past the cap, `bad`.
+//!   * a malformed frame, `bad`; a cost past the cap, `bad`;
+//!   * a size of any length (`discard-size`).
 //! Each failing case prints a `discard_scan: FAILED — [row]` line; the
 //! run ends with one named summary line per failing row, printed last,
 //! and an assert that repeats the last of them (an assert's own message
@@ -108,6 +109,16 @@ fn main() -> !int {
         kase(ck, 0, "5 \r\nhello\r\n", 100, -1, true, "discard-bad"),
         kase(ck, 0, "1234567890abcdef\r\n", 999999999999999, -1, true, "discard-bad"),
         kase(ck, 0, "0\r\nX\rY", 100, -1, true, "discard-bad"),
+        // the 16th digit is refused before it is added, whatever the value:
+        // the largest 15 digits write, the largest an `int` holds, one past
+        // it, all ones, 17 digits, and leading zeros (which count)
+        kase(ck, 0, "fffffffffffffff\r\n", 9223372036854775807, -1, false, "discard-size"),
+        kase(ck, 0, "7fffffffffffffff\r\n", 9223372036854775807, -1, true, "discard-size"),
+        kase(ck, 0, "8000000000000000\r\n", 9223372036854775807, -1, true, "discard-size"),
+        kase(ck, 0, "ffffffffffffffff\r\n", 9223372036854775807, -1, true, "discard-size"),
+        kase(ck, 0, "FFFFFFFFFFFFFFFFF\r\n", 9223372036854775807, -1, true, "discard-size"),
+        kase(ck, 0, "000000000000005\r\nhello\r\n0\r\n\r\n", 100, 29, false, "discard-size"),
+        kase(ck, 0, "0000000000000005\r\nhello\r\n0\r\n\r\n", 100, -1, true, "discard-size"),
         kase(ck, 0, "5\r\nhello\r\n0\r\n\r\n", 4, -1, true, "discard-cap"),
         kase(ck, 0, "3\r\nabc\r\n3\r\nabc\r\n", 5, -1, true, "discard-cap"),
     ]
