@@ -1,0 +1,121 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked lupin
+//! stage-src: config obs
+//!
+//! A NUMBER IN A DIRECTIVE THAT DOES NOT FIT IS AN INVALID VALUE. nginx
+//! refuses one at `-t`; so does lobo, by the directive's name, and a
+//! reader that meets one all the same answers what it answers for any
+//! other invalid value: the directive's default. A time must also leave
+//! room for a clock reading beside it, so the largest is half of what an
+//! `int` holds, in milliseconds. Each value here is one past the largest
+//! that fits, or 40 digits; the largest that fits is still taken.
+
+use config
+
+fn conf_of(body: str) -> config.Conf {
+    config.parse_str(
+        "http {{\n{body}\n  server {{ listen 8080; location / {{ proxy_pass http://127.0.0.1:1; }} }}\n}}\n",
+        "t.conf",
+    )
+}
+
+/// `-t`'s word on `body`, at line 2. Total.
+fn word(body: str) -> str {
+    config.limits_check(conf_of("  {body}"))
+}
+
+fn main() -> int {
+    var red: int = 0
+    let long = "9".repeat(40)
+    // sizes and counts
+    for d in [
+        ("client_max_body_size", "9223372036854775808"),
+        ("client_max_body_size", "9007199254740992k"),
+        ("client_max_body_size", "8796093022208m"),
+        ("client_max_body_size", long),
+        ("client_header_buffer_size", long),
+        ("memory_budget", "{long}k"),
+        ("proxy_read_timeout", long),
+        ("proxy_read_timeout", "4611686018427388s"),
+        ("proxy_connect_timeout", "76861433640457m"),
+    ] {
+        let w = word("{d.0} {d.1};")
+        if w != "\"{d.0}\" directive invalid value in t.conf:2" {
+            print("number_fit: FAILED — [named] {d.0} {d.1}: `{w}`")
+            red = red + 1
+        }
+    }
+    let b = word("large_client_header_buffers {long} 8k;")
+    let b2 = word("large_client_header_buffers 4 {long};")
+    if b.is_empty() || b2.is_empty() {
+        print("number_fit: FAILED — [named] large_client_header_buffers: `{b}` `{b2}`")
+        red = red + 1
+    }
+    // the largest that fit, and the ordinary ones
+    for d in [
+        "client_max_body_size 9223372036854775807;",
+        "client_max_body_size 9007199254740991k;",
+        "client_max_body_size 8589934591g;",
+        "memory_budget 8796093022207m;",
+        "proxy_read_timeout 4611686018427387s;",
+        "proxy_read_timeout 4611686018427387903ms;",
+        "proxy_read_timeout 60;",
+        "proxy_connect_timeout 1h;",
+    ] {
+        let w = word(d)
+        if !w.is_empty() {
+            print("number_fit: FAILED — [taken] {d}: `{w}`")
+            red = red + 1
+        }
+    }
+    // upstream servers and ports
+    let up = "upstream u {{ server 127.0.0.1:1 weight={long}; }}"
+    let w1 = word(up)
+    if w1 != "invalid parameter \"weight={long}\" in t.conf:2" {
+        print("number_fit: FAILED — [named] weight: `{w1}`")
+        red = red + 1
+    }
+    for f in ["max_fails={long}", "fail_timeout={long}"] {
+        let w = word("upstream u {{ server 127.0.0.1:1 {f}; }}")
+        if w != "invalid parameter \"{f}\" in t.conf:2" {
+            print("number_fit: FAILED — [named] {f}: `{w}`")
+            red = red + 1
+        }
+    }
+    let w2 = word("upstream u {{ server 127.0.0.1:{long}; }}")
+    if w2 != "invalid port in upstream \"127.0.0.1:{long}\" in t.conf:2" {
+        print("number_fit: FAILED — [named] an upstream's port: `{w2}`")
+        red = red + 1
+    }
+    for pass in ["http://127.0.0.1:{long}", "https://127.0.0.1:{long}/a:1"] {
+        let w = config.limits_check(
+            config.parse_str(
+                "http {{ server {{ listen 8080;\n location / {{ proxy_pass {pass}; }} }} }}\n",
+                "t.conf",
+            ),
+        )
+        if w != "invalid port in upstream \"127.0.0.1:{long}\" in t.conf:2" {
+            print("number_fit: FAILED — [named] {pass}: `{w}`")
+            red = red + 1
+        }
+    }
+    // the readers: invalid reads as absent
+    if config.body_max(conf_of("  client_max_body_size {long};")) != -1 {
+        print("number_fit: FAILED — [default] client_max_body_size")
+        red = red + 1
+    }
+    if config.mem_budget(conf_of("  memory_budget {long};")) != 0 {
+        print("number_fit: FAILED — [default] memory_budget")
+        red = red + 1
+    }
+    let ca = conf_of("  cert_renew_before {long}d;\n  cert_check_interval {long};")
+    if config.auto_renew_before_s(ca) != 2592000 || config.auto_check_interval_s(ca) != 86400 {
+        print("number_fit: FAILED — [default] the certificate times")
+        red = red + 1
+    }
+    if red == 0 {
+        print("number_fit: named at -t, read as the default")
+    }
+    red
+}

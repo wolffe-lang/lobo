@@ -1,0 +1,59 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked lupin
+//! stage-src: proxy http config obs resolver
+//!
+//! A PROXIED ROUTE'S NUMBERS ARE READ AT EACH REQUEST, AND ONE THAT DOES
+//! NOT FIT READS AS ABSENT. `-t` names such a value (tests/config/
+//! number_fit.lu); a server started without it answers the default: the
+//! timeouts' 60 s, `weight=1`, `max_fails=1`, `fail_timeout=10s`, and for
+//! a port, 80, as for a port that is no number. Weights whose sum the
+//! rotation could not hold read as 1 from the one that passes it.
+
+use config
+use proxy
+
+fn main() -> int {
+    var red: int = 0
+    let long = "9".repeat(40)
+    let big = "9223372036854775807"
+    let c = config.parse_str(
+        "http {{\n  upstream u {{\n    server 127.0.0.1:7 weight={long} max_fails={long} fail_timeout={long};\n    server 127.0.0.1:8 weight={big};\n    server 127.0.0.1:{long};\n    server 127.0.0.1:9 weight=3 max_fails=2 fail_timeout=5s;\n  }}\n  server {{ listen 8080; proxy_read_timeout {long}; proxy_connect_timeout {big}h; location / {{ proxy_pass http://u; }} }}\n}}\n",
+        "t.conf",
+    )
+    let pl = proxy.plan(c, "/x")
+    if pl.read_ms != 60000 || pl.connect_ms != 60000 {
+        print("pool_numbers: FAILED — [timeouts] read {pl.read_ms} connect {pl.connect_ms}")
+        red = red + 1
+    }
+    let p = proxy.pool_named(c, "u")
+    var got = ""
+    var i: int = 0
+    while i < p.hosts.len {
+        got = "{got} {p.ports[i]}/{p.weights[i]}/{p.max_fails[i]}/{p.fail_ms[i]}"
+        i = i + 1
+    }
+    let want = " 7/1/1/10000 8/1/1/10000 80/1/1/10000 9/3/2/5000"
+    if got != want {
+        print("pool_numbers: FAILED — [pool]`{got}` (wanted `{want}`)")
+        red = red + 1
+    }
+    // a rotation over the heaviest weights still taken
+    let h = config.parse_str(
+        "http {{ upstream u {{ server a:1 weight=2305843009213693951; server b:1 weight=2305843009213693951; }} }}",
+        "t.conf",
+    )
+    let q = proxy.pool_named(h, "u")
+    var s = proxy.swrr_new(2)
+    var k: int = 0
+    while k < 8 {
+        if proxy.swrr_pick(mut s, q.weights, [true, true]) < 0 {
+            red = red + 1
+        }
+        k = k + 1
+    }
+    if red == 0 {
+        print("pool_numbers: defaults for what does not fit")
+    }
+    red
+}
