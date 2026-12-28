@@ -1,0 +1,87 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native
+//! stage-src: acme config
+//!
+//! A NUMBER FROM THE CA THAT DOES NOT FIT FAILS THE ATTEMPT. The status code and `Retry-After` of a CA's answer are read
+//! into an `int`. One whose value no `int` holds is no number: the status
+//! reads as 0, which is a failed transaction, and the `Retry-After` as
+//! absent, so the daemon's own backoff applies. A `Retry-After` that fits
+//! but is past any clock reading schedules the furthest time there is.
+//! NATIVE only, as tick_clock.
+
+use acme
+
+/// A CA for up to three transactions, each one connection: the
+/// directory, a nonce, and the account's POST. A step whose reply is ""
+/// is not waited for. Total.
+fn ca(l: int, dir: str, nonce: str, account: str) -> int {
+    for reply in [dir, nonce, account] {
+        if reply.is_empty() {
+            return 0
+        }
+        net_deadline(l, 3000) else |_| {}
+        let c = net_accept(l) else |_| {
+            return 1
+        }
+        // the request, whole: a close with bytes unread would reset it
+        var more = true
+        while more {
+            net_deadline(c, 200) else |_| {}
+            let r = net_read(c, 4096) else |_| { "" }
+            more = !r.is_empty()
+        }
+        net_write(c, reply) else |_| {}
+        net_close(c) else |_| {}
+    }
+    0
+}
+
+fn main() -> int {
+    let long = "9".repeat(40)
+    let past = "HTTP/1.1 503 X\r\nReplay-Nonce: n2\r\nRetry-After: "
+    let end = "\r\nContent-Length: 0\r\n\r\n"
+    // (the row, the directory's status, the account POST's answer, the
+    // least and the most the next attempt may wait, in ms)
+    let cases = [
+        ("status", long, "", 1000, 60000),
+        ("retry-after", "200", "{past}{long}{end}", 1000, 60000),
+        ("retry-after-short", "200", "{past}90{end}", 90000, 100000),
+        ("retry-after-far", "200", "{past}9223372036854775807{end}", 4611686018427387903, 0),
+    ]
+    var red: int = 0
+    for k in cases {
+        let l = net_listen("127.0.0.1:0") else |_| {
+            print("server_numbers: FAILED — cannot listen on loopback")
+            return 1
+        }
+        let port = net_port(l) else |_| { 0 }
+        let store = "target/acme-server-numbers-store"
+        fs_remove_dir_all(store) else |_| {}
+        var fl = acme.flow_new(store, "n.example", "", "http://127.0.0.1:{port}/dir", "", 3600, 1)
+        let at = "http://127.0.0.1:{port}"
+        let body = "{{\"newNonce\":\"{at}/n\",\"newAccount\":\"{at}/a\",\"newOrder\":\"{at}/o\"}}"
+        let dir = "HTTP/1.1 {k.1} X\r\nContent-Length: {body.len}\r\n\r\n{body}"
+        let nonce = if k.2.is_empty() {
+            ""
+        } else {
+            "HTTP/1.1 204 X\r\nReplay-Nonce: n1\r\nContent-Length: 0\r\n\r\n"
+        }
+        let w = spawn proc ca(l, dir, nonce, k.2)
+        let t0 = time_unix_ms()
+        let ev = acme.tick(mut fl, t0)
+        let _v = w.join() else |_| { -1 }
+        let wait = fl.next_ms - t0
+        let right = wait >= k.3 && (k.4 == 0 || wait <= k.4)
+        if ev != "failed" || !right {
+            print("server_numbers: FAILED — [{k.0}] event `{ev}`, next attempt in {wait} ms")
+            red = red + 1
+        }
+        net_close(l) else |_| {}
+        fs_remove_dir_all(store) else |_| {}
+    }
+    if red == 0 {
+        print("server_numbers: each attempt failed and was scheduled again")
+    }
+    red
+}
