@@ -1,0 +1,180 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! A NUMBER FROM AN UPSTREAM THAT DOES NOT FIT IS A BROKEN UPSTREAM. An
+//! upstream's Content-Length and status code are converted before the
+//! response is relayed. One whose value no `int` holds cannot be relayed,
+//! and is answered as any other response lobo cannot read, 502, by the
+//! real binary:
+//!   * a Content-Length and a status code one past the largest `int` and
+//!     of 40 digits: 502 within 2 s (`number-502`);
+//!   * a Content-Length with 40 leading zeros and an ordinary response:
+//!     relayed (`number-relayed`);
+//!   * after each, a file is served (`number-next`).
+//! Each failure prints an `upstream_numbers: FAILED — [row]` line as it
+//! happens; the last line names the last of them. Loopback only,
+//! OS-chosen ports; the scratch tree is cleared at the start and at the
+//! end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("upstream_numbers: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Start lobo and wait until it serves: its handle, or
+/// -1. Total.
+fn start(d: str, hp: int, cp: int, upp: int) -> int {
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 16; }}\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        if serves(hp) {
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    -1
+}
+
+/// A GET sent on a new connection, or -1. Total.
+fn send(port: int, path: str) -> int {
+    let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+    if c >= 0 {
+        net_write(c, "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+    }
+    c
+}
+
+/// Everything `c` is sent until it closes, at most `ms`: (what came,
+/// whether it closed). Closes `c`. Total.
+fn rest(c: int, ms: int) -> (str, bool) {
+    let until = time_unix_ms() + ms
+    var got = ""
+    var closed = c < 0
+    var more = !closed
+    while more {
+        let left = until - time_unix_ms()
+        if left <= 0 {
+            more = false
+        } else {
+            net_deadline(c, left) else |_| {}
+            var end = false
+            let piece = net_read(c, 4096) else |e| match e {
+                closed => {
+                    end = true
+                    ""
+                },
+                timeout => { "" },
+                utf8 => { "" },
+                io => {
+                    end = true
+                    ""
+                },
+            }
+            got = "{got}{piece}"
+            if end || piece.is_empty() {
+                closed = end || time_unix_ms() < until
+                more = false
+            }
+        }
+    }
+    net_close(c) else |_| {}
+    (got, closed)
+}
+
+/// Whether a GET of the file is answered 200. Total.
+fn serves(port: int) -> bool {
+    rest(send(port, "/r.html"), 2000).0.starts_with("HTTP/1.1 200 ")
+}
+
+/// Take one request at `up` within 3 s, wait `ms`, and answer it with
+/// `reply`; whether one came. Total.
+fn upstream(up: int, ms: int, reply: str) -> bool {
+    net_deadline(up, 3000) else |_| {}
+    let uc = net_accept(up) else |_| {
+        return false
+    }
+    net_deadline(uc, 2000) else |_| {}
+    let _r = net_read(uc, 4096) else |_| { "" }
+    if ms > 0 {
+        time_sleep_ms(ms)
+    }
+    net_write(uc, reply) else |_| {}
+    net_close(uc) else |_| {}
+    true
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/upstream_numbers_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let hp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    let up = net_listen("127.0.0.1:0") else |_| { -1 }
+    let upp = net_port(up) else |_| { 0 }
+    let child = start(d, hp, cp, upp)
+    if child < 0 {
+        print("upstream_numbers: FAILED — [number-ready] lobo never served its file")
+        return 1
+    }
+    let past = "9223372036854775808"
+    let long = "9".repeat(40)
+    let ok = "HTTP/1.1 200 OK\r\n"
+    let cases = [
+        ("{ok}Content-Length: {past}\r\n\r\nhello", "HTTP/1.1 502 "),
+        ("{ok}Content-Length: {long}\r\n\r\nhello", "HTTP/1.1 502 "),
+        ("HTTP/1.1 {past} X\r\nContent-Length: 5\r\n\r\nhello", "HTTP/1.1 502 "),
+        ("HTTP/1.1 {long} X\r\nContent-Length: 5\r\n\r\nhello", "HTTP/1.1 502 "),
+        ("{ok}Content-Length: {"0".repeat(40)}5\r\n\r\nhello", ok),
+        ("{ok}Content-Length: 5\r\n\r\nhello", ok),
+    ]
+    for k in cases {
+        let row = if k.1 == ok { "number-relayed" } else { "number-502" }
+        let c = send(hp, "/p/x")
+        let asked = upstream(up, 0, k.0)
+        let r = rest(c, 2000)
+        let whole = k.1 != ok || r.0.ends_with("\r\n\r\nhello")
+        if !asked || !r.0.starts_with(k.1) || !whole {
+            note(mut fails, row, "asked {asked}, for `{k.0}`: `{r.0}` (wanted `{k.1}`)")
+        }
+        if !serves(hp) {
+            note(mut fails, "number-next", "after `{k.0}`")
+        }
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("upstream_numbers: 502 for each that does not fit, the others relayed")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("upstream_numbers: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
