@@ -3113,14 +3113,14 @@ fn half_close_drain(mut cn: conn.Conn) {
 /// timeout is `idle`, and a close or other net trouble `io` (lobo#142:
 /// logged 408 and 400, nothing sent, as the pinned nginx logs them).
 /// Bounded by twice `max_body` so a peer dribbling forever cannot
-/// pin memory.
+/// pin memory; asked as `len - max > max`, which holds for every limit
+/// a configuration may set.
 fn read_chunked(mut cn: conn.Conn, carry: str, limits: http.Limits, used: int) -> (
     str,
     int,
     str,
 ) ! {bad, big, over, io, idle} {
     var buf = carry
-    let cap = limits.max_body * 2
     loop {
         let end = http.chunked_end(buf.bytes(), limits.max_chunk_digits)
         if end == -2 {
@@ -3145,7 +3145,7 @@ fn read_chunked(mut cn: conn.Conn, carry: str, limits: http.Limits, used: int) -
             }
             return (after, whole.len, body)
         }
-        if buf.len > cap {
+        if buf.len - limits.max_body > limits.max_body {
             return big
         }
         if limits.memory_budget > 0 && used + buf.len > limits.memory_budget {
@@ -3192,7 +3192,7 @@ fn body_short(mode: str, length: int, rest: str, limits: http.Limits, used: int)
         if rest.ends_with("0\r\n\r\n") || rest.contains("\r\n0\r\n\r\n") {
             return false
         }
-        if rest.len > limits.max_body * 2 {
+        if rest.len - limits.max_body > limits.max_body {
             return false
         }
         if limits.memory_budget > 0 && used + rest.len > limits.memory_budget {
