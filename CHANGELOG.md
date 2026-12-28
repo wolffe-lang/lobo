@@ -18,6 +18,9 @@ value or replace the byte. This applies to every field, on every
 path. nginx serves such a request, so `docs/PARITY.md` lists the
 difference.
 
+**The largest limits serve.** lobo serves under any `client_max_body_size`
+and `memory_budget` that `lobo -t` accepts, up to the largest.
+
 ## 0.1.7 — 2026-12-22 — the Linux archive starts on glibc 2.34; a server block's own body and header limits apply to it; a refused method keeps the connection; a starting worker gets the orders it missed; built with wolf 0.2.47
 
 The eighth release. **The Linux x86-64 archive now needs glibc 2.34 or
