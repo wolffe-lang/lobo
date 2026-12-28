@@ -1,0 +1,192 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! THE LARGEST LIMITS A CONFIGURATION MAY SET ARE SERVED UNDER. nginx's
+//! `client_max_body_size` goes up to the largest offset, and lobo reads the
+//! same spellings. The real binary serves under each of them, at and past
+//! half of the largest `int`:
+//!   * `client_max_body_size`: a chunked POST to a file, whole and in
+//!     part, is answered 405, and one to a proxied path reaches the
+//!     upstream (`limit-body`).
+//! Each failure prints a `large_limits: FAILED — [row]` line as it happens;
+//! the last line names the last of them. Loopback only, OS-chosen ports;
+//! the scratch tree is cleared at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("large_limits: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// What one request, sent in `parts` 100 ms apart, was answered: the
+/// first status line ("" for none), and whether the connection closed
+/// within 2 s. Total.
+fn ask(port: int, parts: List[str]) -> (str, bool) {
+    let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+    if c < 0 {
+        return ("(refused)", true)
+    }
+    var k: int = 0
+    for p in parts {
+        if k > 0 {
+            time_sleep_ms(100)
+        }
+        net_write(c, p) else |_| {}
+        k = k + 1
+    }
+    net_deadline(c, 2000) else |_| {}
+    var got = ""
+    var closed = false
+    var more = true
+    while more {
+        let piece = net_read(c, 4096) else |e| match e {
+            closed => {
+                closed = true
+                ""
+            },
+            timeout => { "" },
+            utf8 => { "" },
+            io => {
+                closed = true
+                ""
+            },
+        }
+        if piece.is_empty() {
+            more = false
+        } else {
+            got = "{got}{piece}"
+        }
+    }
+    net_close(c) else |_| {}
+    let nl = got.find("\r\n") else -1
+    (if nl < 0 { got } else { got[0..nl] }, closed)
+}
+
+/// Whether a GET on a fresh connection is answered 200. Total.
+fn serves(port: int) -> bool {
+    let r = ask(port, ["GET /r.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"])
+    r.0.starts_with("HTTP/1.1 200 ")
+}
+
+/// Start lobo with `extra` in its http block and wait until it serves: its handle, or
+/// -1. Total.
+fn start(d: str, extra: str, hp: int, cp: int, upp: int) -> int {
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nhttp {{\n  {extra}\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        if serves(hp) {
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    -1
+}
+
+/// Answer the one request that comes to `up` within `ms`; whether one
+/// came. Total.
+fn upstream(up: int, ms: int) -> bool {
+    net_deadline(up, ms) else |_| {}
+    let uc = net_accept(up) else |_| {
+        return false
+    }
+    net_deadline(uc, 2000) else |_| {}
+    let _r = net_read(uc, 4096) else |_| { "" }
+    net_write(uc, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok") else |_| {}
+    net_close(uc) else |_| {}
+    true
+}
+
+/// One configuration: started, asked, stopped. Total.
+fn round(mut fails: List[str], extra: str) {
+    let d = "target/large_limits_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let row = "limit-body"
+    let hp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    let up = net_listen("127.0.0.1:0") else |_| { -1 }
+    let upp = net_port(up) else |_| { 0 }
+    let child = start(d, extra, hp, cp, upp)
+    if child < 0 {
+        note(mut fails, row, "`{extra}`: lobo never served its file")
+        net_close(up) else |_| {}
+        return
+    }
+    let te = "HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel"
+    let whole = "lo\r\n0\r\n\r\n"
+    for tail in ["", whole] {
+        let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+        net_write(c, "POST /r.html {te}{tail}") else |_| {}
+        net_deadline(c, 3000) else |_| {}
+        let r = net_read(c, 4096) else |_| { "" }
+        net_close(c) else |_| {}
+        if !r.starts_with("HTTP/1.1 405 ") {
+            note(mut fails, row, "`{extra}`, a file, `{tail}`: `{r}` (wanted 405)")
+        }
+    }
+    let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+    net_write(c, "POST /p/x {te}") else |_| {}
+    time_sleep_ms(100)
+    net_write(c, whole) else |_| {}
+    if !upstream(up, 3000) {
+        note(mut fails, row, "`{extra}`, a proxied path: the upstream was not asked")
+    }
+    net_deadline(c, 3000) else |_| {}
+    let r = net_read(c, 4096) else |_| { "" }
+    net_close(c) else |_| {}
+    if !r.starts_with("HTTP/1.1 200 ") {
+        note(mut fails, row, "`{extra}`, a proxied path: `{r}` (wanted 200)")
+    }
+    if !serves(hp) {
+        note(mut fails, row, "`{extra}`: no 200 after the requests")
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    net_close(up) else |_| {}
+    fs_remove_dir_all(d) else |_| {}
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    for extra in [
+        // half of the largest `int`, one more, and the largest
+        "client_max_body_size 4611686018427387903;",
+        "client_max_body_size 4611686018427387904;",
+        "client_max_body_size 9223372036854775807;",
+        "client_max_body_size 8589934591g;",
+    ] {
+        round(mut fails, extra)
+    }
+    if fails.is_empty() {
+        print("large_limits: served under each")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("large_limits: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
