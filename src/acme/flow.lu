@@ -340,8 +340,18 @@ fn txn_for(url: str, hostport: str, req: str, ca_root: str) -> str ! {io} {
     http_txn(hostport, req)
 }
 
+/// `n` with the decimal digit `d` written after it, or -1 when no `int`
+/// holds that. Asked before the arithmetic; `n` of -1 stays -1. Total.
+fn with_digit(n: int, d: int) -> int {
+    if n < 0 || n > (9223372036854775807 - d) / 10 {
+        return -1
+    }
+    n * 10 + d
+}
+
 /// The integer after "HTTP/1.1 " ("0" shapes parse to 0 — a 0 status
-/// is the caller's transport-error signal). Total.
+/// is the caller's transport-error signal, and so is a number no `int`
+/// holds). Total.
 fn status_of(raw: str) -> int {
     let sp = raw.find(" ") else -1
     if sp < 0 {
@@ -352,7 +362,10 @@ fn status_of(raw: str) -> int {
     for b_raw in raw[sp + 1..raw.len].bytes() {
         let b = b_raw as int
         if b >= 48 && b <= 57 {
-            v = v * 10 + (b - 48)
+            v = with_digit(v, b - 48)
+            if v < 0 {
+                return 0
+            }
             seen = true
         } else if seen {
             return v
@@ -395,8 +408,12 @@ fn parse_resp(raw: str) -> Resp {
         for b_raw in rah.bytes() {
             let b = b_raw as int
             if b >= 48 && b <= 57 {
-                ra = ra * 10 + (b - 48)
+                ra = with_digit(ra, b - 48)
             }
+        }
+        // a delay no `int` holds is no delay: the ladder's applies
+        if ra < 0 {
+            ra = 0
         }
     }
     Resp {
@@ -888,7 +905,12 @@ pub fn tick(mut fl: Flow, now_ms: int) -> str {
             wait = fl.retry_after_s
         }
         fl.retry_after_s = 0
-        fl.next_ms = after + wait * 1000
+        // a delay past the last clock reading an `int` holds waits until it
+        if wait > (9223372036854775807 - after) / 1000 {
+            fl.next_ms = 9223372036854775807
+        } else {
+            fl.next_ms = after + wait * 1000
+        }
         status_write(
             fl.store,
             fl.primary,
