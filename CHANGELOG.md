@@ -31,6 +31,11 @@ lobo cannot read.
 **A status code or `Retry-After` from the ACME directory that does not fit
 in 64 bits fails that attempt**, and the next is scheduled as usual.
 
+**`lobo -t` names a number that does not fit.** A size, count, time, port or
+upstream parameter of more than 64 bits, and a time of more than
+4611686018427387903 milliseconds, is an invalid value. A server
+started without `-t` reads it as the directive's default.
+
 ## 0.1.7 — 2026-12-22 — the Linux archive starts on glibc 2.34; a server block's own body and header limits apply to it; a refused method keeps the connection; a starting worker gets the orders it missed; built with wolf 0.2.47
 
 The eighth release. **The Linux x86-64 archive now needs glibc 2.34 or

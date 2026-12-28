@@ -1334,31 +1334,44 @@ pub fn conf_hash(c: config.Conf) -> str {
 
 /// Parse an nginx-style duration into milliseconds: a trailing `ms` is
 /// milliseconds, a trailing `s` is seconds, a bare number is seconds
-/// (nginx's default unit for time directives). A malformed value is 0.
-/// Total.
+/// (nginx's default unit for time directives). A malformed value is 0,
+/// and so is one of more than half the milliseconds an `int` holds (a
+/// clock reading is compared with it). Total.
 fn parse_dur_ms(raw: str) -> int {
     let s = raw.trim()
     if s.is_empty() {
         return 0
     }
     if s.ends_with("ms") {
-        return digits_val(s.strip_suffix("ms") else "")
+        let v = digits_val(s.strip_suffix("ms") else "")
+        return if v > 4611686018427387903 { 0 } else { v }
     }
     if s.ends_with("s") {
-        return digits_val(s.strip_suffix("s") else "") * 1000
+        return secs_ms(digits_val(s.strip_suffix("s") else ""))
     }
-    digits_val(s) * 1000
+    secs_ms(digits_val(s))
+}
+
+/// `v` seconds in ms, 0 past half of what an `int` holds. Total.
+fn secs_ms(v: int) -> int {
+    if v > 4611686018427387 {
+        return 0
+    }
+    v * 1000
 }
 
 /// A run of ASCII digits as a non-negative int; any non-digit byte
 /// stops the scan (so `30s` already stripped to `30` parses, and junk
-/// yields what parsed so far). Total.
+/// yields what parsed so far). A number no `int` holds is 0. Total.
 fn digits_val(s: str) -> int {
     var v: int = 0
     for x_raw in s.bytes() {
         let x = x_raw as int
         if x < 48 || x > 57 {
             return v
+        }
+        if v > (9223372036854775807 - (x - 48)) / 10 {
+            return 0
         }
         v = v * 10 + (x - 48)
     }

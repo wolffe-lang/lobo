@@ -19,6 +19,7 @@ dated, host-named, load-quoted.
 |---|---|---|---|
 | **binary identity** (0.1.6, lobo#110) | replacing the on-disk executable does not change the master's image: a dead worker is replaced by a fork of the old image | before a replacement exec, compares startup device/inode, size and mtime with the path; a change (even identical bytes at a new inode) or unreadable path refuses that slot once at `[emerg]`; survivors keep serving until a restart restores the count | `tests/shell/binary_identity_e2e.lu`; linux black-box oracle row `tests/differential/binary_identity.py`; details in `docs/WORKERS.md` and `docs/CONTROL.md` D5. `control upgrade` is unimplemented |
 | **a CR in a field value** | a header line that ends CR CR LF is served, except where the value is a `Host` that holds nothing else, which is a 400 | 400 for any field value that holds a CR, on every path, and the connection closes: RFC 9110 §5.5 has a recipient refuse the message or replace the byte before it processes or forwards it | `tests/serve/field_cr_e2e.lu` |
+| **a time no wait can be** | `-t` takes a time up to 9223372036854775807 milliseconds | `-t` refuses one past 4611686018427387903 milliseconds as an invalid value: a time is added to a clock reading, and that leaves room for it | `tests/config/number_fit.lu` |
 
 ## The bar
 

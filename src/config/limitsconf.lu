@@ -170,7 +170,122 @@ fn offset_bytes(s: str) -> int {
     size_bytes(s)
 }
 
-/// A strictly-decimal positive int, or -1. Total.
+/// `n * by + d`, or -1 when no `int` holds it: every number a directive
+/// carries grows through here, so one that does not fit is an invalid
+/// value. `n` of -1 stays -1. Total.
+fn grow(n: int, by: int, d: int) -> int {
+    if n < 0 || n > (9223372036854775807 - d) / by {
+        return -1
+    }
+    n * by + d
+}
+
+/// `ms`, or -1 when it is more than half of what an `int` holds: a time
+/// is added to a clock reading where it is used, and the other half is
+/// that reading's room. Total.
+fn time_room(ms: int) -> int {
+    if ms > 4611686018427387903 {
+        return -1
+    }
+    ms
+}
+
+/// Whether the digits of the time `s`, in its unit (`ms`, `m`, `h`, `d`,
+/// else seconds), are more than `time_room` takes. The lenient time
+/// readers (proxy's, shell's, certauto's) keep every other spelling they
+/// took. Total.
+fn time_huge(s: str) -> bool {
+    var n: int = 0
+    for b_raw in s.bytes() {
+        let b = b_raw as int
+        if b >= 48 && b <= 57 {
+            n = grow(n, 10, b - 48)
+        }
+    }
+    let unit = if s.ends_with("ms") {
+        1
+    } else if s.ends_with("m") {
+        60000
+    } else if s.ends_with("h") {
+        3600000
+    } else if s.ends_with("d") {
+        86400000
+    } else {
+        1000
+    }
+    time_room(grow(n, unit, 0)) < 0
+}
+
+/// Whether the digits of `s` are a number no `int` holds. Total.
+fn digits_huge(s: str) -> bool {
+    var n: int = 0
+    for b_raw in s.bytes() {
+        let b = b_raw as int
+        if b >= 48 && b <= 57 {
+            n = grow(n, 10, b - 48)
+        }
+    }
+    n < 0
+}
+
+/// The `-t` word on the authority `addr` of row `i` when its port is a
+/// number no `int` holds, "" otherwise. Total.
+fn port_err(c: Conf, i: int, addr: str) -> str {
+    let colon = addr.rfind(":") else -1
+    if colon >= 0 && digits_huge(addr[colon + 1..addr.len]) {
+        return "invalid port in upstream \"{addr}\" in {c.files[i]}:{c.lines[i]}"
+    }
+    ""
+}
+
+/// The authority a `proxy_pass` argument names: what follows `//`, up to
+/// the next `/`. Total.
+fn pass_authority(arg: str) -> str {
+    let at = arg.find("//") else -1
+    let rest = if at < 0 { arg } else { arg[at + 2..arg.len] }
+    let slash = rest.find("/") else -1
+    if slash < 0 { rest } else { rest[0..slash] }
+}
+
+/// The `-t` word on a number that does not fit in upstream server row `i`
+/// (its port, `weight=`, `max_fails=`, `fail_timeout=`), "" when each
+/// does. nginx's own spellings. Total.
+fn upstream_server_err(c: Conf, i: int) -> str {
+    let at = c.args_at[i]
+    let pe = port_err(c, i, c.argp[at])
+    if !pe.is_empty() {
+        return pe
+    }
+    var j: int = 1
+    while j < c.args_n[i] {
+        let a = c.argp[at + j]
+        let bad = if a.starts_with("fail_timeout=") {
+            time_huge(a["fail_timeout=".len..a.len])
+        } else if a.starts_with("weight=") || a.starts_with("max_fails=") {
+            digits_huge(a)
+        } else {
+            false
+        }
+        if bad {
+            return "invalid parameter \"{a}\" in {c.files[i]}:{c.lines[i]}"
+        }
+        j = j + 1
+    }
+    ""
+}
+
+/// Whether `name` is a directive whose one argument is a time with no
+/// check of its own. Total.
+fn plain_time(name: str) -> bool {
+    name == "proxy_read_timeout" ||
+        name == "proxy_connect_timeout" ||
+        name == "worker_shutdown_timeout" ||
+        name == "cert_renew_before" ||
+        name == "cert_check_interval"
+}
+
+/// A strictly-decimal positive int, or -1 (a number no `int` holds
+/// too). Total.
 fn digits_of(s: str) -> int {
     if s.is_empty() {
         return -1
@@ -181,7 +296,7 @@ fn digits_of(s: str) -> int {
         if b < 48 || b > 57 {
             return -1
         }
-        n = n * 10 + b - 48
+        n = grow(n, 10, b - 48)
     }
     n
 }
@@ -217,6 +332,20 @@ pub fn limits_check(c: Conf) -> str {
         } else if name == "memory_budget" && c.args_n[i] >= 1 {
             if size_bytes(c.argp[c.args_at[i]]) < 0 {
                 return "\"memory_budget\" directive invalid value in {c.files[i]}:{c.lines[i]}"
+            }
+        } else if plain_time(name) && c.args_n[i] >= 1 {
+            if time_huge(c.argp[c.args_at[i]]) {
+                return "\"{name}\" directive invalid value in {c.files[i]}:{c.lines[i]}"
+            }
+        } else if name == "proxy_pass" && c.args_n[i] >= 1 {
+            let e = port_err(c, i, pass_authority(c.argp[c.args_at[i]]))
+            if !e.is_empty() {
+                return e
+            }
+        } else if name == "server" && c.ctx[i] == "upstream" && c.args_n[i] >= 1 {
+            let e = upstream_server_err(c, i)
+            if !e.is_empty() {
+                return e
             }
         } else if name == "tcp_nodelay" && c.args_n[i] >= 1 {
             // A flag directive — the oracle's own wording for
