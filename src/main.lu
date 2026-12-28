@@ -1978,6 +1978,8 @@ fn serve_main(
     let auto_chain = "{config.auto_store(c0, prefix)}/{auto_primary}/fullchain.pem"
     var chain_seen_ms: int = -1
     var chain_look_ms: int = 0
+    // When the loop last asked whether an exchange's proc had ended
+    var px_look_ms: int = 0
     if have_auto && !acme_owner {
         chain_seen_ms = fs_modified_ms(auto_chain) else |_| { -1 }
     }
@@ -2274,6 +2276,11 @@ fn serve_main(
     // `worker_connections` (nginx's count: the directive "includes all
     // connections (e.g. connections with proxied servers)")
     var pxs = List[PxSlot]()
+    // The exit monitor of each entry's proc, by the entry's index, made
+    // with the proc and asked without waiting. One a proc, kept: a
+    // monitor is never given back, so one a question would add up
+    let px_seed = spawn proc px_none()
+    var pxmons = [px_seed.monitor()]
     var pxlive: int = 0
 
     // The resolver — the cache and the pending query table the
@@ -3609,6 +3616,15 @@ fn serve_main(
                         }
                         sx = sx + 1
                     }
+                    // An exchange whose proc ended and wrote no line has its
+                    // client closed and its row released here, on the word of
+                    // the proc's exit monitor and not of a report. Asked
+                    // once a second, of the exchanges out for a second or
+                    // more, so the usual one is never asked about
+                    let px_due = pxlive > 0 && now - px_look_ms >= 1000
+                    if px_due {
+                        px_look_ms = now
+                    }
                     // whether any generation is draining: the per-row
                     // worker_shutdown_timeout checks below are a table
                     // lookup and a string compare a row, asked only then
@@ -3684,7 +3700,41 @@ fn serve_main(
                             if di < 0 {
                                 var nst = sst
                                 var killed = false
-                                if sst < 10 && any_drain {
+                                if px_due {
+                                    let pi = px_of(pxs, fd, -1)
+                                    var ended = false
+                                    if pi >= 0 && now - pxs[pi].since >= 1000 {
+                                        select {
+                                            exit(reason) from pxmons[pi] => {
+                                                ended = true
+                                            },
+                                            timeout(0.ms) => {},
+                                        }
+                                    }
+                                    // a proc leaves the pool on the loop's
+                                    // word, which is given to an idle one: one
+                                    // that ended with an exchange out has no
+                                    // report to come
+                                    if ended {
+                                        // what the client was sent is not
+                                        // known, so nothing is added to it
+                                        in life {
+                                            px_kill(mut pxs, pi)
+                                        }
+                                        pxlive = pxlive - 1
+                                        net_close(fd) else |_| {}
+                                        keep = false
+                                        closed_now = true
+                                        closed_abort = sst >= 10
+                                        killed = true
+                                        ev_log(
+                                            mut elog,
+                                            "alert",
+                                            "a proxied exchange ended without a report; its connection is closed",
+                                        )
+                                    }
+                                }
+                                if sst < 10 && any_drain && !killed {
                                     let sgi = index_of(gens, cg)
                                     if sgi >= 0 &&
                                         gens[sgi].state == "draining" &&
@@ -4446,6 +4496,11 @@ fn serve_main(
                                         if pair.0 >= 0 {
                                             in life {
                                                 pi = px_new(mut pxs, pair.0, pair.1, stream_w)
+                                                if pi < pxmons.len {
+                                                    pxmons[pi] = pxs[pi].w.monitor()
+                                                } else {
+                                                    (mut pxmons).push(pxs[pi].w.monitor())
+                                                }
                                             }
                                         } else {
                                             pair_why = pair.1
@@ -5188,6 +5243,12 @@ fn px_kill(mut pxs: List[PxSlot], i: int) {
     pxs[i].jr = -1
     pxs[i].sock = -1
     pxs[i].stop_at = 0
+}
+
+/// The proc whose monitor starts the serving loop's list of them, which
+/// needs one to have a type. Total.
+fn px_none() -> int {
+    0
 }
 
 /// Idle procs past `ms` of idleness leave the pool (`ms` < 0: every

@@ -972,6 +972,11 @@ request. This design landed in lobo#107, not lobo#113.
 - Two job-socket descriptors stay with each idle proc for up to five
   seconds after its last exchange. Idle entries leave earlier when an
   accept is refused for lack of a descriptor.
+- An exchange that ends without a report is noticed by its proc's exit
+  monitor, which the loop asks once a second about exchanges a second old
+  or more. The client is closed, what the proc left open is closed, and
+  the error log has an `[alert]` line. Nothing is written to the client,
+  because what it was already sent is not known.
 - A live proxied request still counts as two connections against
   `worker_connections`; the pool does not bypass that limit.
 - A stop byte wakes an exchange's upstream wait. A client abort is watched
