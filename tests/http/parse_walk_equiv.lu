@@ -1,4 +1,4 @@
-//! check: run(exit=0, stdout="value_and_target=ok keep=true body=none path=6 values= 1 5 5\nname=malformed\nconnection_close=ok keep=false body=none path=1 values= 1 9\nconnection_kelvin=ok keep=true body=none path=1 values= 12\nte_kelvin=ok keep=true body=chunked path=1 values= 1 9\ncases=92231 same=92231\nok=12030 malformed=63953 uri_too_long=2940 too_large=12810 unimplemented=498\n")
+//! check: run(exit=0, stdout="value_and_target=ok keep=true body=none path=6 values= 1 5 5\nname=malformed\nconnection_close=ok keep=false body=none path=1 values= 1 9\nconnection_kelvin=ok keep=true body=none path=1 values= 12\nte_kelvin=ok keep=true body=chunked path=1 values= 1 9\ncases=92231 same=92231\nok=11391 malformed=64618 uri_too_long=2940 too_large=12787 unimplemented=495\n")
 //! phase: run
 //! lanes: native
 //! stage-src: http config
@@ -6,7 +6,8 @@
 //! lobo#74 (lobo#68): the parser became ONE WALK over the head's bytes.
 //! This file keeps the parser as it stood through lobo#73 (the split into
 //! lines, the per-line `find`s, the trims and folds: `ref_*` below,
-//! copied from trunk `bea04ee` and renamed, nothing else touched) and
+//! copied from trunk `bea04ee` and renamed; one rule was added since, a
+//! value that holds a CR is refused) and
 //! holds the walk to it: every seed of every class the checklist
 //! names, and each seed with one byte replaced, inserted or removed at
 //! EVERY place by each of fourteen bytes a head can turn on (CR, LF,
@@ -400,6 +401,11 @@ fn ref_parse_request(head: str, limits: http.Limits) -> http.Request ! {
             return malformed
         }
         let raw_val = line[colon + 1..line.len]
+        // the one rule the split did not have: a value that holds a CR is
+        // refused (RFC 9110 §5.5); lobo#73 kept it
+        if raw_val.contains("\r") {
+            return malformed
+        }
         let value = ref_trim_ows(raw_val)
         let lname = ref_lower_token(name)
         (mut r.hnames).push(lname)
