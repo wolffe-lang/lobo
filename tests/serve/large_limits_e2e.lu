@@ -4,11 +4,12 @@
 //!
 //! THE LARGEST LIMITS A CONFIGURATION MAY SET ARE SERVED UNDER. nginx's
 //! `client_max_body_size` goes up to the largest offset, and lobo reads the
-//! same spellings. The real binary serves under each of them, at and past
-//! half of the largest `int`:
+//! same spellings; `memory_budget` takes a size. The real binary serves
+//! under each of them, up to the largest an `int` holds:
 //!   * `client_max_body_size`: a chunked POST to a file, whole and in
 //!     part, is answered 405, and one to a proxied path reaches the
-//!     upstream (`limit-body`).
+//!     upstream (`limit-body`);
+//!   * `memory_budget`: a file is served, 200 (`limit-budget`).
 //! Each failure prints a `large_limits: FAILED — [row]` line as it happens;
 //! the last line names the last of them. Loopback only, OS-chosen ports;
 //! the scratch tree is cleared at the start and at the end.
@@ -126,7 +127,7 @@ fn round(mut fails: List[str], extra: str) {
     fs_remove_dir_all(d) else |_| {}
     fs_create_dir_all("{d}/w") else |_| {}
     fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
-    let row = "limit-body"
+    let row = if extra.starts_with("memory") { "limit-budget" } else { "limit-body" }
     let hp = free_port() else |_| { 0 }
     let cp = free_port() else |_| { 0 }
     let up = net_listen("127.0.0.1:0") else |_| { -1 }
@@ -179,6 +180,10 @@ fn main() -> int {
         "client_max_body_size 4611686018427387904;",
         "client_max_body_size 9223372036854775807;",
         "client_max_body_size 8589934591g;",
+        // 2^58 and past it
+        "memory_budget 288230376151711744;",
+        "memory_budget 288230376151711745;",
+        "memory_budget 9223372036854775807;",
     ] {
         round(mut fails, extra)
     }
