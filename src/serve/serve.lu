@@ -3283,8 +3283,12 @@ fn hex_digit(c: int) -> int {
 /// count, a chunked one the few ints of its frame. The chunked grammar
 /// is `http.decode_chunked`'s: `<hex size>[;ext]CRLF<data>CRLF`, at most
 /// `max_chunk_digits` (15) digits, a `0` chunk, then trailer lines and a
-/// final CRLF (RFC 9112 §7.1). A body whose data, extensions and
-/// trailers cost more than `cap` is `bad`. Pure and total.
+/// final CRLF (RFC 9112 §7.1). The protocol sets no bound on the digits;
+/// 15 is the bound the other two readers of a chunk size have, and it is
+/// the most whose every value an `int` holds, so counting the digits
+/// before adding one is all the arithmetic needs (§7.1 asks a recipient
+/// to expect large ones). It counts leading zeros too. A body whose data,
+/// extensions and trailers cost more than `cap` is `bad`. Pure and total.
 pub fn discard_scan(st0: int, n0: int, t0: int, b: List[byte], from: int, cap: int) -> Discard {
     var st = st0
     var n = n0
@@ -3313,10 +3317,12 @@ pub fn discard_scan(st0: int, n0: int, t0: int, b: List[byte], from: int, cap: i
         if st >= 100 {
             let k = st - 100
             let v = hex_digit(c)
-            if v >= 0 {
-                ok = k < 15
+            if v >= 0 && k < 15 {
                 n = n * 16 + v
                 st = st + 1
+            } else if v >= 0 {
+                // the digit past the bound is refused before it is added
+                ok = false
             } else if k == 0 {
                 ok = false
             } else if c == 59 {
