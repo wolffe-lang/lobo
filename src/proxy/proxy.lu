@@ -594,12 +594,25 @@ pub struct UpResponse {
     content_length: int,
 }
 
+/// `n` with the decimal digit `d` written after it, or -1 when no `int`
+/// holds that. Asked before the arithmetic; `n` of -1 stays -1. Total.
+fn with_digit(n: int, d: int) -> int {
+    if n < 0 || n > (9223372036854775807 - d) / 10 {
+        return -1
+    }
+    n * 10 + d
+}
+
 /// Parse an upstream response head (the bytes before CRLFCRLF) into an
 /// `UpResponse`. Framing: a `Transfer-Encoding: chunked` is "chunked",
 /// else a `Content-Length` is "length", else "close" (read to EOF —
 /// the 1.0-style body). PURE; total — a malformed head yields a
 /// best-effort split, never a trap (the relay treats an empty status
-/// line as a broken upstream → 502 at the caller).
+/// line as a broken upstream → 502 at the caller). A Content-Length or a
+/// status code whose value no `int` holds is such a head: the length
+/// cannot be read to, nor the code logged. (A length has no bound in the
+/// protocol, RFC 9110 §8.6, which asks a recipient to expect large
+/// ones.)
 pub fn parse_response(head: str) -> UpResponse {
     var r = UpResponse {
         status_line: "",
@@ -614,6 +627,9 @@ pub fn parse_response(head: str) -> UpResponse {
     var cl: int = 0
     for line in head.lines() {
         if first {
+            if status_code_of(line) < 0 {
+                return r
+            }
             r.status_line = line
             first = false
             continue
@@ -640,8 +656,12 @@ pub fn parse_response(head: str) -> UpResponse {
             for b_raw in value.bytes() {
                 let b = b_raw as int
                 if b >= 48 && b <= 57 {
-                    n = n * 10 + b - 48
+                    n = with_digit(n, b - 48)
                 }
+            }
+            if n < 0 {
+                r.status_line = ""
+                return r
             }
             cl = n
         }
@@ -656,7 +676,7 @@ pub fn parse_response(head: str) -> UpResponse {
 }
 
 /// The three-digit status code from a status line ("HTTP/1.1 200 OK").
-/// 0 when it cannot be read. Total.
+/// 0 when it cannot be read, -1 when no `int` holds it. Total.
 pub fn status_code(status_line: str) -> int {
     let sp = status_line.find(" ") else -1
     if sp < 0 {
@@ -668,7 +688,7 @@ pub fn status_code(status_line: str) -> int {
     for b_raw in rest.bytes() {
         let b = b_raw as int
         if b >= 48 && b <= 57 {
-            n = n * 10 + b - 48
+            n = with_digit(n, b - 48)
             seen = true
         } else if seen {
             return n
@@ -1991,8 +2011,8 @@ pub fn run_acc() -> RunAcc {
 }
 
 /// The status code of an upstream status line ("HTTP/1.1 200 OK" ->
-/// 200; 0 for a line with no parsable code — the caller treats that
-/// upstream as broken). Total.
+/// 200; 0 for a line with no parsable code, -1 for one no `int` holds,
+/// which `parse_response` reads as a broken upstream). Total.
 pub fn status_code_of(status_line: str) -> int {
     let sp = status_line.find(" ") else -1
     if sp < 0 {
@@ -2004,7 +2024,7 @@ pub fn status_code_of(status_line: str) -> int {
     for b_raw in rest.bytes() {
         let b = b_raw as int
         if b >= 48 && b <= 57 {
-            v = v * 10 + (b - 48)
+            v = with_digit(v, b - 48)
             seen = true
         } else {
             if seen {

@@ -24,6 +24,10 @@ and `memory_budget` that `lobo -t` accepts, up to the largest.
 **A proxied exchange that ends without a report releases its client.** The
 connection is closed within about two seconds, with an `[alert]` line.
 
+**An upstream's Content-Length or status code that does not fit in 64 bits
+is a 502.** The next upstream server is tried first, as after any response
+lobo cannot read.
+
 ## 0.1.7 — 2026-12-22 — the Linux archive starts on glibc 2.34; a server block's own body and header limits apply to it; a refused method keeps the connection; a starting worker gets the orders it missed; built with wolf 0.2.47
 
 The eighth release. **The Linux x86-64 archive now needs glibc 2.34 or
