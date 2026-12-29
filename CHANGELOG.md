@@ -33,6 +33,10 @@ any other.
 `chunked` only after Unicode case folding is another coding, and is answered
 501 (RFC 9110 section 5.6.2).
 
+**A `Transfer-Encoding` on HTTP/1.0 is refused with 400**, and the
+connection closes. RFC 9112 section 6.1 has a recipient treat such framing
+as faulty; nginx answers the same.
+
 **The largest limits serve.** lobo serves under any `client_max_body_size`
 and `memory_budget` that `lobo -t` accepts, up to the largest.
 
