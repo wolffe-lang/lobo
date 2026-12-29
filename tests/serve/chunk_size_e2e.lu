@@ -7,7 +7,8 @@
 //! hexadecimal chunk sizes (RFC 9112 §7.1). lobo reads at most 15 digits,
 //! the most whose every value an `int` holds (`http.default_limits`);
 //! this row sends sizes on both sides of that bound and of an `int`'s
-//! largest value to the real binary, with one worker and with three:
+//! largest value, alone and with a chunk extension after them, to the
+//! real binary, with one worker and with three:
 //!   * on a path that does not use the body: a POST is answered 405 and
 //!     a GET 200, as with any other malformed body, whose framing is lost
 //!     either way, and the connection closes (`size-static`);
@@ -132,6 +133,16 @@ fn sizes() -> List[(str, str)] {
         ("f".repeat(400), no),
         ("{"0".repeat(400)}5", no),
         ("{"0".repeat(400)}f{f15}", no),
+        // the same with an extension after the size, short and longer
+        // than one read, and a whole body whose end is past that read
+        (
+            "{f15};name=v",
+            "",
+        ),
+        ("8{"0".repeat(15)};name=v", no),
+        ("f{f15};name=\"q\"", no),
+        ("f{f15};{"e".repeat(5000)}", no),
+        ("f{f15};{"e".repeat(5000)}\r\nhello\r\n0\r\n", no),
     ]
 }
 
@@ -151,7 +162,7 @@ fn round(mut fails: List[str], n: int) {
     }
     let te = "HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
     for z in sizes() {
-        let shown = if z.0.len > 24 { "{z.0.len} digits" } else { z.0 }
+        let shown = if z.0.len > 32 { "{z.0[0..20]}… of {z.0.len} bytes" } else { z.0 }
         for m in [("POST", "HTTP/1.1 405 "), ("GET", "HTTP/1.1 200 ")] {
             let r = ask(hp, ["{m.0} /r.html {te}{z.0}\r\n"])
             if !r.0.starts_with(m.1) || !r.1 {
