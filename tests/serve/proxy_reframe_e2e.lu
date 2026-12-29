@@ -1,0 +1,234 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! A PROXIED BODY IS FRAMED ANEW. Whatever framing a client's body came
+//! in, the upstream receives its content under one `Content-Length` and
+//! no `Transfer-Encoding`: no chunk size, extension or trailer of the
+//! client's goes on, so lobo and an upstream cannot read a different end
+//! (`reframe-*`). This test is the upstream, and it compares every byte
+//! after the head it receives. The bodies: chunked in one chunk and in
+//! many, with extensions, with trailers (`Content-Length` and
+//! `Transfer-Encoding` among them), empty, and with a request as its
+//! content; and a fixed length with the same content. Each is sent in
+//! one write and in several, with a second request behind it:
+//!   * `reframe-length`: one `Content-Length`, the content's length;
+//!   * `reframe-coding`: no `Transfer-Encoding` and no field of the trailer;
+//!   * `reframe-body`: the content and not a byte more;
+//!   * `reframe-second`: the second request arrives on its own, as itself.
+//! Each failure prints a `proxy_reframe: FAILED — [row]` line as it
+//! happens; the last line names the last of them. Loopback only,
+//! OS-chosen ports; the scratch tree is cleared at the start and the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("proxy_reframe: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Everything answered to `parts`, sent 150 ms apart, and whether the
+/// connection closed within 2 s. Total.
+fn ask(port: int, parts: List[str]) -> (str, bool) {
+    let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+    if c < 0 {
+        return ("(refused)", true)
+    }
+    var k: int = 0
+    for p in parts {
+        if k > 0 {
+            time_sleep_ms(150)
+        }
+        net_write(c, p) else |_| {}
+        k = k + 1
+    }
+    net_deadline(c, 2000) else |_| {}
+    var got = ""
+    var closed = false
+    var more = true
+    while more {
+        let piece = net_read(c, 4096) else |e| match e {
+            closed => {
+                closed = true
+                ""
+            },
+            timeout => { "" },
+            utf8 => { "" },
+            io => {
+                closed = true
+                ""
+            },
+        }
+        if piece.is_empty() {
+            more = false
+        } else {
+            got = "{got}{piece}"
+        }
+    }
+    net_close(c) else |_| {}
+    (got, closed)
+}
+
+/// The first line of `s`. Total.
+fn first_line(s: str) -> str {
+    let nl = s.find("\r\n") else -1
+    if nl < 0 { s } else { s[0..nl] }
+}
+
+/// Whether a GET on a fresh connection is answered 200. Total.
+fn serves(port: int) -> bool {
+    let r = ask(port, ["GET /r.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"])
+    r.0.starts_with("HTTP/1.1 200 ")
+}
+
+/// Start lobo and wait until it serves: its handle, or -1. Total.
+fn start(d: str, hp: int, cp: int, upp: int) -> int {
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        if serves(hp) {
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    -1
+}
+
+/// All a connection to `up` brings until 200 ms of silence, answered
+/// once its head is whole ("" when none comes within 3 s). Total.
+fn received(up: int) -> str {
+    net_deadline(up, 3000) else |_| {}
+    let uc = net_accept(up) else |_| {
+        return ""
+    }
+    var got = ""
+    var more = true
+    while more {
+        net_deadline(uc, if got.contains("\r\n\r\n") { 200 } else { 2000 }) else |_| {}
+        let piece = net_read(uc, 4096) else |_| { "" }
+        if piece.is_empty() {
+            more = false
+        } else {
+            got = "{got}{piece}"
+        }
+    }
+    net_write(uc, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok") else |_| {}
+    net_close(uc) else |_| {}
+    got
+}
+
+/// How many times `needle` stands in `s`. Total.
+fn count(s: str, needle: str) -> int {
+    s.split(needle).len - 1
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/proxy_reframe_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    fs_write_text("{d}/w/n.html", "NEXT\n") else |_| {}
+    let hp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    let up = net_listen("127.0.0.1:0") else |_| { -1 }
+    let upp = net_port(up) else |_| { 0 }
+    let child = start(d, hp, cp, upp)
+    if child < 0 {
+        print("proxy_reframe: FAILED — [reframe-ready] lobo never served its file")
+        return 1
+    }
+    let inner = "GET /p/inner HTTP/1.1\r\nHost: x\r\n\r\n"
+    let te = "Transfer-Encoding: chunked\r\n\r\n"
+    var many = ""
+    for _ in 0..40 {
+        many = "{many}1;n=\"v\"\r\na\r\n"
+    }
+    // the case, its framing fields and body, the content
+    let cases = [
+        ("one chunk", "{te}5\r\nhello\r\n0\r\n\r\n", "hello"),
+        ("two chunks", "{te}2\r\nhe\r\n003\r\nllo\r\n0\r\n\r\n", "hello"),
+        ("many chunks", "{te}{many}0\r\n\r\n", "a".repeat(40)),
+        ("extensions", "{te}5;a=\"0;1\";b\r\nhello\r\n0;c\r\n\r\n", "hello"),
+        ("a trailer", "{te}5\r\nhello\r\n0\r\nX-Trail: 1\r\n\r\n", "hello"),
+        ("a length trailer", "{te}5\r\nhello\r\n0\r\nContent-Length: 50\r\n\r\n", "hello"),
+        ("a coding trailer", "{te}5\r\nhello\r\n0\r\nTransfer-Encoding: chunked\r\n\r\n", "hello"),
+        ("empty", "{te}0\r\n\r\n", ""),
+        ("a request as content", "{te}22\r\n{inner}\r\n0\r\n\r\n", inner),
+        ("a last chunk as content", "{te}7\r\n\r\n0\r\n\r\n\r\n0\r\n\r\n", "\r\n0\r\n\r\n"),
+        ("a length", "Content-Length: 34\r\n\r\n{inner}", inner),
+    ]
+    let next = "GET /p/next HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+    for k in cases {
+        for several in [false, true] {
+            let head = "POST /p/x HTTP/1.1\r\nHost: x\r\n"
+            let what = "{k.0}, {if several { "several writes" } else { "one write" }}"
+            let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+            if several {
+                let half = k.1.len - k.1.len / 4
+                net_write(c, "{head}{k.1[0..half]}") else |_| {}
+                time_sleep_ms(150)
+                net_write(c, k.1[half..k.1.len]) else |_| {}
+                time_sleep_ms(50)
+                net_write(c, next) else |_| {}
+            } else {
+                net_write(c, "{head}{k.1}{next}") else |_| {}
+            }
+            let got = received(up)
+            let cut = got.find("\r\n\r\n") else -1
+            let fields = if cut < 0 { got.lower() } else { got[0..cut + 2].lower() }
+            let body = if cut < 0 { "(no head)" } else { got[cut + 4..got.len] }
+            let want = if k.2.is_empty() { 0 } else { 1 }
+            let lengths = count(fields, "\r\ncontent-length:")
+            if !fields.starts_with("post /p/x ") ||
+                lengths > 1 ||
+                lengths < want ||
+                lengths == 1 && !fields.contains("\r\ncontent-length: {k.2.len}\r\n") {
+                note(mut fails, "reframe-length", "{what}: `{fields}` (wanted length {k.2.len})")
+            }
+            if fields.contains("transfer-encoding") || fields.contains("x-trail") {
+                note(mut fails, "reframe-coding", "{what}: `{fields}`")
+            }
+            if body != k.2 {
+                note(mut fails, "reframe-body", "{what}: `{body}` (wanted `{k.2}`)")
+            }
+            let after = received(up)
+            if !after.starts_with("GET /p/next ") {
+                note(mut fails, "reframe-second", "{what}: `{after}`")
+            }
+            net_close(c) else |_| {}
+        }
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("proxy_reframe: {cases.len} bodies, each sent on under its own length")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("proxy_reframe: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
