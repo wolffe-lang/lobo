@@ -1,0 +1,327 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native
+//! stage-src: config
+//!
+//! A REFUSED BODY OVER TLS NEVER HOLDS THE OTHER CLIENTS. The cases of
+//! `refusal_wait_e2e` on a `listen … ssl` server: after a 413 or a 503
+//! for a body's size, what the client still sends is read and dropped
+//! for a short while beside the serving loop. With one worker and eight
+//! such TLS connections open and silent:
+//!   * a plaintext client is answered within 500 ms, and a TLS client,
+//!     its handshake included, within 500 ms of what the same request
+//!     takes on a quiet server (`tls-other`);
+//!   * each refused client reads its whole answer (`tls-answer`);
+//!   * a refused connection that goes quiet is closed 150 to 700 ms
+//!     after its answer, with close_notify; one that keeps sending a
+//!     record every 40 ms is closed within 1,300 ms (`tls-close`).
+//! Every wait is printed as a `measured` line. Each failure prints a
+//! `refusal_wait_tls: FAILED — [row]` line as it happens; the last line
+//! names the last of them. Loopback only, OS-chosen ports; the scratch
+//! tree is cleared at the start and at the end. Lane: native only, for
+//! the curve arithmetic of the client's handshake.
+
+use config
+use std.net
+use std.x.tls.cert
+use std.x.tls.client as tlsc
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// One free port, 0 when none. Total.
+fn a_port() -> int {
+    free_port() else |_| { 0 }
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("refusal_wait_tls: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// `n` random bytes. Total.
+fn rand_bytes(n: int) -> List[byte] {
+    var out = List[byte]()
+    for v in os_random(n) {
+        (mut out).push(v as byte)
+    }
+    out
+}
+
+/// A TLS connection to `port`, its handshake done. The chain is the
+/// fixtures', judged at a fixed time inside its validity.
+fn opened(port: int, roots: List[byte]) -> tlsc.Client ! {io} {
+    let fd = net_connect("127.0.0.1:{port}") else |_| {
+        return io
+    }
+    net_deadline(fd, 8000) else |_| {}
+    let pend = tlsc.begin(
+        take net.Socket { fd: fd },
+        "localhost",
+        roots,
+        cert.timestamp(2027, 1, 1, 0, 0, 0),
+        rand_bytes(32),
+        rand_bytes(32),
+    ) else |_| {
+        return io
+    }
+    let tried = tlsc.complete(take pend)
+    let c = tlsc.named(tried) else |Row(name)| {
+        print("refusal_wait_tls: handshake: {name}")
+        net_close(fd) else |_| {}
+        return io
+    }
+    c
+}
+
+/// All of `c` until its close_notify, with whether that came before a
+/// read waited `ms`. Total.
+fn drained(mut c: tlsc.Client, ms: int) -> (str, bool) {
+    net_deadline(c.fd, ms) else |_| {}
+    var got = ""
+    loop {
+        var end = ""
+        let r = tlsc.read(mut c)
+        let piece = tlsc.named(r) else |Row(name)| {
+            end = name
+            List[byte]()
+        }
+        if !end.is_empty() {
+            return (got, end == "closed")
+        }
+        let s = str_from_utf8(piece) else |_| { "" }
+        got = "{got}{s}"
+    }
+}
+
+/// How long a GET of the file takes over TLS on a fresh connection, its
+/// handshake included, in ms; -1 when it is not answered 200. Total.
+fn asked_tls_ms(port: int, roots: List[byte]) -> int {
+    let t = time_unix_ms()
+    var c = opened(port, roots) else |_| {
+        return -1
+    }
+    tlsc.write(
+        mut c,
+        "GET /r.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".bytes(),
+    ) else |_| {}
+    let r = drained(mut c, 5000)
+    net_close(c.fd) else |_| {}
+    if r.0.starts_with("HTTP/1.1 200 ") && r.0.ends_with("READY\n") {
+        time_unix_ms() - t
+    } else {
+        -1
+    }
+}
+
+/// The same on a plaintext connection. Total.
+fn asked_ms(port: int) -> int {
+    let t = time_unix_ms()
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return -1
+    }
+    net_deadline(c, 5000) else |_| {}
+    net_write(c, "GET /r.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+    var got = ""
+    var more = true
+    while more {
+        let piece = net_read(c, 4096) else |_| { "" }
+        more = !piece.is_empty()
+        got = "{got}{piece}"
+    }
+    net_close(c) else |_| {}
+    if got.starts_with("HTTP/1.1 200 ") && got.ends_with("READY\n") {
+        time_unix_ms() - t
+    } else {
+        -1
+    }
+}
+
+/// Start lobo with a plaintext server on `hp`, a TLS server on `sp` and
+/// `more` in its `http` block, and wait until it serves: its handle, or
+/// -1. Total.
+fn start(d: str, hp: int, sp: int, more: str) -> int {
+    let root = os_cwd() else |_| "."
+    let fx = "{root}/tests/tls/fixtures"
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{a_port()};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n  {more}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n  }}\n  server {{\n    listen 127.0.0.1:{sp} ssl;\n    ssl_certificate {fx}/fullchain.pem;\n    ssl_certificate_key {fx}/leaf.key;\n    location / {{ root {d}/w; }}\n  }}\n}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        if asked_ms(hp) >= 0 {
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    -1
+}
+
+/// Open eight TLS connections, send a case on each, time another client
+/// (over TLS when `tls`), then read each answer. `quiet`: what the other
+/// client takes on a quiet server. Total.
+fn case(
+    mut fails: List[str],
+    name: str,
+    hp: int,
+    sp: int,
+    roots: List[byte],
+    req: str,
+    want: str,
+    tls: bool,
+    quiet: int,
+) {
+    var cs = List[tlsc.Client]()
+    var i: int = 0
+    while i < 8 {
+        let c = opened(sp, roots) else |_| {
+            note(mut fails, "tls-ready", "{name}: a connection was not opened")
+            return
+        }
+        (mut cs).push(take c)
+        i = i + 1
+    }
+    i = 0
+    while i < cs.len {
+        tlsc.write(mut cs[i], req.bytes()) else |_| {}
+        i = i + 1
+    }
+    // all eight are the server's before the ninth asks
+    time_sleep_ms(30)
+    let ms = if tls { asked_tls_ms(sp, roots) } else { asked_ms(hp) }
+    let who = if tls { "a TLS client" } else { "a plaintext client" }
+    print("refusal_wait_tls: measured {name}: {who} waited {ms} ms (quiet: {quiet} ms)")
+    if ms < 0 || ms > quiet + 500 {
+        note(
+            mut fails,
+            "tls-other",
+            "{name}: {who} waited {ms} ms (quiet: {quiet} ms, bound 500 more; -1: not served)",
+        )
+    }
+    i = 0
+    while i < cs.len {
+        let r = drained(mut cs[i], 1500)
+        let cut = r.0.find("\r\n\r\n") else -1
+        if !r.0.starts_with("HTTP/1.1 {want} ") || cut < 0 || r.0.len <= cut + 4 {
+            note(mut fails, "tls-answer", "{name}: `{r.0}` (wanted a whole {want})")
+        }
+        net_close(cs[i].fd) else |_| {}
+        i = i + 1
+    }
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/refusal_wait_tls_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let pem = fs_read_text("tests/tls/fixtures/ca.crt") else |_| { "" }
+    let roots = config.pem_certs(pem) else |_| {
+        print("refusal_wait_tls: FAILED — [tls-ready] no root certificate")
+        return 1
+    }
+    let end = "\r\nHost: x\r\n"
+    let te = "Transfer-Encoding: chunked\r\n\r\n"
+    let over = "POST /r.html HTTP/1.1{end}Content-Length: 100\r\n\r\nhe"
+
+    let hp = a_port()
+    let sp = a_port()
+    let child = start(d, hp, sp, "client_max_body_size 64;")
+    if child < 0 {
+        print("refusal_wait_tls: FAILED — [tls-ready] lobo never served its file")
+        return 1
+    }
+    let quiet = asked_tls_ms(sp, roots)
+    if quiet < 0 {
+        print("refusal_wait_tls: FAILED — [tls-ready] the file was not served over TLS")
+        os_kill(child) else |_| {}
+        let _w = os_wait(child) else |_| { -1 }
+        return 1
+    }
+    let chunk = "POST /r.html HTTP/1.1{end}{te}ff\r\n{"x".repeat(200)}"
+    case(mut fails, "a length over the limit", hp, sp, roots, over, "413", false, 0)
+    case(mut fails, "a length over the limit", hp, sp, roots, over, "413", true, quiet)
+    case(mut fails, "a chunked body over the limit", hp, sp, roots, chunk, "413", false, 0)
+    case(mut fails, "a chunked body over the limit", hp, sp, roots, chunk, "413", true, quiet)
+
+    // how a refused connection ends: quiet, and a record at a time
+    var steady = false
+    while true {
+        var c = opened(sp, roots) else |_| {
+            note(mut fails, "tls-ready", "a connection was not opened")
+            break
+        }
+        tlsc.write(mut c, over.bytes()) else |_| {}
+        let t = time_unix_ms()
+        var ended = false
+        if steady {
+            while !ended && time_unix_ms() - t < 3000 {
+                tlsc.write(mut c, "x".bytes()) else |_| {
+                    ended = true
+                }
+                time_sleep_ms(40)
+            }
+        } else {
+            ended = drained(mut c, 3000).1
+        }
+        let took = time_unix_ms() - t
+        net_close(c.fd) else |_| {}
+        let how = if steady { "a record every 40 ms" } else { "quiet" }
+        let most = if steady { 1300 } else { 700 }
+        print("refusal_wait_tls: measured {how}: closed {ended} after {took} ms")
+        if !ended || took < 150 || took > most {
+            note(
+                mut fails,
+                "tls-close",
+                "{how}: closed {ended} after {took} ms (wanted 150 to {most})",
+            )
+        }
+        if steady {
+            break
+        }
+        steady = true
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+
+    // over the budget: 3,500 bytes a request, so that a head and the
+    // start of a body cross it within one read of 4,096
+    let bp = a_port()
+    let bs = a_port()
+    let tight = start(d, bp, bs, "memory_budget 3500;")
+    if tight < 0 {
+        note(mut fails, "tls-ready", "lobo with a budget never served its file")
+    } else {
+        let big = "GET /r.html HTTP/1.1{end}X-Pad: {"p".repeat(3300)}\r\n{te}fff\r\n{"x".repeat(600)}"
+        case(mut fails, "a chunked body over the budget", bp, bs, roots, big, "503", false, 0)
+        case(mut fails, "a chunked body over the budget", bp, bs, roots, big, "503", true, quiet)
+        os_kill(tight) else |_| {}
+        let _t = os_wait(tight) else |_| { -1 }
+    }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("refusal_wait_tls: no other client waits for a body refused over TLS")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("refusal_wait_tls: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
