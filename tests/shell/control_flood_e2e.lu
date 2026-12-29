@@ -21,16 +21,25 @@
 
 use shell
 
-fn free_port() -> int ! {io} {
-    let l = net_listen("127.0.0.1:0") else |_| {
+/// Two loopback ports nothing holds, never the same one: the first
+/// listener is still open while the second is asked for. (A port that is
+/// given back before the second is asked for can be handed out again.)
+fn two_ports() -> (int, int) ! {io} {
+    let a = net_listen("127.0.0.1:0") else |_| {
         return io
     }
-    let p = net_port(l) else |_| {
-        net_close(l) else |_| {}
+    let b = net_listen("127.0.0.1:0") else |_| {
+        net_close(a) else |_| {}
         return io
     }
-    net_close(l) else |_| {}
-    p
+    let p = net_port(a) else |_| { 0 }
+    let q = net_port(b) else |_| { 0 }
+    net_close(a) else |_| {}
+    net_close(b) else |_| {}
+    if p == 0 || q == 0 {
+        return io
+    }
+    (p, q)
 }
 
 /// End the server by its own handle, print the named failure, then
@@ -114,9 +123,9 @@ fn main() -> !int {
     let tok = "flood-token-7f3a"
     fs_write_text("{d}/ctl.token", "{tok}\n")?
 
-    let hp = free_port()?
-    let cp = free_port()?
-    assert(hp != cp, "control_flood: the two probed ports are distinct ({hp})")
+    let ports = two_ports()?
+    let hp = ports.0
+    let cp = ports.1
     let ep = "127.0.0.1:{cp}"
     let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp} token {d}/ctl.token;\nhttp {{\n  types {{ text/html html; }}\n  server {{ listen 127.0.0.1:{hp}; root {d}/w; }}\n}}\n"
     fs_write_text("{d}/lobo.conf", conf)?
