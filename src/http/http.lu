@@ -1096,11 +1096,24 @@ fn hex_val(b: int) -> int {
     -1
 }
 
+/// Whether byte `c` may stand in a chunk extension or a trailer line:
+/// any but CR and LF. Such a line ends in CRLF and in nothing else
+/// (RFC 9112 §2.2, §7.1), and no extension or field value holds either
+/// (RFC 9110 §5.5). A lone LF passed over here is a line's end
+/// to a recipient that reads one there, and the two would not agree where
+/// the body ends. Every reader of a chunked body asks it: `chunked_end`,
+/// `decode_chunked` and `serve.discard_scan`, each after it has taken the
+/// CR of the line's own CRLF. Total.
+pub fn frame_line_byte(c: int) -> bool {
+    c != 10 && c != 13
+}
+
 /// Parse a chunk-size line's hex digits, BOUNDED at `max_digits`
 /// BEFORE the arithmetic (the CVE-2013-2028 design: the digit bound
 /// is the defence, the checked multiply the backstop). A chunk
 /// extension (`;name=value`) is parsed-and-ignored. Row: `malformed`
-/// — no hex digits, a non-hex/non-`;` byte, OR more than `max_digits`
+/// — no hex digits, a non-hex/non-`;` byte, a byte no extension holds
+/// (`frame_line_byte`), OR more than `max_digits`
 /// hex digits (a bad chunk size is a framing error → 400, refused
 /// before it can reach the arithmetic; the corpus asserts the 400,
 /// not a trap). RFC 9112 §7.1.1.
@@ -1112,6 +1125,9 @@ fn parse_chunk_size(line: str, max_digits: int) -> int ! {malformed} {
         let b = b_raw as int
         if done {
             // inside a chunk extension after `;` — ignore the rest
+            if !frame_line_byte(b) {
+                return malformed
+            }
             continue
         }
         if b == 59 {
@@ -1171,6 +1187,9 @@ pub fn chunked_end(b: List[byte], max_digits: int) -> int {
                 lf = i + 1
             } else if ext {
                 // inside an extension: its bytes are passed over
+                if !frame_line_byte(c) {
+                    return -2
+                }
             } else if c == 59 && digits > 0 {
                 ext = true
             } else {
@@ -1204,6 +1223,9 @@ pub fn chunked_end(b: List[byte], max_digits: int) -> int {
                     return i + 2
                 }
                 while i < n && b[i] as int != 13 {
+                    if !frame_line_byte(b[i] as int) {
+                        return -2
+                    }
                     i = i + 1
                 }
                 if i + 1 >= n {
