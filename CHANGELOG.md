@@ -37,6 +37,9 @@ any other.
 connection closes. RFC 9112 section 6.1 has a recipient treat such framing
 as faulty; nginx answers the same.
 
+**A field value that holds a NUL is refused with 400**, on every path, as
+one that holds a CR is (RFC 9110 section 5.5); nginx answers the same.
+
 **The largest limits serve.** lobo serves under any `client_max_body_size`
 and `memory_budget` that `lobo -t` accepts, up to the largest.
 
