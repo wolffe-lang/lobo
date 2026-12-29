@@ -29,6 +29,13 @@ body can also stand inside a chunk. lobo asks its frame reader, not the last
 bytes received, and a body that goes on is read beside the serving loop like
 any other.
 
+**The rest of a refused body is dropped beside the serving loop.** After a
+413 or a budget 503 lobo reads on for a moment, so that the client can read
+its answer: until 200 ms pass without a byte, 800 ms in all, or 16 KiB. That
+is now done like any other discard, and at most half of a worker's
+connections do it at once. An unfinished body sent to the metrics endpoint
+inside a proxied location is discarded the same way as elsewhere.
+
 **A transfer coding's name is ASCII.** A `Transfer-Encoding` that equals
 `chunked` only after Unicode case folding is another coding, and is answered
 501 (RFC 9110 section 5.6.2).
