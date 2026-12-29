@@ -29,13 +29,20 @@ lobo -s stop -c conf/lobo.conf
 `lobo -v` prints the version and the compiler that built it:
 
 ```
-lobo version: lobo/0.1.7 (built with wolf 0.2.47, pin 14ed91f)
+lobo version: lobo/0.1.8 (built with wolf 0.2.47, pin 14ed91f)
 ```
 
-> **Version 0.1.7.** Static serving, reverse proxy, TLS, ACME, prefork
+> **Version 0.1.8.** Static serving, reverse proxy, TLS, ACME, prefork
 > workers, reload with connection draining, structured logs and a
 > control socket all work and are tested. It has not carried anyone's
 > production traffic. Please file what breaks.
+>
+> **Upgrade from 0.1.7: some malformed requests that it served are
+> refused, and `lobo -t` refuses a number that does not fit in 64
+> bits.** Refused are a carriage return or a NUL inside a header value, a
+> lone line feed or carriage return in the lines of a chunked body, and a
+> `Transfer-Encoding` on HTTP/1.0.
+> [`CHANGELOG.md`](CHANGELOG.md) has the upgrade steps.
 >
 > **Upgrade from 0.1.6: a later server block's body and header limits
 > now apply.** A request is held to the `client_max_body_size` and
