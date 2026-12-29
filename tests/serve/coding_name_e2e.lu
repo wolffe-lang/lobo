@@ -1,0 +1,194 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! A TRANSFER CODING'S NAME IS ASCII. A coding's name is a token (RFC 9110
+//! §5.6.2, §10.1.4), so a `Transfer-Encoding` that equals `chunked` only
+//! when folded as Unicode (a Kelvin sign for the k) is another coding. The
+//! real binary is asked, over a file and a proxied path, with a valid
+//! second request behind:
+//!   * such a coding is answered 501 (`coding-status`);
+//!   * the connection closes, the second request is not answered and the
+//!     upstream is not contacted (`coding-after`);
+//!   * `Chunked`, and tabs around the coding, are served, and so is the
+//!     second request (`coding-control`).
+//! Each failure prints a `coding_name: FAILED — [row]` line as it happens;
+//! the last line names the last of them. Loopback only, OS-chosen ports;
+//! the scratch tree is cleared at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("coding_name: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Everything answered to `parts`, sent 150 ms apart, and whether the
+/// connection closed within 2 s. Total.
+fn ask(port: int, parts: List[str]) -> (str, bool) {
+    let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+    if c < 0 {
+        return ("(refused)", true)
+    }
+    var k: int = 0
+    for p in parts {
+        if k > 0 {
+            time_sleep_ms(150)
+        }
+        net_write(c, p) else |_| {}
+        k = k + 1
+    }
+    net_deadline(c, 2000) else |_| {}
+    var got = ""
+    var closed = false
+    var more = true
+    while more {
+        let piece = net_read(c, 4096) else |e| match e {
+            closed => {
+                closed = true
+                ""
+            },
+            timeout => { "" },
+            utf8 => { "" },
+            io => {
+                closed = true
+                ""
+            },
+        }
+        if piece.is_empty() {
+            more = false
+        } else {
+            got = "{got}{piece}"
+        }
+    }
+    net_close(c) else |_| {}
+    (got, closed)
+}
+
+/// The first line of `s`. Total.
+fn first_line(s: str) -> str {
+    let nl = s.find("\r\n") else -1
+    if nl < 0 { s } else { s[0..nl] }
+}
+
+/// Whether a GET on a fresh connection is answered 200. Total.
+fn serves(port: int) -> bool {
+    let r = ask(port, ["GET /r.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"])
+    r.0.starts_with("HTTP/1.1 200 ")
+}
+
+/// Start lobo and wait until it serves: its handle, or -1. Total.
+fn start(d: str, hp: int, cp: int, upp: int) -> int {
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        if serves(hp) {
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    -1
+}
+
+/// Whether a connection came to `up` within `ms`; it is closed unread.
+/// Total.
+fn asked(up: int, ms: int) -> bool {
+    net_deadline(up, ms) else |_| {}
+    let uc = net_accept(up) else |_| {
+        return false
+    }
+    net_close(uc) else |_| {}
+    true
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/coding_name_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    fs_write_text("{d}/w/n.html", "NEXT\n") else |_| {}
+    let hp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    let up = net_listen("127.0.0.1:0") else |_| { -1 }
+    let upp = net_port(up) else |_| { 0 }
+    let child = start(d, hp, cp, upp)
+    if child < 0 {
+        print("coding_name: FAILED — [coding-ready] lobo never served its file")
+        return 1
+    }
+    let ch = "5\r\nhello\r\n0\r\n\r\n"
+    let next = "GET /n.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+    // the row, the status, what follows the target
+    let bad = [
+        (
+            "coding-status",
+            "501",
+            " HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chun\u{212a}ed\r\n\r\n{ch}",
+        ),
+    ]
+    for path in ["/r.html", "/p/x"] {
+        for b in bad {
+            let r = ask(hp, ["GET {path}{b.2}{next}"])
+            let line = first_line(r.0)
+            let what = "GET {path}{b.2}"
+            if !line.starts_with("HTTP/1.1 {b.1} ") {
+                note(mut fails, b.0, "{what}: `{line}` (wanted {b.1})")
+            }
+            if !r.1 || r.0.contains("NEXT\n") {
+                note(
+                    mut fails,
+                    "coding-after",
+                    "{what}: closed {r.1}, the second request answered {r.0.contains("NEXT\n")}",
+                )
+            }
+            if path == "/p/x" && asked(up, 100) {
+                note(mut fails, "coding-after", "{what}: the upstream was contacted")
+            }
+        }
+    }
+    for g in [
+        " HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: Chunked\r\n\r\n{ch}",
+        " HTTP/1.1\r\nHost: x\r\nTransfer-Encoding:\tchunked\t\r\n\r\n{ch}",
+    ] {
+        let r = ask(hp, ["GET /r.html{g}{next}"])
+        if !r.0.starts_with("HTTP/1.1 200 ") || !r.0.contains("NEXT\n") {
+            note(mut fails, "coding-control", "GET /r.html{g}: `{r.0}`")
+        }
+    }
+    if !serves(hp) {
+        note(mut fails, "coding-ready", "lobo no longer serves its file")
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("coding_name: refused on a file and a proxied path, nothing after it answered")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("coding_name: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}

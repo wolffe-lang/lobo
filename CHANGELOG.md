@@ -29,6 +29,10 @@ body can also stand inside a chunk. lobo asks its frame reader, not the last
 bytes received, and a body that goes on is read beside the serving loop like
 any other.
 
+**A transfer coding's name is ASCII.** A `Transfer-Encoding` that equals
+`chunked` only after Unicode case folding is another coding, and is answered
+501 (RFC 9110 section 5.6.2).
+
 **The largest limits serve.** lobo serves under any `client_max_body_size`
 and `memory_budget` that `lobo -t` accepts, up to the largest.
 
