@@ -24,6 +24,11 @@ frame (RFC 9112 sections 2.2 and 7.1). The connection closes, a proxied
 path's upstream is not asked, and nothing after the body is read as a
 request. Extensions with quoted strings, and trailers, are read as before.
 
+**A chunked body has ended when its frame says so.** The bytes that end a
+body can also stand inside a chunk. lobo asks its frame reader, not the last
+bytes received, and a body that goes on is read beside the serving loop like
+any other.
+
 **The largest limits serve.** lobo serves under any `client_max_body_size`
 and `memory_budget` that `lobo -t` accepts, up to the largest.
 
