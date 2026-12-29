@@ -18,6 +18,12 @@ value or replace the byte. This applies to every field, on every
 path. nginx serves such a request, so `docs/PARITY.md` lists the
 difference.
 
+**A line of a chunked body ends in CRLF only.** A lone LF or CR in a chunk
+extension or a trailer line, or in place of the final CRLF, is a malformed
+frame (RFC 9112 sections 2.2 and 7.1). The connection closes, a proxied
+path's upstream is not asked, and nothing after the body is read as a
+request. Extensions with quoted strings, and trailers, are read as before.
+
 **The largest limits serve.** lobo serves under any `client_max_body_size`
 and `memory_budget` that `lobo -t` accepts, up to the largest.
 
