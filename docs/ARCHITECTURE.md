@@ -156,6 +156,14 @@ as nginx ends it. An answer that closes the connection waits for the
 body's end before it closes, so the close does not reset the connection
 under the answer. Once the body is over, the bytes after it are the
 next request. The access line is written when the request is answered.
+A body that its request is refused for, a 413 over
+`client_max_body_size` or a 503 over `memory_budget`, may still be on its
+way when the answer is written. The row then lingers
+(`serve.linger_state`): what comes is read and dropped beside the loop, and
+the connection closes after 200 ms without a byte, 800 ms in all or 16 KiB,
+whichever is first. At most half of a worker's connections linger at once;
+past that a refused one closes at once. `tests/serve/refusal_wait_e2e.lu`
+times other clients while such connections are open.
 `tests/serve/body_discard_e2e.lu` runs these flows against the pinned
 nginx and lobo, and `tools/lobo-membudget`'s `flat, discarded bodies`
 row holds the memory flat across 64 bodies arriving at once.
