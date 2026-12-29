@@ -1,0 +1,229 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! A LINE OF A CHUNKED BODY ENDS IN CRLF AND IN NOTHING ELSE. A lone LF
+//! or CR in a chunk extension, in a trailer line or for the final CRLF
+//! is a malformed frame (RFC 9112 §2.2, §7.1): the end of such a body is
+//! not known, so nothing after it is read as a request. The real binary
+//! is asked, with GET and POST, over a file and a proxied path, the
+//! request, its body and a second valid request sent in one write and in
+//! several:
+//!   * a proxied path answers 400 (`ends-status`); a file answers 400,
+//!     or as it answers any request whose body it does not use, before
+//!     that body is read (GET 200, POST 405);
+//!   * the connection closes (`ends-closed`);
+//!   * the second request is not answered (`ends-second`), also when it
+//!     stands inside the bytes that are taken for a chunk's data by a
+//!     reader that ends a line at an LF;
+//!   * the upstream is not contacted (`ends-upstream`);
+//!   * the same request with an extension or a trailer that the grammar
+//!     allows is answered, and so is the second (`ends-control`).
+//! Each failure prints a `line_ends: FAILED — [row]` line as it happens;
+//! the last line names the last of them. Loopback only, OS-chosen ports;
+//! the scratch tree is cleared at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("line_ends: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Everything answered to `parts`, sent 150 ms apart, and whether the
+/// connection closed within 2 s. Total.
+fn ask(port: int, parts: List[str]) -> (str, bool) {
+    let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+    if c < 0 {
+        return ("(refused)", true)
+    }
+    var k: int = 0
+    for p in parts {
+        if k > 0 {
+            time_sleep_ms(150)
+        }
+        net_write(c, p) else |_| {}
+        k = k + 1
+    }
+    net_deadline(c, 2000) else |_| {}
+    var got = ""
+    var closed = false
+    var more = true
+    while more {
+        let piece = net_read(c, 4096) else |e| match e {
+            closed => {
+                closed = true
+                ""
+            },
+            timeout => { "" },
+            utf8 => { "" },
+            io => {
+                closed = true
+                ""
+            },
+        }
+        if piece.is_empty() {
+            more = false
+        } else {
+            got = "{got}{piece}"
+        }
+    }
+    net_close(c) else |_| {}
+    (got, closed)
+}
+
+/// The first line of `s`. Total.
+fn first_line(s: str) -> str {
+    let nl = s.find("\r\n") else -1
+    if nl < 0 { s } else { s[0..nl] }
+}
+
+/// Whether a GET on a fresh connection is answered 200. Total.
+fn serves(port: int) -> bool {
+    let r = ask(port, ["GET /r.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"])
+    r.0.starts_with("HTTP/1.1 200 ")
+}
+
+/// Start lobo and wait until it serves: its handle, or -1. Total.
+fn start(d: str, hp: int, cp: int, upp: int) -> int {
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        if serves(hp) {
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    -1
+}
+
+/// Whether a connection came to `up` within `ms`; it is closed unread.
+/// Total.
+fn asked(up: int, ms: int) -> bool {
+    net_deadline(up, ms) else |_| {}
+    let uc = net_accept(up) else |_| {
+        return false
+    }
+    net_close(uc) else |_| {}
+    true
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/line_ends_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    fs_write_text("{d}/w/n.html", "NEXT\n") else |_| {}
+    let hp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    let up = net_listen("127.0.0.1:0") else |_| { -1 }
+    let upp = net_port(up) else |_| { 0 }
+    let child = start(d, hp, cp, upp)
+    if child < 0 {
+        print("line_ends: FAILED — [ends-ready] lobo never served its file")
+        return 1
+    }
+    let te = "HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
+    let next = "GET /n.html HTTP/1.1\r\nHost: x\r\n\r\n"
+    let bad = [
+        ("LF in an extension", "5;a\nb\r\nhello\r\n0\r\n\r\n"),
+        ("LF in a quoted string", "5;a=\"\n\"\r\nhello\r\n0\r\n\r\n"),
+        ("LF in the last chunk's extension", "5\r\nhello\r\n0;a\nb\r\n\r\n"),
+        ("LF ends a trailer line", "5\r\nhello\r\n0\r\nX: 1\n\r\n"),
+        ("LF in a trailer line", "5\r\nhello\r\n0\r\nX: 1\nY: 2\r\n\r\n"),
+        ("LF for the final CRLF", "5\r\nhello\r\n0\r\n\n"),
+        ("LF for the CRLF after a trailer", "5\r\nhello\r\n0\r\nX: 1\r\n\n"),
+        ("CR in an extension", "5;a\rb\r\nhello\r\n0\r\n\r\n"),
+        ("CR in a trailer line", "5\r\nhello\r\n0\r\nX: 1\r2\r\n\r\n"),
+        ("CR for the final CRLF", "5\r\nhello\r\n0\r\n\rX"),
+        ("a request inside, after an LF", "2;\nxx\r\n26\r\n0\r\n\r\n{next}\r\n0\r\n\r\n"),
+    ]
+    let good = [
+        "5;a=\"b;c\";d=\"\\\"\"\r\nhello\r\n0\r\n\r\n",
+        "5;a=\"b\tc\"\r\nhello\r\n0;last\r\n\r\n",
+        "5\r\nhello\r\n0\r\nX: 1\r\nY: a\tb\r\n\r\n",
+    ]
+    for path in ["/r.html", "/p/x"] {
+        for m in ["GET", "POST"] {
+            for b in bad {
+                let head = "{m} {path} {te}"
+                let half = b.1.len / 2
+                let shapes = [
+                    ("one write", ["{head}{b.1}{next}"]),
+                    ("several", [head, b.1[0..half], b.1[half..b.1.len], next]),
+                ]
+                for s in shapes {
+                    let r = ask(hp, s.1)
+                    let what = "{m} {path}, {b.0}, {s.0}"
+                    let line = first_line(r.0)
+                    let own = path == "/r.html" &&
+                        line.starts_with(if m == "GET" { "HTTP/1.1 200 " } else { "HTTP/1.1 405 " })
+                    if !line.starts_with("HTTP/1.1 400 ") && !own {
+                        note(mut fails, "ends-status", "{what}: `{line}`")
+                    }
+                    if !r.1 {
+                        note(
+                            mut fails,
+                            "ends-closed",
+                            "{what}: `{line}`, and the connection stayed open",
+                        )
+                    }
+                    if r.0.contains("NEXT\n") {
+                        note(mut fails, "ends-second", "{what}: the second request was answered")
+                    }
+                    if path == "/p/x" && asked(up, 100) {
+                        note(mut fails, "ends-upstream", "{what}: the upstream was contacted")
+                    }
+                }
+            }
+        }
+    }
+    for g in good {
+        for m in ["GET", "POST"] {
+            let r = ask(
+                hp,
+                ["{m} /r.html {te}{g}GET /n.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"],
+            )
+            if !r.0.starts_with(if m == "GET" { "HTTP/1.1 200 " } else { "HTTP/1.1 405 " }) ||
+                !r.0.contains("NEXT\n") {
+                note(mut fails, "ends-control", "{m} with `{g}`: `{r.0}`")
+            }
+        }
+    }
+    if !serves(hp) {
+        note(mut fails, "ends-ready", "lobo no longer serves its file")
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("line_ends: refused on a file and a proxied path, nothing after it answered")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("line_ends: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
