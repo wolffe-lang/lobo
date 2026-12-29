@@ -3090,10 +3090,43 @@ fn join_fs(dir: str, name: str) -> str {
 // pure helpers above.
 // ------------------------------------------------------------------
 
+/// The state of a row whose request was refused for its body's size
+/// (413, or 503 over the budget) while the body may still be coming. The
+/// answer is written and the connection is to close, but a close with
+/// bytes unread would reset it under the answer, so the loop first reads
+/// and drops what comes, beside its other rows (`linger_step`), keeping
+/// none of it. As `discard_scan`'s states, negative: closes when over.
+/// The three bounds below are `half_close_drain`'s, which waited for the
+/// same bytes with nobody else served: four reads of 4096 bytes, each
+/// waiting at most 200 ms. Total.
+pub fn linger_state() -> int {
+    -2
+}
+
+/// How many bytes such a row drops before it closes: what a client has
+/// commonly on the way when the refusal reaches it. A sender that never
+/// stops is cut off here. Total.
+fn linger_bytes() -> int {
+    16384
+}
+
+/// How long such a row may go without a byte, in ms: a client that has
+/// nothing more to send, or has read its answer, is closed. Total.
+pub fn linger_quiet_ms() -> int {
+    200
+}
+
+/// How long such a row lives in all, in ms, whatever comes: a client that
+/// sends a byte now and then is closed too. Total.
+pub fn linger_total_ms() -> int {
+    800
+}
+
 /// Briefly read-and-discard from `conn` before a close, so a client
 /// still sending a large body does not RST the connection and eat the
 /// final response (the half-close drain — `003f3cc` §3). Bounded: a few
-/// short reads, then return. Swallows everything.
+/// short reads, then return. Swallows everything. The blocking driver's
+/// alone: the serving loop never waits here (`linger_state`).
 fn half_close_drain(mut cn: conn.Conn) {
     conn.conn_deadline(cn, 200) else |_| {
         return
@@ -4018,9 +4051,8 @@ pub fn serve_request_cn(
     // (`body_short` answers false for them). lobo#142: on the serving
     // loop a proxied route's body is not waited for here either: it is
     // OWED to the exchange, which reads it beside the loop before it
-    // connects (`proxy.owe`), under the same limits. Any other caller,
-    // and a proxied path that is also the admin endpoint's, reads it
-    // here, as before.
+    // connects (`proxy.owe`), under the same limits. Any other caller
+    // reads it here, as before.
     var whole = true
     var owed = false
     let short = body_short(req.body_mode, req.content_length, rest0, limits, chg.used)
@@ -4030,7 +4062,9 @@ pub fn serve_request_cn(
         whole = false
         owed = true
         rest = ""
-    } else if short && (tls_on || !route_proxied(c, srv, req.path)) {
+    } else if short && (tls_on || opts.stream_w >= 0 || !route_proxied(c, srv, req.path)) {
+        // on the serving loop every other unfinished body is discarded,
+        // the admin endpoint's inside a proxied location among them
         whole = false
         rest = ""
         if req.body_mode == "length" {
@@ -4059,7 +4093,8 @@ pub fn serve_request_cn(
             acc.status = 413
             acc.body_bytes = err_len(413, false, opts.token)
             send_err(mut cn, 413, false, opts.token)
-            half_close_drain(mut cn)
+            chg.disc_st = 0 - linger_state()
+            chg.disc_n = linger_bytes()
             return req_out(true, "", take acc, chg)
         }
         // the `206f5ab` `body` site: refused PRE-ADMISSION — the declared
@@ -4070,7 +4105,8 @@ pub fn serve_request_cn(
             acc.status = 503
             acc.body_bytes = err_len(503, false, opts.token)
             send_err(mut cn, 503, false, opts.token)
-            half_close_drain(mut cn)
+            chg.disc_st = 0 - linger_state()
+            chg.disc_n = linger_bytes()
             return req_out(true, "", take acc, chg)
         }
         let taken = take_length(mut cn, rest, req.content_length) else |e| match e {
@@ -4110,7 +4146,8 @@ pub fn serve_request_cn(
                 acc.status = 413
                 acc.body_bytes = err_len(413, false, opts.token)
                 send_err(mut cn, 413, false, opts.token)
-                half_close_drain(mut cn)
+                chg.disc_st = 0 - linger_state()
+                chg.disc_n = linger_bytes()
                 return req_out(true, "", take acc, chg)
             },
             over => {
@@ -4121,7 +4158,8 @@ pub fn serve_request_cn(
                 acc.status = 503
                 acc.body_bytes = err_len(503, false, opts.token)
                 send_err(mut cn, 503, false, opts.token)
-                half_close_drain(mut cn)
+                chg.disc_st = 0 - linger_state()
+                chg.disc_n = linger_bytes()
                 return req_out(true, "", take acc, chg)
             },
             io => {
@@ -5068,6 +5106,34 @@ pub fn tls_step_pack(take t: TlsRowOut) -> StepOut {
     }
 }
 
+/// One step of a row that lingers after a refusal (`linger_state`): one
+/// read of what has come, dropped. `left` is how many bytes it may still
+/// drop; at none, at the peer's close and at a read error the row closes.
+/// Its two clocks are the loop's (`linger_quiet_ms`, `linger_total_ms`),
+/// the second in `until`, carried. Total.
+fn linger_step(mut cn: conn.Conn, left: int, until: int, served: int, poll_ms: int) -> ConnStep {
+    conn.conn_deadline(cn, poll_ms) else |_| {
+        return step_out(false, true, "", served, false, take obs.access_new())
+    }
+    var waited = false
+    let b = conn.conn_step_read(mut cn, 4096) else |e| match e {
+        timeout => {
+            waited = true
+            List[byte]()
+        },
+        closed => { return step_out(true, true, "", served, false, take obs.access_new()) },
+        io => { return step_out(true, true, "", served, false, take obs.access_new()) },
+    }
+    if b.len >= left {
+        return step_out(true, true, "", served, false, take obs.access_new())
+    }
+    var w = step_out(!waited, false, "", served, false, take obs.access_new())
+    w.disc_st = linger_state()
+    w.disc_n = left - b.len
+    w.disc_t = until
+    w
+}
+
 /// One step of a row discarding the body of a request it has answered:
 /// up to 16 reads of what has arrived, the first under
 /// `poll_ms` and the rest under 1 ms, each piece run through
@@ -5087,6 +5153,9 @@ fn discard_step(
     served: int,
     poll_ms: int,
 ) -> ConnStep {
+    if dst == linger_state() {
+        return linger_step(mut cn, dn, dt, served, poll_ms)
+    }
     let close_after = dst < 0
     var st = if close_after { 0 - dst } else { dst }
     var n = dn

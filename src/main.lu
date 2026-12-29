@@ -2586,7 +2586,19 @@ fn serve_main(
                     var wi: int = 0
                     var parked = false
                     var owed = false
+                    // rows that linger after a refusal: how many, and when the
+                    // first of them is due to close
+                    var lingering: int = 0
+                    var linger_due: int = -1
                     while wi < crows {
+                        if cdst[wi] == serve.linger_state() {
+                            lingering = lingering + 1
+                            let quiet = cidle[wi] + serve.linger_quiet_ms()
+                            let due = if quiet < cdt[wi] { quiet } else { cdt[wi] }
+                            if linger_due < 0 || due < linger_due {
+                                linger_due = due
+                            }
+                        }
                         if cwait[wi] >= 0 {
                             parked = true
                         } else if cstream[wi] == 0 {
@@ -2604,6 +2616,10 @@ fn serve_main(
                     var wms = wait_budget(parked)
                     if owed {
                         wms = 0
+                    }
+                    // The wait ends when a lingering row is due to close
+                    if linger_due >= 0 && linger_due - now < wms {
+                        wms = if linger_due > now { linger_due - now } else { 0 }
                     }
                     // The wait ends when a sat-out endpoint is due back
                     if now < acc_off && acc_off - now < wms {
@@ -4000,6 +4016,9 @@ fn serve_main(
                                 if !hs_row && now - idle0 >= row_idle_ms(dst0, opts) {
                                     close_it = true
                                 }
+                                if dst0 == serve.linger_state() && now >= dt0 {
+                                    close_it = true
+                                }
                             } else {
                                 // lobo#71 (lobo#66): THE STEP'S REGION. Everything the
                                 // step allocates — the bytes it reads, the parsed
@@ -4243,6 +4262,22 @@ fn serve_main(
                                 n_dn = st.disc_n
                                 n_dt = st.disc_t
                                 n_dcap = st.disc_cap
+                                if n_dst == serve.linger_state() {
+                                    // its clocks start at the refusal, on the
+                                    // clock read after the wait
+                                    n_idle = tw
+                                    if dst0 != n_dst {
+                                        n_dt = tw + serve.linger_total_ms()
+                                        // past its share of the connections a
+                                        // refused one closes at once
+                                        if lingering >= linger_room(croom) {
+                                            close_it = true
+                                        }
+                                        lingering = lingering + 1
+                                    } else if tw >= n_dt {
+                                        close_it = true
+                                    }
+                                }
                                 // Serve asked to WAIT on a name — park the row
                                 // and make sure a query is in flight (start is a
                                 // no-op while one is, or while the cache is fresh).
@@ -6023,11 +6058,24 @@ fn has_idle(
     false
 }
 
+/// How many of a worker's `room` connections may linger after a refusal
+/// (`serve.linger_state`) at once: half. Each holds a connection and three
+/// ints for up to `serve.linger_total_ms`, and is not closed to make room;
+/// so refusals, however many come, leave the other half to clients that
+/// are being served. Past it a refused connection closes with its answer
+/// written and unread bytes dropped. Pure and total.
+fn linger_room(room: int) -> int {
+    room / 2
+}
+
 /// How long a row may go without a byte before it is closed: a row
 /// discarding a body waits `read_timeout` between reads, the body read's
-/// own budget; every other row the keep-alive timeout. Pure
-/// and total.
+/// own budget; one that lingers after a refusal, `linger_quiet_ms`; every
+/// other row the keep-alive timeout. Pure and total.
 fn row_idle_ms(dst: int, opts: serve.ServerOpts) -> int {
+    if dst == serve.linger_state() {
+        return serve.linger_quiet_ms()
+    }
     if dst != 0 {
         return opts.read_timeout_ms
     }
