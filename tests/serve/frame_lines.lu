@@ -1,0 +1,148 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked lupin
+//! stage-src: serve budget conn tls proxy http config obs metrics resolver
+//!
+//! WHERE A CHUNKED BODY'S LINES END, PURE. A chunk-size line, a trailer
+//! line and the final empty line end in CRLF (RFC 9112 §7.1), and no
+//! chunk extension or field value may hold a CR or an LF. The
+//! three readers of a chunked body are asked the same bodies:
+//! `http.chunked_end` (the whole read's end), `http.decode_chunked` (its
+//! content) and `serve.discard_scan` (an unused body, whole and one byte
+//! at a time):
+//!   * a lone LF or a lone CR in an extension, in a trailer line,
+//!     or an LF or CR for the final CRLF is malformed (`frame-refused`);
+//!   * extensions and trailers the grammar allows, quoted strings with
+//!     `;`, `\"` and a tab among them, end where they did
+//!     (`frame-allowed`).
+//! `decode_chunked` stops at the last chunk, so it is not asked about
+//! what follows one. Each failing case prints a `frame_lines: FAILED —
+//! [row]` line, and the last line names the last of them.
+
+use http
+use serve
+
+fn bytes_of(s: str) -> List[byte] {
+    var out = List[byte]()
+    for b in s.bytes() {
+        (mut out).push(b)
+    }
+    out
+}
+
+fn one(s: str, i: int) -> List[byte] {
+    var out = List[byte]()
+    (mut out).push(s.bytes()[i])
+    out
+}
+
+/// Where the discard ends `s` fed one byte at a time, -1 while it goes
+/// on, -2 when it is malformed. Total.
+fn stepped(s: str) -> int {
+    var st = serve.discard_chunked()
+    var n = 0
+    var t = 0
+    var i: int = 0
+    while i < s.len {
+        let d = serve.discard_scan(st, n, t, one(s, i), 0, 100000)
+        if d.bad {
+            return -2
+        }
+        if d.end >= 0 {
+            return i + d.end
+        }
+        st = d.st
+        n = d.n
+        t = d.t
+        i = i + 1
+    }
+    -1
+}
+
+/// The same, fed whole. Total.
+fn scanned(s: str) -> int {
+    let d = serve.discard_scan(serve.discard_chunked(), 0, 0, bytes_of(s), 0, 100000)
+    if d.bad { -2 } else { d.end }
+}
+
+/// What a body decodes to, `(malformed)` when it does not. Total.
+fn decoded(s: str) -> str {
+    http.decode_chunked(s, http.default_limits()) else |_| { "(malformed)" }
+}
+
+fn main() -> int {
+    let end = "\r\nhello\r\n0\r\n\r\n"
+    let next = "GET /n HTTP/1.1\r\nHost: x\r\n\r\n"
+    // the malformed: the body, and whether the fault is before the last
+    // chunk's line ends (where `decode_chunked` reads too)
+    let refused = [
+        ("5;a\nb{end}", true),
+        ("5;\n{end}", true),
+        ("5;a\n{end}", true),
+        ("5;a=\"\n\"{end}", true),
+        ("5;a\nhello\r\n0\r\n\r\n", true),
+        ("5;a\rb{end}", true),
+        ("5;a\r{end}", true),
+        ("5\nhello\r\n0\r\n\r\n", true),
+        ("5\r\nhello\n0\r\n\r\n", true),
+        ("5\r\nhello\r\n0;a\nb\r\n\r\n", true),
+        ("5\r\nhello\r\n0;a\n\r\n", true),
+        ("5\r\nhello\r\n0\n\r\n", true),
+        ("5\r\nhello\r\n0\r\nX: 1\n\r\n", false),
+        ("5\r\nhello\r\n0\r\nX: 1\nY: 2\r\n\r\n", false),
+        ("5\r\nhello\r\n0\r\n\nX: 1\r\n\r\n", false),
+        ("5\r\nhello\r\n0\r\nX: 1\n\n", false),
+        ("5\r\nhello\r\n0\r\nX: 1\r\n\n", false),
+        ("5\r\nhello\r\n0\r\nX: 1\r2\r\n\r\n", false),
+        ("5\r\nhello\r\n0\r\nX: 1\r\r\n\r\n", false),
+        ("5\r\nhello\r\n0\r\n\n", false),
+        ("5\r\nhello\r\n0\r\n\r\r\n", false),
+        ("2;\nxx\r\n1c\r\n0\r\n\r\n", true),
+    ]
+    let allowed = [
+        "5{end}",
+        "5;a{end}",
+        "5;a=b;c=d{end}",
+        "5; a = b{end}",
+        "5;a=\"b;c\"{end}",
+        "5;a=\"\\\"\"{end}",
+        "5;a=\"b\tc é\"{end}",
+        "5\r\nhello\r\n0;a=\"b\"\r\n\r\n",
+        "5\r\nhello\r\n0\r\nX: 1\r\n\r\n",
+        "5\r\nhello\r\n0\r\nX:\r\nY: a\tb é\r\nZ: \"q\"\r\n\r\n",
+    ]
+    var last = ""
+    var bad = 0
+    for r in refused {
+        let s = "{r.0}{next}"
+        let got = (http.chunked_end(bytes_of(s), 15), scanned(s), stepped(s))
+        let text = if r.1 { decoded(r.0) } else { "(malformed)" }
+        if got.0 != -2 || got.1 != -2 || got.2 != -2 || text != "(malformed)" {
+            let shown = r.0.replace("\r", "\\r").replace("\n", "\\n")
+            print(
+                "frame_lines: FAILED — [frame-refused] `{shown}`: chunked_end {got.0}, discard_scan {got.1}, by the byte {got.2} (wanted -2 each), decode_chunked `{text}`",
+            )
+            last = "frame-refused"
+            bad = bad + 1
+        }
+    }
+    for a in allowed {
+        let s = "{a}{next}"
+        let got = (http.chunked_end(bytes_of(s), 15), scanned(s), stepped(s))
+        let text = decoded(a)
+        if got.0 != a.len || got.1 != a.len || got.2 != a.len || text != "hello" {
+            let shown = a.replace("\r", "\\r").replace("\n", "\\n")
+            print(
+                "frame_lines: FAILED — [frame-allowed] `{shown}`: chunked_end {got.0}, discard_scan {got.1}, by the byte {got.2} (wanted {a.len} each), decode_chunked `{text}`",
+            )
+            last = "frame-allowed"
+            bad = bad + 1
+        }
+    }
+    if bad > 0 {
+        print("frame_lines: FAILED — {bad} case(s), the last [{last}]")
+        return 1
+    }
+    print("frame_lines: {refused.len} refused and {allowed.len} allowed, by all three readers")
+    0
+}
