@@ -1,0 +1,356 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! A REFUSED OR UNUSED BODY NEVER HOLDS THE OTHER CLIENTS. After a
+//! refusal for a body's size (413 for `client_max_body_size`, 503 for
+//! `memory_budget`) the client may still be sending, and a close would
+//! reset the connection under the answer; so what still comes is read
+//! and dropped for a short while, beside the serving loop. With one
+//! worker, eight such connections open and silent, and `metrics on`
+//! with its paths inside a proxied location:
+//!   * a GET on another connection is answered within 500 ms, for a
+//!     length and for a chunked body, over the limit and over the
+//!     budget, and for an unfinished body sent to `/metrics` and
+//!     `/status.json` (`refusal-other`);
+//!   * each refused client reads its whole answer (`refusal-answer`);
+//!   * a refused connection that goes quiet is closed 150 to 700 ms
+//!     after its answer; one that keeps sending a byte every 40 ms is
+//!     closed within 1,300 ms; one that sends without a pause is closed
+//!     before it has sent 4 MiB (`refusal-close`);
+//!   * a client that sends 8 KiB more before it reads still reads its
+//!     413 (`refusal-reads`);
+//!   * with room for nine connections and twelve refused at once, at most
+//!     four of them, half the room, are still open a moment later, and a
+//!     GET is answered within 500 ms (`refusal-room`);
+//!   * after `/metrics` is answered, the rest of its body is dropped and
+//!     the next request on the connection is answered (`refusal-next`).
+//! Every wait is printed as a `measured` line. Each failure prints a
+//! `refusal_wait: FAILED — [row]` line as it happens; the last line
+//! names the last of them. Loopback only, OS-chosen ports; the scratch
+//! tree is cleared at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("refusal_wait: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// A connection that has sent `s`, -1 when it could not. Total.
+fn opened(port: int, s: str) -> int {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return -1
+    }
+    net_write(c, s) else |_| {}
+    c
+}
+
+/// All of `c` until it closes, with whether it closed before a read
+/// waited `ms`. Total.
+fn drained(c: int, ms: int) -> (str, bool) {
+    net_deadline(c, ms) else |_| {}
+    var got = ""
+    loop {
+        let piece = net_read(c, 4096) else |e| match e {
+            timeout => { return (got, false) },
+            closed => { return (got, true) },
+            utf8 => { return (got, true) },
+            io => { return (got, true) },
+        }
+        if piece.is_empty() {
+            return (got, true)
+        }
+        got = "{got}{piece}"
+    }
+}
+
+/// How long a GET of the file on a fresh connection takes, in ms; -1
+/// when it is not answered 200 within 5 s. Total.
+fn asked_ms(port: int, path: str) -> int {
+    let t = time_unix_ms()
+    let c = opened(port, "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    if c < 0 {
+        return -1
+    }
+    let r = drained(c, 5000)
+    net_close(c) else |_| {}
+    if r.0.starts_with("HTTP/1.1 200 ") && r.0.ends_with("READY\n") {
+        time_unix_ms() - t
+    } else {
+        -1
+    }
+}
+
+/// Start lobo on `hp` with `wc` connections a worker and `more` in its
+/// `http` block, and wait until it serves: its handle, or -1. Port `sp`
+/// has a limit of 64 bytes. Total.
+fn start(d: str, hp: int, sp: int, cp: int, upp: int, wc: int, more: str) -> int {
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections {wc}; }}\nhttp {{\n  types {{ text/html html; }}\n  {more}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ proxy_pass http://127.0.0.1:{upp}; }}\n    location /f/ {{ alias {d}/w/; }}\n  }}\n  server {{\n    listen 127.0.0.1:{sp};\n    client_max_body_size 64;\n    location / {{ root {d}/w; }}\n  }}\n}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        if asked_ms(hp, "/f/r.html") >= 0 {
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    -1
+}
+
+/// One free port, 0 when none. Total.
+fn a_port() -> int {
+    free_port() else |_| { 0 }
+}
+
+/// Open eight of a case, time another client, then read each answer.
+/// `k`: the case, its port, what is sent, the status each is to get; the
+/// other client asks the same port for `path`, so that it queues behind
+/// them. Total.
+fn case(mut fails: List[str], path: str, k: (str, int, str, str)) {
+    var cs = List[int]()
+    var i: int = 0
+    while i < 8 {
+        (mut cs).push(opened(k.1, k.2))
+        i = i + 1
+    }
+    // all eight are the server's before the ninth asks
+    time_sleep_ms(30)
+    let ms = asked_ms(k.1, path)
+    print("refusal_wait: measured {k.0}: another client waited {ms} ms")
+    if ms < 0 || ms > 500 {
+        note(
+            mut fails,
+            "refusal-other",
+            "{k.0}: another client waited {ms} ms (bound 500; -1: 5 s or more)",
+        )
+    }
+    for c in cs {
+        let r = drained(c, 1500)
+        let cut = r.0.find("\r\n\r\n") else -1
+        if !r.0.starts_with("HTTP/1.1 {k.3} ") || cut < 0 || r.0.len <= cut + 4 {
+            note(mut fails, "refusal-answer", "{k.0}: `{first_line(r.0)}` (wanted a whole {k.3})")
+        }
+        net_close(c) else |_| {}
+    }
+}
+
+/// The first line of `s`. Total.
+fn first_line(s: str) -> str {
+    let nl = s.find("\r\n") else -1
+    if nl < 0 { s } else { s[0..nl] }
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/refusal_wait_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let end = "\r\nHost: x\r\n"
+    let te = "Transfer-Encoding: chunked\r\n\r\n"
+    // over the budget: a server of its own, with 3,500 bytes a request, so that
+    // a head and the start of a body cross it within one read of 4,096
+    let bp = a_port()
+    // nothing listens on the upstream's port: no case here asks it
+    let tight = start(d, bp, a_port(), a_port(), a_port(), 32, "memory_budget 3500;")
+    if tight < 0 {
+        print("refusal_wait: FAILED — [refusal-ready] lobo never served its file")
+        return 1
+    }
+    case(
+        mut fails,
+        "/f/r.html",
+        (
+            "a length over the budget",
+            bp,
+            "POST /f/r.html HTTP/1.1{end}Content-Length: 9000\r\n\r\nhe",
+            "503",
+        ),
+    )
+    case(
+        mut fails,
+        "/f/r.html",
+        (
+            "a chunked body over the budget",
+            bp,
+            "GET /f/r.html HTTP/1.1{end}X-Pad: {"p".repeat(3300)}\r\n{te}fff\r\n{"x".repeat(600)}",
+            "503",
+        ),
+    )
+    os_kill(tight) else |_| {}
+    let _t = os_wait(tight) else |_| { -1 }
+
+    let hp = a_port()
+    let sp = a_port()
+    let child = start(d, hp, sp, a_port(), a_port(), 32, "metrics on;")
+    if child < 0 {
+        print("refusal_wait: FAILED — [refusal-ready] lobo never served its file")
+        return 1
+    }
+    let over = "POST /f/r.html HTTP/1.1{end}Content-Length: 1048577\r\n\r\nhe"
+    let cases = [
+        ("a length over the limit", hp, over, "413"),
+        (
+            "a chunked body over the limit",
+            sp,
+            "POST /r.html HTTP/1.1{end}{te}ff\r\n{"x".repeat(200)}",
+            "413",
+        ),
+        (
+            "an unfinished length to /metrics",
+            hp,
+            "GET /metrics HTTP/1.1{end}Content-Length: 10\r\n\r\nhe",
+            "200",
+        ),
+        ("an unfinished chunk to /metrics", hp, "GET /metrics HTTP/1.1{end}{te}a\r\nhe", "200"),
+        (
+            "an unfinished length to /status.json",
+            hp,
+            "GET /status.json HTTP/1.1{end}Content-Length: 10\r\n\r\nhe",
+            "200",
+        ),
+    ]
+    for k in cases {
+        case(mut fails, if k.1 == sp { "/r.html" } else { "/f/r.html" }, k)
+    }
+    // how a refused connection ends: quiet, a byte at a time, and at speed
+    var c = opened(hp, over)
+    var t = time_unix_ms()
+    let quiet = drained(c, 3000)
+    var took = time_unix_ms() - t
+    net_close(c) else |_| {}
+    print("refusal_wait: measured quiet: closed {quiet.1} after {took} ms")
+    if !quiet.1 || took < 150 || took > 700 {
+        note(
+            mut fails,
+            "refusal-close",
+            "quiet: closed {quiet.1} after {took} ms (wanted 150 to 700)",
+        )
+    }
+    c = opened(hp, over)
+    t = time_unix_ms()
+    var open = true
+    while open && time_unix_ms() - t < 3000 {
+        net_write(c, "x") else |_| {
+            open = false
+        }
+        time_sleep_ms(40)
+    }
+    took = time_unix_ms() - t
+    net_close(c) else |_| {}
+    print("refusal_wait: measured a byte every 40 ms: closed {!open} after {took} ms")
+    if open || took > 1300 {
+        note(
+            mut fails,
+            "refusal-close",
+            "a byte every 40 ms: closed {!open} after {took} ms (wanted at most 1300)",
+        )
+    }
+    c = opened(hp, over)
+    net_deadline(c, 1500) else |_| {}
+    let block = "x".repeat(16384)
+    var sent: int = 0
+    open = true
+    while open && sent < 256 {
+        net_write(c, block) else |_| {
+            open = false
+        }
+        sent = sent + 1
+    }
+    net_close(c) else |_| {}
+    print("refusal_wait: measured without a pause: closed {!open} after {sent * 16} KiB")
+    if open {
+        note(mut fails, "refusal-close", "without a pause: 4 MiB were taken")
+    }
+    c = opened(hp, over)
+    time_sleep_ms(50)
+    net_write(c, "y".repeat(8192)) else |_| {}
+    time_sleep_ms(50)
+    let late = drained(c, 1500)
+    net_close(c) else |_| {}
+    if !late.0.starts_with("HTTP/1.1 413 ") ||
+        !late.0.contains("413 Request Entity Too Large</h1>") {
+        note(mut fails, "refusal-reads", "after 8 KiB more: `{late.0}`")
+    }
+    // the admin path's body is dropped, and the connection goes on
+    c = opened(hp, "GET /metrics HTTP/1.1{end}Content-Length: 10\r\n\r\nhe")
+    time_sleep_ms(100)
+    net_write(c, "llohello") else |_| {}
+    net_write(c, "GET /f/r.html HTTP/1.1{end}Connection: close\r\n\r\n") else |_| {}
+    let next = drained(c, 2000)
+    net_close(c) else |_| {}
+    if !next.0.starts_with("HTTP/1.1 200 ") ||
+        !next.0.contains("lobo_") ||
+        !next.0.ends_with("READY\n") {
+        note(mut fails, "refusal-next", "`{next.0}`")
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+
+    // more refused at once than the worker has room for: 12 connections,
+    // two listeners and the control endpoint leave nine
+    let rp = a_port()
+    let small = start(d, rp, a_port(), a_port(), a_port(), 12, "")
+    var many = List[int]()
+    while many.len < 12 {
+        (mut many).push(opened(rp, over))
+    }
+    // each sends a byte more, so that none has gone quiet when counted
+    for m in many {
+        net_write(m, "x") else |_| {}
+    }
+    var held: int = 0
+    for m in many {
+        if !drained(m, 10).1 {
+            held = held + 1
+        }
+    }
+    let crowded = asked_ms(rp, "/f/r.html")
+    print(
+        "refusal_wait: measured 12 refused at once, room for 9: {held} still open, another client waited {crowded} ms",
+    )
+    if small < 0 || held > 4 || crowded < 0 || crowded > 500 {
+        note(
+            mut fails,
+            "refusal-room",
+            "{held} of 12 still open (at most 4), another client waited {crowded} ms (bound 500; -1: not served)",
+        )
+    }
+    for m in many {
+        net_close(m) else |_| {}
+    }
+    if small >= 0 {
+        os_kill(small) else |_| {}
+        let _s = os_wait(small) else |_| { -1 }
+    }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("refusal_wait: no other client waits for a refused or an unused body")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("refusal_wait: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
