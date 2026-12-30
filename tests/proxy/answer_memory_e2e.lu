@@ -1,0 +1,291 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! WHAT AN UPSTREAM'S ANSWER COSTS IN MEMORY GROWS WITH ITS SIZE AND NOT
+//! FASTER. The real binary relays one answer at a time, each through a
+//! server of its own, and the most resident memory it has had is read
+//! after it:
+//!   * 1 MiB with a Content-Length, 1 MiB that end with the connection,
+//!     1,024,000 bytes in 250 chunks and 20,000 chunks of one byte: the
+//!     client is given the whole body (`answer-body`), and lobo stays
+//!     under 64 MiB (`answer-bound`);
+//!   * a head of 30 KB that comes in 2,000 pieces, and one of 12,000
+//!     fields: relayed, under 64 MiB;
+//!   * 32 MiB with a Content-Length: whole, under 256 MiB, eight times
+//!     the body. Asked only when all of the above held, since a server
+//!     that fails them could take the host's memory for it.
+//! Each reading is printed as a `measured` line. Each failure prints an
+//! `answer_memory: FAILED — [row]` line as it happens; the last line
+//! names the last of them. Loopback only, OS-chosen ports; the scratch
+//! tree is cleared at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("answer_memory: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// The digits of `s` as a number. Total.
+fn digits(s: str) -> int {
+    var v: int = 0
+    for b in s.bytes() {
+        let d = b as int
+        if d >= 48 && d <= 57 {
+            v = v * 10 + (d - 48)
+        }
+    }
+    v
+}
+
+/// The most resident memory process `pid` has had, in KiB, where the
+/// host tells it (`VmHWM`), else what it has now, which on such a host is
+/// the same to within a few pages; -1 when it cannot be read. Total.
+fn resident_kb(d: str, pid: int) -> int {
+    let t = fs_read_text("/proc/{pid}/status") else |_| { "" }
+    for line in t.lines() {
+        if line.starts_with("VmHWM:") {
+            return digits(line)
+        }
+    }
+    let c = os_spawn(["/bin/sh", "-c", "ps -o rss= -p {pid} > {d}/rss"]) else |_| {
+        return -1
+    }
+    let _w = os_wait(c) else |_| { -1 }
+    let r = fs_read_text("{d}/rss") else |_| { "" }
+    if digits(r) > 0 { digits(r) } else { -1 }
+}
+
+/// Start lobo with `inner` in its `http` block and wait until port `hp`
+/// serves the file: its handle, or -1. Total.
+fn start(d: str, hp: int, inner: str) -> int {
+    let cp = free_port() else |_| { 0 }
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n{inner}}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        if ask(hp, "/r.html", "").0 == 200 {
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    stop(child)
+    -1
+}
+
+/// Put the server down by its handle. Total.
+fn stop(child: int) {
+    if child >= 0 {
+        os_kill(child) else |_| {}
+        let _w = os_wait(child) else |_| { -1 }
+    }
+}
+
+/// GET `path` with the header lines `more`: the status, 0 when there was
+/// none within 20 s, and the size of the body. Total.
+fn ask(port: int, path: str, more: str) -> (int, int) {
+    answer(send(port, path, more))
+}
+
+/// A GET sent on a new connection, or -1. Total.
+fn send(port: int, path: str, more: str) -> int {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return -1
+    }
+    net_deadline(c, 20000) else |_| {}
+    net_write(c, "GET {path} HTTP/1.1\r\nHost: x\r\n{more}Connection: close\r\n\r\n") else |_| {}
+    c
+}
+
+/// The status and the size of the body `c` is answered until it closes.
+/// Closes `c`. Total.
+fn answer(c: int) -> (int, int) {
+    var status: int = 0
+    var head = ""
+    var n: int = -1
+    var more = c >= 0
+    while more {
+        let piece = net_read(c, 65536) else |_| { "" }
+        if n >= 0 {
+            n = n + piece.len
+        } else {
+            head = "{head}{piece}"
+            let cut = head.find("\r\n\r\n") else -1
+            if cut >= 0 {
+                n = head.len - cut - 4
+                status = digits(head.get(9..12) else { "" })
+            }
+        }
+        more = !piece.is_empty()
+    }
+    net_close(c) else |_| {}
+    (status, n)
+}
+
+/// Take one request at `up` and answer it with `head` in pieces of
+/// `each` bytes and then `n` times `piece`. Total.
+fn upstream(up: int, head: str, each: int, piece: str, n: int, end: str) -> bool {
+    net_deadline(up, 10000) else |_| {}
+    let c = net_accept(up) else |_| {
+        return false
+    }
+    net_deadline(c, 20000) else |_| {}
+    let _r = net_read(c, 4096) else |_| { "" }
+    var at: int = 0
+    while at < head.len {
+        let to = if at + each < head.len { at + each } else { head.len }
+        net_write(c, head[at..to]) else |_| {}
+        if each < head.len {
+            // so that the pieces do not arrive as one
+            time_sleep_ms(1)
+        }
+        at = to
+    }
+    var i: int = 0
+    while i < n {
+        net_write(c, piece) else |_| {}
+        i = i + 1
+    }
+    if !end.is_empty() {
+        net_write(c, end) else |_| {}
+    }
+    net_close(c) else |_| {}
+    true
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/answer_memory_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let up = net_listen("127.0.0.1:0") else |_| { -1 }
+    let upp = net_port(up) else |_| { 0 }
+    let ok = "HTTP/1.1 200 OK\r\n"
+    let block = "y".repeat(65536)
+    let small = 65536
+    // name, head, bytes of head a write, piece, how many, end, the least
+    // body the client is to get, the most lobo may be resident in KiB
+    for k in [
+        (
+            "1 MiB with a length",
+            "{ok}Content-Length: 1048576\r\n\r\n",
+            99999,
+            block,
+            16,
+            "",
+            1048576,
+            small,
+        ),
+        ("1 MiB to the close", "{ok}\r\n", 99999, block, 16, "", 1048576, small),
+        (
+            "250 chunks of 4 KiB",
+            "{ok}Transfer-Encoding: chunked\r\n\r\n",
+            99999,
+            "1000\r\n{"y".repeat(4096)}\r\n",
+            250,
+            "0\r\n\r\n",
+            1024000,
+            small,
+        ),
+        (
+            "20,000 chunks of one byte",
+            "{ok}Transfer-Encoding: chunked\r\n\r\n",
+            99999,
+            "1\r\ny\r\n".repeat(1000),
+            20,
+            "0\r\n\r\n",
+            20000,
+            small,
+        ),
+        (
+            "a head in 2,000 pieces",
+            "{ok}X-A: {"v".repeat(30000)}\r\nContent-Length: 2\r\n\r\n",
+            15,
+            "up",
+            1,
+            "",
+            2,
+            small,
+        ),
+        (
+            "a head of 12,000 fields",
+            "{ok}{"a:b\r\n".repeat(12000)}Content-Length: 2\r\n\r\n",
+            99999,
+            "up",
+            1,
+            "",
+            2,
+            small,
+        ),
+        (
+            "32 MiB with a length",
+            "{ok}Content-Length: 33554432\r\n\r\n",
+            99999,
+            block,
+            512,
+            "",
+            33554432,
+            262144,
+        ),
+    ] {
+        if k.7 != small && !fails.is_empty() {
+            break
+        }
+        let hp = free_port() else |_| { 0 }
+        let child = start(
+            d,
+            hp,
+            "  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n",
+        )
+        if child < 0 {
+            note(mut fails, "answer-ready", "{k.0}: lobo never served its file")
+        } else {
+            let c = send(hp, "/p/x", "")
+            let asked = upstream(up, k.1, k.2, k.3, k.4, k.5)
+            let a = answer(c)
+            if !asked || a.0 != 200 || a.1 < k.6 {
+                note(
+                    mut fails,
+                    "answer-body",
+                    "{k.0}: asked {asked}, {a.0} with {a.1} bytes (wanted 200 with {k.6})",
+                )
+            }
+            let pid = os_proc_pid(child) else |_| { -1 }
+            let kb = resident_kb(d, pid)
+            print("answer_memory: measured {k.0}: {kb / 1024} MiB")
+            if kb < 0 || kb > k.7 {
+                note(mut fails, "answer-bound", "{k.0}: {kb} KiB (at most {k.7}; -1: not read)")
+            }
+            stop(child)
+        }
+    }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("answer_memory: each answer relayed whole, in memory near its own size")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("answer_memory: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
