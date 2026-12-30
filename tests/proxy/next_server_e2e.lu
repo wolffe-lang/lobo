@@ -1,0 +1,275 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! WHAT A CLIENT SENDS AHEAD SURVIVES THE MOVE TO THE NEXT SERVER. Of an
+//! upstream's two servers the first takes each request, waits 100 ms and
+//! closes without an answer, and the exchange goes on to the second. What
+//! the client sent during the first attempt belongs to its next request
+//! all the same. Against the real binary, each case one connection:
+//!   * a second request sent during the first attempt (`next-one`);
+//!   * a second request with a body longer than one read, with a length
+//!     (`next-body`) and chunked (`next-chunked`): the body arrives whole;
+//!   * the same with an https upstream, whose second server is lobo's own
+//!     TLS listener: a second request, and one with a field of 5 KB
+//!     (`next-https`, `next-https-long`);
+//!   * a first server that breaks off inside its answer: an error, and
+//!     the second is not asked (`next-partial`).
+//! Every answer is wanted, whole and in order. Each failure prints a
+//! `next_server: FAILED — [row]` line as it happens; the last line names
+//! the last of them. Loopback only, OS-chosen ports; the scratch tree is
+//! cleared at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("next_server: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Whether port `hp` serves the file. Total.
+fn serves(hp: int) -> bool {
+    let c = net_connect("127.0.0.1:{hp}") else |_| {
+        return false
+    }
+    net_deadline(c, 2000) else |_| {}
+    net_write(c, "GET /r.html HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n") else |_| {}
+    var got = ""
+    while !got.ends_with("READY\n") {
+        let piece = net_read(c, 4096) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        got = "{got}{piece}"
+    }
+    net_close(c) else |_| {}
+    got.ends_with("READY\n")
+}
+
+/// The first server's part: take one request, let the client send `early`,
+/// answer `part` (nothing when empty) and close. Total.
+fn breaks(bad: int, c: int, early: str, part: str) {
+    net_deadline(bad, 3000) else |_| {}
+    let uc = net_accept(bad) else |_| {
+        return
+    }
+    net_deadline(uc, 1000) else |_| {}
+    let _r = net_read_bytes(uc, 4096) else |_| { List[byte]() }
+    if !early.is_empty() {
+        net_write(c, early) else |_| {}
+        time_sleep_ms(100)
+    }
+    if !part.is_empty() {
+        net_write(uc, part) else |_| {}
+    }
+    net_close(uc) else |_| {}
+}
+
+/// The second server's part: read one request whole and answer it with
+/// `<path>=<size of the body>;`. Total.
+fn answers(good: int) {
+    net_deadline(good, 2000) else |_| {}
+    let uc = net_accept(good) else |_| {
+        return
+    }
+    net_deadline(uc, 1000) else |_| {}
+    var got = ""
+    var head: int = -1
+    var want: int = 0
+    while head < 0 || got.len < head + want {
+        let piece = net_read(uc, 65536) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        got = "{got}{piece}"
+        if head < 0 {
+            let e = got.find("\r\n\r\n") else -1
+            if e >= 0 {
+                head = e + 4
+                for line in got[0..e].lines() {
+                    if line.starts_with("Content-Length: ") {
+                        want = line[16..line.len].trim().to_int() else |_| { 0 }
+                    }
+                }
+            }
+        }
+    }
+    let w = got.words()
+    let path = if w.len > 1 { w[1] } else { "?" }
+    let body = "{path}={if head < 0 { -1 } else { got.len - head }};"
+    net_write(uc, "HTTP/1.1 200 OK\r\nContent-Length: {body.len}\r\n\r\n{body}") else |_| {}
+    net_close(uc) else |_| {}
+}
+
+/// What `c` is sent until it ends with `tail`, or 3 s pass without a byte:
+/// the bodies alone, each answer's head cut away. Total.
+fn bodies(c: int, tail: str) -> str {
+    net_deadline(c, 3000) else |_| {}
+    var got = ""
+    while !got.ends_with(tail) {
+        let piece = net_read(c, 4096) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        got = "{got}{piece}"
+    }
+    var out = ""
+    for part in got.split("HTTP/1.1 ") {
+        let e = part.find("\r\n\r\n") else -1
+        if e >= 0 {
+            out = "{out}{part[e + 4..part.len]}"
+        }
+    }
+    out
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/next_server_e2e"
+    let fx = "tests/tls/fixtures"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w/t") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    fs_write_text("{d}/w/t/1.html", "one;") else |_| {}
+    fs_write_text("{d}/w/t/2.html", "two;") else |_| {}
+    let bad = net_listen("127.0.0.1:0") else |_| {
+        print("next_server: FAILED — no upstream port")
+        return 1
+    }
+    let good = net_listen("127.0.0.1:0") else |_| {
+        print("next_server: FAILED — no upstream port")
+        return 1
+    }
+    let bp = net_port(bad) else |_| { 0 }
+    let gp = net_port(good) else |_| { 0 }
+    let hp = free_port() else |_| { 0 }
+    let sp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    let root = os_cwd() else |_| "."
+    let ups = "  upstream two {{ server 127.0.0.1:{bp}; server 127.0.0.1:{gp} backup; }}\n  upstream sec {{ server 127.0.0.1:{bp}; server 127.0.0.1:{sp} backup; }}\n"
+    let locs = "    location /p/ {{ proxy_pass http://two; }}\n    location /t/ {{ proxy_pass https://sec; proxy_ssl_name localhost; proxy_ssl_trusted_certificate {root}/{fx}/ca.crt; }}\n"
+    let sec = "  server {{\n    listen 127.0.0.1:{sp} ssl;\n    ssl_certificate {root}/{fx}/fullchain.pem;\n    ssl_certificate_key {root}/{fx}/leaf.key;\n    location / {{ root {d}/w; }}\n  }}\n"
+    fs_write_text(
+        "{d}/lobo.conf",
+        "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n{ups}  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n{locs}  }}\n{sec}}}\n",
+    ) else |_| {}
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        print("next_server: FAILED — lobo did not start")
+        return 1
+    }
+    var up_yet = false
+    var i: int = 0
+    while i < 200 && !up_yet {
+        up_yet = serves(hp)
+        time_sleep_ms(20)
+        i = i + 1
+    }
+    if !up_yet {
+        note(mut fails, "next-ready", "lobo never served its file")
+    }
+    let h = "HTTP/1.1\r\nHost: h\r\n"
+    let hidden = "GET /p/hidden {h}\r\n"
+    // the head of the second request and `x` up to the first 4096 bytes
+    // that a read takes, then the hidden text
+    let size = 5000
+    let ph = "PUT /p/2 {h}Content-Length: {size}\r\n\r\n"
+    let pad = "x".repeat(4096 - ph.len)
+    let rest = "y".repeat(size - pad.len - hidden.len)
+    let ch = "PUT /p/2 {h}Transfer-Encoding: chunked\r\n\r\n1388\r\n"
+    let cpad = "x".repeat(4096 - ch.len)
+    let crest = "y".repeat(size - cpad.len - hidden.len)
+    let field = "f".repeat(5000)
+    for k in [
+        ("next-one", "/p/1", "GET /p/2 {h}\r\n", 2, "/p/1=0;/p/2=0;"),
+        (
+            "next-body",
+            "/p/1",
+            "{ph}{pad}{hidden}{rest}GET /p/3 {h}\r\n",
+            3,
+            "/p/1=0;/p/2=5000;/p/3=0;",
+        ),
+        (
+            "next-chunked",
+            "/p/1",
+            "{ch}{cpad}{hidden}{crest}\r\n0\r\n\r\nGET /p/3 {h}\r\n",
+            3,
+            "/p/1=0;/p/2=5000;/p/3=0;",
+        ),
+        ("next-https", "/t/1.html", "GET /t/2.html {h}\r\n", 2, "one;two;"),
+        (
+            "next-https-long",
+            "/t/1.html",
+            "GET /t/2.html {h}X-F: {field}\r\n\r\nGET /t/1.html {h}\r\n",
+            3,
+            "one;two;one;",
+        ),
+    ] {
+        let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+        net_write(c, "GET {k.1} {h}\r\n") else |_| {}
+        var n: int = 0
+        while n < k.3 {
+            breaks(bad, c, if n == 0 { k.2 } else { "" }, "")
+            if k.1.starts_with("/p/") {
+                answers(good)
+            }
+            n = n + 1
+        }
+        let last = k.4[k.4.len - 4..k.4.len]
+        let got = bodies(c, if k.1.starts_with("/p/") { "/p/{k.3}=0;" } else { last })
+        if got != k.4 {
+            note(mut fails, k.0, "answered `{got}` (wanted `{k.4}`)")
+        }
+        net_close(c) else |_| {}
+        // what a wrong reading may have left at either server
+        for l in [bad, good] {
+            var more = true
+            while more {
+                net_deadline(l, 50) else |_| {}
+                let x = net_accept(l) else |_| { -1 }
+                more = x >= 0
+                if more {
+                    net_close(x) else |_| {}
+                }
+            }
+        }
+    }
+    let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+    net_write(c, "GET /p/1 {h}\r\n") else |_| {}
+    breaks(bad, c, "", "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc")
+    net_deadline(good, 500) else |_| {}
+    let asked = net_accept(good) else |_| { -1 }
+    net_deadline(c, 2000) else |_| {}
+    let said = net_read(c, 4096) else |_| { "" }
+    if asked >= 0 || !said.starts_with("HTTP/1.1 5") {
+        note(
+            mut fails,
+            "next-partial",
+            "the second server asked: {asked >= 0}; answered `{said}` (wanted an error, and it not asked)",
+        )
+    }
+    net_close(c) else |_| {}
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("next_server: every request answered whole and in order by the next server")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("next_server: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
