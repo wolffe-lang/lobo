@@ -59,6 +59,16 @@ and their order are as before. When a client that has sent further requests
 closes, lobo notices it at the end of the exchange that is running; an
 upstream that sends nothing ends that after `proxy_read_timeout`.
 
+**What a client sends ahead stays with its connection when an exchange goes
+to the next server.** When the first server of an upstream closes without an
+answer and the next one gives it, the requests that came meanwhile are
+answered after it, whole and in order.
+
+**An interim response is not relayed as the answer.** lobo passes over an
+upstream's 1xx responses and relays the final one (RFC 9110 section 15.2),
+as nginx does by default. An upstream that ends after a 1xx has given no
+answer, and neither has one that answers 101.
+
 **A TLS handshake message has a longest length.** The fields of a ClientHello
 leave it room for 131,396 bytes (RFC 8446 section 4.1.2). A message that
 announces more is answered with a decode_error alert, and the connection
