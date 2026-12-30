@@ -5,14 +5,19 @@
 //! AN EXCHANGE THAT ENDS WITHOUT A REPORT RELEASES ITS CLIENT. A proxied
 //! exchange runs in a proc beside the serving loop, which leaves the
 //! client's socket alone until the proc reports. A proc may end and
-//! report nothing; the loop then closes the client. The upstream here answers with a status line whose number no
-//! `int` holds; whatever lobo makes of it, against the real binary:
+//! report nothing; the loop then closes the client. No request makes one do
+//! that at this head: when the loop asks is `exchange_look`'s row. Here the
+//! upstream answers with a status line whose number no `int` holds, which
+//! is a 502, against the real binary:
 //!   * the client is answered or its connection closed within 5 s
 //!     (`exchange-ends`);
 //!   * after up to 24 of them in a row under `worker_connections 16`, a
 //!     file is served within 2.5 s (`exchange-frees`);
 //!   * an upstream that takes 3 s to answer is still waited for, and its
-//!     answer relayed (`exchange-slow`).
+//!     answer relayed (`exchange-slow`);
+//!   * two at once that take 3 s are waited for too in places whose procs
+//!     have left after 5 s with nothing to do, and which new procs have
+//!     taken: an old one's end is not a new one's (`exchange-again`).
 //! Each failure prints an `exchange_end: FAILED — [row]` line as it
 //! happens; the last line names the last of them. Loopback only,
 //! OS-chosen ports; the scratch tree is cleared at the start and at the
@@ -129,6 +134,33 @@ fn upstream(up: int, ms: int, reply: str) -> bool {
     true
 }
 
+/// Two exchanges out at once, both answered after `ms`: whether both
+/// clients were given their answer. Total.
+fn two(hp: int, up: int, ms: int) -> bool {
+    let a = send(hp, "/p/x")
+    let b = send(hp, "/p/x")
+    var ucs = List[int]()
+    net_deadline(up, 3000) else |_| {}
+    while ucs.len < 2 {
+        let uc = net_accept(up) else |_| {
+            break
+        }
+        net_deadline(uc, 2000) else |_| {}
+        let _r = net_read(uc, 4096) else |_| { "" }
+        (mut ucs).push(uc)
+    }
+    if ms > 0 {
+        time_sleep_ms(ms)
+    }
+    for uc in ucs {
+        net_write(uc, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nagain") else |_| {}
+        net_close(uc) else |_| {}
+    }
+    let ra = rest(a, 3000)
+    let rb = rest(b, 3000)
+    ra.0.ends_with("\r\n\r\nagain") && rb.0.ends_with("\r\n\r\nagain")
+}
+
 fn main() -> int {
     var fails = List[str]()
     let d = "target/exchange_end_e2e"
@@ -181,6 +213,21 @@ fn main() -> int {
     let sr = rest(s, 5000)
     if !asked || !sr.0.starts_with("HTTP/1.1 200 ") || !sr.0.ends_with("slow") {
         note(mut fails, "exchange-slow", "asked {asked}: `{sr.0}` (wanted the upstream's 200)")
+    }
+    // two at once, so that two places are used; every proc then idle
+    // longer than it stays; then two at once again, in places used before
+    let first = two(hp, up, 0)
+    time_sleep_ms(6500)
+    // the loop lets the idle procs go when it next has something to do
+    let turned = serves(hp)
+    time_sleep_ms(300)
+    let again = two(hp, up, 3000)
+    if !first || !again {
+        note(
+            mut fails,
+            "exchange-again",
+            "two at once: relayed {first}; a file served {turned}; then two that take 3 s: relayed {again}",
+        )
     }
     os_kill(child) else |_| {}
     let _w = os_wait(child) else |_| { -1 }
