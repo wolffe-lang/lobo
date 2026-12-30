@@ -1,0 +1,163 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! AN INTERIM RESPONSE IS NOT THE ANSWER. An upstream may send any number
+//! of 1xx responses before the final one (RFC 9110 section 15.2). lobo
+//! passes over them and relays the final one. Against the real binary, on
+//! one connection that also sends a second request, which must get its own
+//! answer:
+//!   * 103 with a field, then 200, in one write (`interim-103`);
+//!   * 100, then 200 in a write of its own (`interim-100`);
+//!   * 100, 102 and 103, the last cut in the middle, then 200
+//!     (`interim-many`).
+//! With no final response the answer is a 502 and the connection closes:
+//!   * 100, then the end (`interim-end`);
+//!   * 101, which lobo never asks for (`interim-101`).
+//! Each failure prints an `interim: FAILED — [row]` line as it happens;
+//! the last line names the last of them. Loopback only, OS-chosen ports;
+//! the scratch tree is cleared at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("interim: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Whether port `hp` serves the file. Total.
+fn serves(hp: int) -> bool {
+    let c = net_connect("127.0.0.1:{hp}") else |_| {
+        return false
+    }
+    net_deadline(c, 2000) else |_| {}
+    net_write(c, "GET /r.html HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n") else |_| {}
+    var got = ""
+    while !got.ends_with("READY\n") {
+        let piece = net_read(c, 4096) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        got = "{got}{piece}"
+    }
+    net_close(c) else |_| {}
+    got.ends_with("READY\n")
+}
+
+/// One request at the upstream, answered with `parts`, 50 ms apart, and
+/// the end of the connection. Total.
+fn upstream(up: int, parts: List[str]) {
+    net_deadline(up, 2000) else |_| {}
+    let uc = net_accept(up) else |_| {
+        return
+    }
+    net_deadline(uc, 1000) else |_| {}
+    let _r = net_read(uc, 4096) else |_| { "" }
+    for p in parts {
+        net_write(uc, p) else |_| {}
+        time_sleep_ms(50)
+    }
+    net_close(uc) else |_| {}
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/interim_answer_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let up = net_listen("127.0.0.1:0") else |_| {
+        print("interim: FAILED — no upstream port")
+        return 1
+    }
+    let upp = net_port(up) else |_| { 0 }
+    let hp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    let root = os_cwd() else |_| "."
+    fs_write_text(
+        "{d}/lobo.conf",
+        "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n}}\n",
+    ) else |_| {}
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        print("interim: FAILED — lobo did not start")
+        return 1
+    }
+    var up_yet = false
+    var i: int = 0
+    while i < 200 && !up_yet {
+        up_yet = serves(hp)
+        time_sleep_ms(20)
+        i = i + 1
+    }
+    if !up_yet {
+        note(mut fails, "interim-ready", "lobo never served its file")
+    }
+    let h = "HTTP/1.1\r\nHost: h\r\n"
+    let c100 = "HTTP/1.1 100 Continue\r\n\r\n"
+    let c103 = "HTTP/1.1 103 Early Hints\r\nLink: </s.css>; rel=preload\r\n\r\n"
+    let final = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nfinal;"
+    for k in [
+        ("interim-103", ["{c103}{final}"], true),
+        ("interim-100", [c100, final], true),
+        (
+            "interim-many",
+            ["{c100}HTTP/1.1 102 Processing\r\n\r\nHTTP/1.1 103 Ea", "rly Hints\r\n\r\n{final}"],
+            true,
+        ),
+        ("interim-end", [c100], false),
+        ("interim-101", ["HTTP/1.1 101 Switching Protocols\r\n\r\n"], false),
+    ] {
+        let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+        net_write(c, "GET /p/1 {h}\r\nGET /r.html {h}\r\n") else |_| {}
+        upstream(up, k.1)
+        net_deadline(c, 1500) else |_| {}
+        var got = ""
+        while !got.ends_with("READY\n") {
+            let piece = net_read(c, 4096) else |_| { "" }
+            if piece.is_empty() {
+                break
+            }
+            got = "{got}{piece}"
+        }
+        let okay = if k.2 {
+            got.starts_with("HTTP/1.1 200 ") &&
+                got.count("HTTP/1.1 ") == 2 &&
+                got.contains("\r\n\r\nfinal;HTTP/1.1 200 ") &&
+                got.ends_with("\r\n\r\nREADY\n")
+        } else {
+            got.starts_with("HTTP/1.1 502 ") && got.count("HTTP/1.1 ") == 1
+        }
+        if !okay {
+            note(
+                mut fails,
+                k.0,
+                "answered `{got}` (wanted {if k.2 { "the final 200, then the file" } else { "one 502" }})",
+            )
+        }
+        net_close(c) else |_| {}
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("interim: the final response is relayed, and the next request gets its own answer")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("interim: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
