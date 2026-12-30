@@ -22,7 +22,8 @@
 //!     413 (`refusal-reads`);
 //!   * with room for nine connections and twelve refused at once, at most
 //!     four of them, half the room, are still open a moment later, and a
-//!     GET is answered within 500 ms (`refusal-room`);
+//!     GET is answered within 500 ms (`refusal-room`); after a reload that
+//!     leaves room for twenty, ten are (`refusal-reload`);
 //!   * after `/metrics` is answered, the rest of its body is dropped and
 //!     the next request on the connection is answered (`refusal-next`).
 //! Every wait is printed as a `measured` line. Each failure prints a
@@ -147,13 +148,34 @@ fn case(mut fails: List[str], path: str, k: (str, int, str, str)) {
         )
     }
     for c in cs {
-        let r = drained(c, 1500)
+        // a refused one closes 200 ms after its answer; the answer to an
+        // unused body leaves its connection open, and is whole at once
+        let r = drained(c, if k.3 == "200" { 100 } else { 1500 })
         let cut = r.0.find("\r\n\r\n") else -1
         if !r.0.starts_with("HTTP/1.1 {k.3} ") || cut < 0 || r.0.len <= cut + 4 {
             note(mut fails, "refusal-answer", "{k.0}: `{first_line(r.0)}` (wanted a whole {k.3})")
         }
         net_close(c) else |_| {}
     }
+}
+
+/// Open `n` connections that send `req`, into `cs`, and count those the
+/// server has not closed a moment later. Total.
+fn still_open(mut cs: List[int], port: int, req: str, n: int) -> int {
+    while cs.len < n {
+        (mut cs).push(opened(port, req))
+    }
+    // each sends a byte more, so that none has gone quiet when counted
+    for c in cs {
+        net_write(c, "x") else |_| {}
+    }
+    var held: int = 0
+    for c in cs {
+        if !drained(c, 10).1 {
+            held = held + 1
+        }
+    }
+    held
 }
 
 /// The first line of `s`. Total.
@@ -314,19 +336,7 @@ fn main() -> int {
     let rp = a_port()
     let small = start(d, rp, a_port(), a_port(), a_port(), 12, "")
     var many = List[int]()
-    while many.len < 12 {
-        (mut many).push(opened(rp, over))
-    }
-    // each sends a byte more, so that none has gone quiet when counted
-    for m in many {
-        net_write(m, "x") else |_| {}
-    }
-    var held: int = 0
-    for m in many {
-        if !drained(m, 10).1 {
-            held = held + 1
-        }
-    }
+    let held = still_open(mut many, rp, over, 12)
     let crowded = asked_ms(rp, "/f/r.html")
     print(
         "refusal_wait: measured 12 refused at once, room for 9: {held} still open, another client waited {crowded} ms",
@@ -341,7 +351,39 @@ fn main() -> int {
     for m in many {
         net_close(m) else |_| {}
     }
+    // the same server after a reload to 23 connections, which leaves
+    // twenty; none of the first twelve is left by then
     if small >= 0 {
+        let conf = fs_read_text("{d}/lobo.conf") else |_| { "" }
+        fs_write_text(
+            "{d}/lobo.conf",
+            conf.replace("worker_connections 12;", "worker_connections 23;"),
+        ) else |_| {}
+        let root = os_cwd() else |_| "."
+        let h = os_spawn(
+            [
+                "/bin/sh",
+                "-c",
+                "exec {root}/target/lobo-debug -s reload -p . -c {d}/lobo.conf > {d}/said 2>&1",
+            ],
+        ) else |_| { -1 }
+        let said = os_wait(h) else |_| { -1 }
+        time_sleep_ms(1500)
+        var more = List[int]()
+        let now = still_open(mut more, rp, over, 20)
+        print(
+            "refusal_wait: measured 20 refused at once after a reload, room for 20: {now} still open",
+        )
+        if said != 0 || now != 10 {
+            note(
+                mut fails,
+                "refusal-reload",
+                "the reload exited {said}; {now} of 20 still open (wanted 10)",
+            )
+        }
+        for m in more {
+            net_close(m) else |_| {}
+        }
         os_kill(small) else |_| {}
         let _s = os_wait(small) else |_| { -1 }
     }
