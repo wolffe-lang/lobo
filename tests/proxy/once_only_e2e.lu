@@ -1,0 +1,153 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! A REQUEST THAT MAY NOT BE REPEATED IS SENT ONCE. Of an upstream's two
+//! servers the first takes each request and closes without an answer.
+//! Whether it acted on it is not known, so a POST, a LOCK and a PATCH are
+//! not sent to the second, as nginx documents it for its default. Against
+//! the real binary, a connection for each:
+//!   * those three: a 502, and the second server is not asked
+//!     (`once-sent`);
+//!   * GET, HEAD, PUT and DELETE: answered by the second (`once-again`);
+//!   * a POST whose first server refuses the connection, so that nothing
+//!     was sent: answered by the second (`once-unsent`).
+//! Each failure prints an `once_only: FAILED — [row]` line as it happens;
+//! the last line names the last of them. Loopback only, OS-chosen ports;
+//! the scratch tree is cleared at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("once_only: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Whether port `hp` serves the file. Total.
+fn serves(hp: int) -> bool {
+    let c = net_connect("127.0.0.1:{hp}") else |_| {
+        return false
+    }
+    net_deadline(c, 2000) else |_| {}
+    net_write(c, "GET /r.html HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n") else |_| {}
+    var got = ""
+    while !got.ends_with("READY\n") {
+        let piece = net_read(c, 4096) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        got = "{got}{piece}"
+    }
+    net_close(c) else |_| {}
+    got.ends_with("READY\n")
+}
+
+/// Take the next request at `l` within `ms`, answer it with `say` (nothing
+/// when empty) and close: whether there was one. Total.
+fn server(l: int, ms: int, say: str) -> bool {
+    net_deadline(l, ms) else |_| {}
+    let uc = net_accept(l) else |_| {
+        return false
+    }
+    net_deadline(uc, 1000) else |_| {}
+    let _r = net_read(uc, 4096) else |_| { "" }
+    if !say.is_empty() {
+        net_write(uc, say) else |_| {}
+    }
+    net_close(uc) else |_| {}
+    true
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/once_only_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let bad = net_listen("127.0.0.1:0") else |_| {
+        print("once_only: FAILED — no upstream port")
+        return 1
+    }
+    let good = net_listen("127.0.0.1:0") else |_| {
+        print("once_only: FAILED — no upstream port")
+        return 1
+    }
+    let bp = net_port(bad) else |_| { 0 }
+    let gp = net_port(good) else |_| { 0 }
+    let hp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    let none = free_port() else |_| { 0 }
+    let root = os_cwd() else |_| "."
+    fs_write_text(
+        "{d}/lobo.conf",
+        "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n  upstream two {{ server 127.0.0.1:{bp}; server 127.0.0.1:{gp} backup; }}\n  upstream shut {{ server 127.0.0.1:{none}; server 127.0.0.1:{gp} backup; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://two; }}\n    location /s/ {{ proxy_pass http://shut; }}\n  }}\n}}\n",
+    ) else |_| {}
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        print("once_only: FAILED — lobo did not start")
+        return 1
+    }
+    var up_yet = false
+    var i: int = 0
+    while i < 200 && !up_yet {
+        up_yet = serves(hp)
+        time_sleep_ms(20)
+        i = i + 1
+    }
+    if !up_yet {
+        note(mut fails, "once-ready", "lobo never served its file")
+    }
+    let answer = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+    // the method, the path, whether the second server is to answer
+    for k in [
+        ("POST", "/p/x", false, "once-sent"),
+        ("LOCK", "/p/x", false, "once-sent"),
+        ("PATCH", "/p/x", false, "once-sent"),
+        ("GET", "/p/x", true, "once-again"),
+        ("HEAD", "/p/x", true, "once-again"),
+        ("PUT", "/p/x", true, "once-again"),
+        ("DELETE", "/p/x", true, "once-again"),
+        ("POST", "/s/x", true, "once-unsent"),
+    ] {
+        let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+        net_write(c, "{k.0} {k.1} HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n") else |_| {}
+        let first = if k.1.starts_with("/p/") { server(bad, 2000, "") } else { true }
+        let second = server(good, if k.2 { 2000 } else { 400 }, answer)
+        net_deadline(c, 2000) else |_| {}
+        let got = net_read(c, 4096) else |_| { "" }
+        let want = if k.2 { "HTTP/1.1 200 " } else { "HTTP/1.1 502 " }
+        if !first || second != k.2 || !got.starts_with(want) {
+            note(
+                mut fails,
+                k.3,
+                "{k.0} {k.1}: the first server asked {first}, the second {second} (wanted {k.2}); answered `{got}`",
+            )
+        }
+        net_close(c) else |_| {}
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print(
+            "once_only: a POST, a LOCK and a PATCH are sent once, the others go to the next server",
+        )
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("once_only: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}

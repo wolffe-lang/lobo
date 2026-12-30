@@ -67,6 +67,12 @@ answered after it, whole and in order.
 **An upstream's answer that breaks off is a 502**, to the client and in the
 access log. The next server is not asked, as before.
 
+**A POST, a LOCK or a PATCH is sent to one server.** When some of such a
+request was sent and the server gave no answer, the client gets a 502 and
+the next server of the upstream is not asked, as nginx documents for its
+default. A server that refuses the connection is still followed by the next.
+Every other method goes to the next server as before.
+
 **An interim response is not relayed as the answer.** lobo passes over an
 upstream's 1xx responses and relays the final one (RFC 9110 section 15.2),
 as nginx does by default. An upstream that ends after a 1xx has given no

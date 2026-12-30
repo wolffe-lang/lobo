@@ -1322,13 +1322,15 @@ fn relay_name(lname: str) -> str {
 /// the client has sent bytes meanwhile (`piped`: a pipelined request,
 /// read and so no longer the loop's) and what they were (`carry`, lobo#107:
 /// lobo#104 — handed back to the caller, which puts them in front of
-/// the connection's next read).
+/// the connection's next read). `sent`: a server has been sent some of
+/// the request.
 struct Watch {
     client: int,
     stop: int,
     ms: int,
     piped: bool,
     carry: str,
+    sent: bool,
 }
 
 /// Wait until the upstream `conn` can be read, watching the client
@@ -1896,6 +1898,7 @@ fn attempt_tls(
         return gw
     }
 
+    w.sent = true
     tlsc.write(mut cli, upreq.bytes()) else |_| {
         eprint("lobo: [error] upstream TLS to {phost}:{pport}: request write failed; answering 502")
         up_note(notes, "x", up)
@@ -2181,6 +2184,7 @@ fn attempt(
         up_close(notes, up)
         return 502
     }
+    w.sent = true
     // lobo#142: an owed length body is the pieces it was read in, sent
     // behind its head in one gathered write, nothing copied
     var wok = true
@@ -2722,6 +2726,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
         ms: j.read_ms,
         piped: false,
         carry: "",
+        sent: false,
     }
     var last_status: int = 502
     var idx: int = 0
@@ -2808,13 +2813,25 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
             // may be on the wire, and 504 is a terminal gateway status)
             break
         }
-        // st == 502: connect failed — try the next peer
+        // st == 502: no answer from this one. A request that may not be
+        // repeated goes no further once some of it was sent: whether
+        // the server acted on it is not known
+        if w.sent && once_only(upreq) {
+            break
+        }
         idx = idx + 1
     }
     acc.status = last_status
     acc.body_bytes = gw_body(last_status, j.token).len
     send_gateway_error(client, last_status, j.date, j.token)
     true
+}
+
+/// Whether the request `head` begins is one that repeated may do its work
+/// twice: POST, LOCK and PATCH, the methods nginx names for its
+/// `non_idempotent`. Pure and total.
+fn once_only(head: str) -> bool {
+    head.starts_with("POST ") || head.starts_with("LOCK ") || head.starts_with("PATCH ")
 }
 
 /// What an exchange's read of its owed body came to (lobo#142): `code`
