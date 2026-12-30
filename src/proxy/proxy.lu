@@ -642,7 +642,8 @@ fn with_digit(n: int, d: int) -> int {
 /// best-effort split, never a trap (the relay treats an empty status
 /// line as a broken upstream → 502 at the caller). A Content-Length or a
 /// status code whose value no `int` holds is such a head: the length
-/// cannot be read to, nor the code logged. (A length has no bound in the
+/// cannot be read to, nor the code logged. So is a 101: lobo asks no
+/// upstream to switch protocols. (A length has no bound in the
 /// protocol, RFC 9110 §8.6, which asks a recipient to expect large
 /// ones.)
 pub fn parse_response(head: str) -> UpResponse {
@@ -659,7 +660,8 @@ pub fn parse_response(head: str) -> UpResponse {
     var cl: int = 0
     for line in head.lines() {
         if first {
-            if status_code_of(line) < 0 {
+            let code = status_code_of(line)
+            if code < 0 || code == 101 {
                 return r
             }
             r.status_line = line
@@ -1437,8 +1439,34 @@ fn head_end(buf: List[byte], from: int) -> int {
     -1
 }
 
-/// Read the upstream response head (bytes up to and excluding the
-/// CRLFCRLF) plus the leftover bytes after it, watching the client
+/// Whether `head` is an interim response's: 100 to 199, which the final
+/// response follows (RFC 9110 section 15.2). Not 101, which nothing
+/// follows and lobo never asks for. Pure and total.
+fn interim(head: str) -> bool {
+    let end = head.find("\r\n") else head.len
+    let code = status_code_of(head[0..end])
+    code >= 100 && code < 200 && code != 101
+}
+
+/// The final response's head in `buf`, looked for from `at`, of which
+/// nothing before `seen` ends one: where it starts, and where its
+/// CRLFCRLF does (-1: not come yet). Interim heads are passed over and
+/// not sent on, as nginx does by default. Pure and total.
+fn final_head(buf: List[byte], at: int, seen: int) -> (int, int) {
+    var start = at
+    var from = if seen - 3 > at { seen - 3 } else { at }
+    loop {
+        let m = head_end(buf, from)
+        if m < 0 || !interim(text(buf[start..m])) {
+            return (start, m)
+        }
+        start = m + 4
+        from = start
+    }
+}
+
+/// Read the head of the upstream's final response (bytes up to and
+/// excluding the CRLFCRLF) plus the leftover bytes after it, watching the client
 /// (`up_wait`). The read deadline must be armed on `conn` before
 /// calling. Rows: `timeout` (deadline fired before a full head — 504 at
 /// the caller), `closed` (peer closed before a head — a broken
@@ -1446,12 +1474,13 @@ fn head_end(buf: List[byte], from: int) -> int {
 /// (the loop's stop — 497, lobo#107), `io`.
 fn read_up_head(conn: int, mut w: Watch) -> (str, str) ! {timeout, closed, gone, stopped, io} {
     var buf = List[byte]()
+    var at: int = 0
     var seen: int = 0
     loop {
-        let m = head_end(buf, seen - 3)
-        if m >= 0 {
-            let whole = text(buf)
-            return (whole[0..m], whole[m + 4..whole.len])
+        let h = final_head(buf, at, seen)
+        at = h.0
+        if h.1 >= 0 {
+            return (text(buf[at..h.1]), text(buf[h.1 + 4..buf.len]))
         }
         seen = buf.len
         if buf.len > 65536 {
@@ -1682,12 +1711,13 @@ fn tls_read_head(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, str) ! {
     io,
 } {
     var buf = List[byte]()
+    var at: int = 0
     var seen: int = 0
     loop {
-        let m = head_end(buf, seen - 3)
-        if m >= 0 {
-            let whole = text(buf)
-            return (whole[0..m], whole[m + 4..whole.len])
+        let h = final_head(buf, at, seen)
+        at = h.0
+        if h.1 >= 0 {
+            return (text(buf[at..h.1]), text(buf[h.1 + 4..buf.len]))
         }
         seen = buf.len
         if buf.len > 65536 {
