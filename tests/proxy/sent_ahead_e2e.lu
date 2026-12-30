@@ -1,0 +1,244 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! WHAT ONE CONNECTION HOLDS DOES NOT GROW WITH THE REQUESTS SENT AHEAD. A
+//! client may send its next requests before its answers have come. Here
+//! one connection to the real binary sends 4 KiB of small requests to a
+//! proxied path for every request the upstream gets, 60 times, and reads
+//! nothing meanwhile. The upstream answers each 20 ms after those bytes
+//! were sent, and holds the last one while the test counts:
+//!   * what lobo has taken from the connection, which is what was sent
+//!     less what still waits in the two sockets' queues, is at most 16 KiB:
+//!     two reads and the requests answered so far (`ahead-taken`). A server
+//!     that reads at every exchange has taken some 240 KiB;
+//!   * the client finds an answer for each on its connection
+//!     (`ahead-answers`), and a file on another connection is served
+//!     (`ahead-serves`).
+//! The queues are read from `/proc/net/tcp` where there is one, else from
+//! `netstat`. Each failure prints a `sent_ahead: FAILED — [row]` line as it
+//! happens; the last line names the last of them.
+//! tests/proxy/sent_ahead.lu asks one exchange what it leaves unread.
+//! Loopback only, OS-chosen ports; the scratch tree is cleared at the
+//! start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("sent_ahead: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// The number `s` spells in base `base`, hex digits in either case; 0
+/// for the empty text. Total.
+fn number(s: str, base: int) -> int {
+    var v: int = 0
+    for b in s.lower().bytes() {
+        let d = b as int
+        v = v * base + (if d >= 97 { d - 87 } else { d - 48 })
+    }
+    v
+}
+
+/// The bytes that wait unread between the one client of port `hp` and the
+/// server: the server's receive queue and the client's send queue. -1
+/// when the server's socket was not found. Total.
+fn waiting(d: str, hp: int) -> int {
+    var n: int = 0
+    var seen = false
+    let t = fs_read_text("/proc/net/tcp") else |_| { "" }
+    for line in t.lines() {
+        // sl local remote state tx:rx ...
+        let w = line.words()
+        if w.len > 4 && w[3] == "01" {
+            let q = w[4].split(":")
+            if number(w[1].split(":")[1], 16) == hp {
+                n = n + number(q[1], 16)
+                seen = true
+            } else if number(w[2].split(":")[1], 16) == hp {
+                n = n + number(q[0], 16)
+            }
+        }
+    }
+    if !t.is_empty() {
+        return if seen { n } else { -1 }
+    }
+    let c = os_spawn(["/bin/sh", "-c", "netstat -an -p tcp > {d}/queues"]) else |_| {
+        return -1
+    }
+    let _w = os_wait(c) else |_| { -1 }
+    let u = fs_read_text("{d}/queues") else |_| { "" }
+    for line in u.lines() {
+        // proto received sent local remote state
+        let w = line.words()
+        if w.len > 5 && w[5] == "ESTABLISHED" {
+            if w[3].ends_with(".{hp}") {
+                n = n + number(w[1], 10)
+                seen = true
+            } else if w[4].ends_with(".{hp}") {
+                n = n + number(w[2], 10)
+            }
+        }
+    }
+    if seen { n } else { -1 }
+}
+
+/// Whether port `hp` serves the file. Total.
+fn serves(hp: int) -> bool {
+    let c = net_connect("127.0.0.1:{hp}") else |_| {
+        return false
+    }
+    net_deadline(c, 2000) else |_| {}
+    net_write(c, "GET /r.html HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n") else |_| {}
+    var got = ""
+    while !got.ends_with("READY\n") {
+        let piece = net_read(c, 4096) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        got = "{got}{piece}"
+    }
+    net_close(c) else |_| {}
+    got.ends_with("READY\n")
+}
+
+/// The next request at the upstream, taken within 3 s: its connection,
+/// or -1. Total.
+fn taken(up: int) -> int {
+    net_deadline(up, 3000) else |_| {}
+    let uc = net_accept(up) else |_| {
+        return -1
+    }
+    net_deadline(uc, 2000) else |_| {}
+    let r = net_read(uc, 4096) else |_| { "" }
+    if r.is_empty() { -1 } else { uc }
+}
+
+/// Answer the request on `uc`. Total.
+fn reply(uc: int) {
+    net_write(uc, "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nahead\n") else |_| {}
+    net_close(uc) else |_| {}
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/sent_ahead_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let up = net_listen("127.0.0.1:0") else |_| {
+        print("sent_ahead: FAILED — no upstream port")
+        return 1
+    }
+    let upp = net_port(up) else |_| { 0 }
+    let hp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    fs_write_text(
+        "{d}/lobo.conf",
+        "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n}}\n",
+    ) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        print("sent_ahead: FAILED — lobo did not start")
+        return 1
+    }
+    var up_yet = false
+    var i: int = 0
+    while i < 200 && !up_yet {
+        up_yet = serves(hp)
+        time_sleep_ms(20)
+        i = i + 1
+    }
+    let one = "GET /p/x HTTP/1.1\r\nHost: h\r\n\r\n"
+    var block = ""
+    while block.len + one.len <= 4096 {
+        block = "{block}{one}"
+    }
+    let want: int = 60
+    var asked: int = 0
+    var sent: int = 0
+    var answered: int = 0
+    let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+    if !up_yet || c < 0 {
+        note(mut fails, "ahead-serves", "lobo never served its file")
+    } else {
+        net_deadline(c, 2000) else |_| {}
+        net_write(c, block) else |_| {}
+        sent = block.len
+        var uc = taken(up)
+        while uc >= 0 && asked < want {
+            net_write(c, block) else |_| {
+                note(mut fails, "ahead-sent", "the client could not send after {sent} bytes")
+                break
+            }
+            sent = sent + block.len
+            time_sleep_ms(20)
+            reply(uc)
+            asked = asked + 1
+            uc = taken(up)
+        }
+        // the upstream holds one more request while this is counted
+        let left = waiting(d, hp)
+        let took = sent - left
+        print("sent_ahead: {sent} bytes sent, {took} taken after {asked} answers")
+        if left < 0 || took > 16384 {
+            note(
+                mut fails,
+                "ahead-taken",
+                "{took} of {sent} bytes taken after {asked} answers (at most 16384; {left} waiting, -1: not read)",
+            )
+        }
+        reply(uc)
+        // the answers that wait on the connection
+        net_deadline(c, 1000) else |_| {}
+        var tail = ""
+        while answered < asked {
+            let piece = net_read(c, 4096) else |_| { "" }
+            if piece.is_empty() {
+                break
+            }
+            let seen = "{tail}{piece}"
+            answered = answered + seen.count("ahead\n")
+            tail = if seen.ends_with("ahead\n") || seen.len < 5 {
+                ""
+            } else {
+                seen[seen.len - 5..seen.len]
+            }
+        }
+        if asked < want || answered < want {
+            note(
+                mut fails,
+                "ahead-answers",
+                "the upstream was asked {asked} times and the client answered {answered} (wanted {want})",
+            )
+        }
+        net_close(c) else |_| {}
+        if !serves(hp) {
+            note(mut fails, "ahead-serves", "no file on another connection after it")
+        }
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("sent_ahead: every request answered, and no more taken than they needed")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("sent_ahead: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
