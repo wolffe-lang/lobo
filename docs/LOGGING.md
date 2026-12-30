@@ -102,6 +102,11 @@ writer task, no channel). What lobo does instead:
   in-memory buffer (`buffer=` maps to the cap; default 64 KiB). Over
   the cap the line is DROPPED AND COUNTED, so a dropped log line
   never becomes a stalled request.
+- `buffer=` bounds the lines that wait to be written, not the memory of a
+  pass, and has no upper limit in lobo. Rendering a line takes several
+  times its length, up to about fifteen, and that is held until the pass
+  ends, for lines that are dropped too. A line is as long as the fields
+  its format names. The buffer itself is copied once more to be written.
 - Flush is one bounded append per output per poll pass (the fs
   append tier, `O_APPEND`). A pass is milliseconds, so lobo flushes
   MORE often than any nginx `flush=` interval; `flush=` is accepted

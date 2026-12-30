@@ -956,7 +956,7 @@ pub fn event_fields(msg: str) -> str {
 /// the append handle between flushes.
 pub struct Sink {
     path: str,
-    buf: str,
+    buf: List[byte],
     cap: int,
     dropped: int,
     dropped_total: int,
@@ -972,7 +972,15 @@ pub fn sink_new(path: str, cap: int) -> Sink {
     if c <= 0 {
         c = 65536
     }
-    Sink { path: path, buf: "", cap: c, dropped: 0, dropped_total: 0, fd: 0, is_open: false }
+    Sink {
+        path: path,
+        buf: List[byte](),
+        cap: c,
+        dropped: 0,
+        dropped_total: 0,
+        fd: 0,
+        is_open: false,
+    }
 }
 
 /// Queue one rendered line (newline appended here). NEVER blocks and
@@ -985,7 +993,12 @@ pub fn sink_emit(mut s: Sink, line: str) {
         s.dropped_total = s.dropped_total + 1
         return
     }
-    s.buf = "{s.buf}{line}\n"
+    // a push a byte: joined as text, the buffer would be copied whole for
+    // every line, and `buffer=` may make it large
+    for b in line.bytes() {
+        (mut s.buf).push(b)
+    }
+    (mut s.buf).push(10 as byte)
 }
 
 /// Flush the buffer to the output with ONE bounded append (opening
@@ -1014,7 +1027,7 @@ pub fn sink_flush(mut s: Sink) -> bool {
         s.is_open = true
     }
     var ok = true
-    fs_write_chunk(s.fd, s.buf.bytes()) else |_| {
+    fs_write_chunk(s.fd, s.buf) else |_| {
         ok = false
     }
     if !ok {
@@ -1023,16 +1036,26 @@ pub fn sink_flush(mut s: Sink) -> bool {
         s.is_open = false
         return false
     }
-    s.buf = ""
+    s.buf = List[byte]()
     true
+}
+
+/// Empty the buffer: its lines were written by the caller. Total.
+pub fn sink_clear(mut s: Sink) {
+    s.buf = List[byte]()
 }
 
 /// Count the buffered lines as dropped and clear the buffer. Total.
 fn drop_buffer(mut s: Sink) {
-    let n = s.buf.count("\n")
+    var n: int = 0
+    for b in s.buf {
+        if b as int == 10 {
+            n = n + 1
+        }
+    }
     s.dropped = s.dropped + n
     s.dropped_total = s.dropped_total + n
-    s.buf = ""
+    s.buf = List[byte]()
 }
 
 /// Close the append fd (flushing first) so the NEXT flush reopens —
