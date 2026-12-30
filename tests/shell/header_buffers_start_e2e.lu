@@ -1,0 +1,149 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! HEADER BUFFERS WHOSE PRODUCT DOES NOT FIT ARE REFUSED BY NAME. The
+//! count and the size of `large_client_header_buffers` each fit in 64
+//! bits here and the room they make together does not. The real binary,
+//! with one worker and with two:
+//!   * `-t` names the directive and exits 1 (`buffers-test`);
+//!   * the start says the same and exits 1 (`buffers-start`);
+//!   * a reload to it is rejected and the server serves on
+//!     (`buffers-reload`);
+//!   * the largest pair that fits passes `-t` (`buffers-largest`).
+//! Each failure prints a `header_buffers_start: FAILED — [row]` line as it
+//! happens; the last line names the last of them. Loopback only,
+//! OS-chosen ports; the scratch tree is cleared at the start and at the
+//! end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("header_buffers_start: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Whether a GET of the file is answered 200. Total.
+fn serves(port: int) -> bool {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return false
+    }
+    net_deadline(c, 3000) else |_| {}
+    net_write(c, "GET /r.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+    let r = net_read(c, 4096) else |_| { "" }
+    net_close(c) else |_| {}
+    r.starts_with("HTTP/1.1 200 ")
+}
+
+/// The configuration with `workers` and the pair `pair` ("" for none).
+/// Total.
+fn conf(d: str, hp: int, cp: int, workers: int, pair: str) -> str {
+    let line = if pair.is_empty() { "" } else { "  large_client_header_buffers {pair};\n" }
+    "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nworker_processes {workers};\nhttp {{\n{line}  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n  }}\n}}\n"
+}
+
+/// Run lobo with `args` until it ends, or 10 s have passed: its exit
+/// status, 137 after them, and what it said. Total.
+fn ran(d: str, args: str) -> (int, str) {
+    let root = os_cwd() else |_| "."
+    let run = "{root}/target/lobo-debug {args} -p . -c {d}/lobo.conf > {d}/said 2>&1"
+    let h = os_spawn(
+        [
+            "/bin/sh",
+            "-c",
+            "{run} & p=$!; (sleep 10; kill -9 $p) 2> /dev/null & w=$!; wait $p; r=$?; kill $w 2> /dev/null; exit $r",
+        ],
+    ) else |_| {
+        return (-1, "")
+    }
+    let w = os_wait(h) else |_| { -1 }
+    let s = fs_read_text("{d}/said") else |_| { "" }
+    (w, s)
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/header_buffers_start_e2e"
+    let bad = "4611686018427387904 2"
+    let named = "[emerg] \"large_client_header_buffers\" directive invalid value in "
+    for workers in [1, 2] {
+        fs_remove_dir_all(d) else |_| {}
+        fs_create_dir_all("{d}/w") else |_| {}
+        fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+        let hp = free_port() else |_| { 0 }
+        let cp = free_port() else |_| { 0 }
+        fs_write_text("{d}/lobo.conf", conf(d, hp, cp, workers, bad)) else |_| {}
+        let t = ran(d, "-t")
+        if t.0 != 1 || !t.1.contains(named) {
+            note(mut fails, "buffers-test", "-t with {workers}: exit {t.0}, `{t.1}`")
+        }
+        let s = ran(d, "serve")
+        if s.0 != 1 || !s.1.contains(named) {
+            note(mut fails, "buffers-start", "the start with {workers}: exit {s.0}, `{s.1}`")
+        }
+        fs_write_text(
+            "{d}/lobo.conf",
+            conf(d, hp, cp, workers, "4611686018427387903 2"),
+        ) else |_| {}
+        let l = ran(d, "-t")
+        if l.0 != 0 {
+            note(mut fails, "buffers-largest", "-t with {workers}: exit {l.0}, `{l.1}`")
+        }
+        fs_write_text("{d}/lobo.conf", conf(d, hp, cp, workers, "")) else |_| {}
+        let root = os_cwd() else |_| "."
+        let child = os_spawn(
+            ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+        ) else |_| { -1 }
+        var up = false
+        let until = time_unix_ms() + 10000
+        while child >= 0 && !up && time_unix_ms() < until {
+            up = serves(hp)
+            if !up {
+                time_sleep_ms(50)
+            }
+        }
+        if !up {
+            note(mut fails, "buffers-ready", "with {workers}: lobo never served its file")
+        } else {
+            fs_write_text("{d}/lobo.conf", conf(d, hp, cp, workers, bad)) else |_| {}
+            let r = ran(d, "-s reload")
+            time_sleep_ms(500)
+            if !serves(hp) || !r.1.contains("reload rejected") {
+                note(
+                    mut fails,
+                    "buffers-reload",
+                    "with {workers}: said `{r.1}`, serves {serves(hp)}",
+                )
+            }
+        }
+        if child >= 0 {
+            // by order, so that a master takes its workers with it
+            let e = ran(d, "-s stop")
+            if e.0 != 0 {
+                note(mut fails, "buffers-ready", "with {workers}: the stop said `{e.1}`")
+                os_kill(child) else |_| {}
+            }
+            let _w = os_wait(child) else |_| { -1 }
+        }
+    }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("header_buffers_start: refused by name at -t, at the start and at a reload")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("header_buffers_start: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
