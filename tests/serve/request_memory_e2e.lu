@@ -1,0 +1,296 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! WHAT A REQUEST COSTS IN MEMORY GROWS WITH ITS SIZE AND NOT FASTER. The
+//! real binary is sent one request at a time, each to a server of its
+//! own, and the most resident memory it has had is read after it:
+//!   * a proxied body of 20,000 chunks of one byte, and one of 250 chunks
+//!     of 4 KiB: the upstream is given the whole body under one
+//!     Content-Length (`memory-body`), and lobo stays under 48 MiB
+//!     (`memory-bound`);
+//!   * one and two fields of 7,900 bytes that a log line has to escape,
+//!     with an access log in the `combined` format and in one with
+//!     `escape=json`: answered, the line written whole
+//!     (`memory-line`), under 48 MiB (`memory-bound`); and a field of
+//!     16,000 bytes with `large_client_header_buffers 4 32k`;
+//!   * a path of 3,900 segments with a `.` among them: answered, under
+//!     12 MiB.
+//! Each reading is printed as a `measured` line. Each failure prints a
+//! `request_memory: FAILED — [row]` line as it happens; the last line
+//! names the last of them. Loopback only, OS-chosen ports; the scratch
+//! tree is cleared at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("request_memory: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// The digits of `s` as a number. Total.
+fn digits(s: str) -> int {
+    var v: int = 0
+    for b in s.bytes() {
+        let d = b as int
+        if d >= 48 && d <= 57 {
+            v = v * 10 + (d - 48)
+        }
+    }
+    v
+}
+
+/// The most resident memory process `pid` has had, in KiB, where the
+/// host tells it (`VmHWM`), else what it has now, which on such a host is
+/// the same to within a few pages; -1 when it cannot be read. Total.
+fn resident_kb(d: str, pid: int) -> int {
+    let t = fs_read_text("/proc/{pid}/status") else |_| { "" }
+    for line in t.lines() {
+        if line.starts_with("VmHWM:") {
+            return digits(line)
+        }
+    }
+    let c = os_spawn(["/bin/sh", "-c", "ps -o rss= -p {pid} > {d}/rss"]) else |_| {
+        return -1
+    }
+    let _w = os_wait(c) else |_| { -1 }
+    let r = fs_read_text("{d}/rss") else |_| { "" }
+    if digits(r) > 0 { digits(r) } else { -1 }
+}
+
+/// Start lobo with `inner` in its `http` block and wait until port `hp`
+/// serves the file: its handle, or -1. Total.
+fn start(d: str, hp: int, inner: str) -> int {
+    let cp = free_port() else |_| { 0 }
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n{inner}}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        if ask(hp, "/r.html", "").0 == 200 {
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    stop(child)
+    -1
+}
+
+/// Put the server down by its handle. Total.
+fn stop(child: int) {
+    if child >= 0 {
+        os_kill(child) else |_| {}
+        let _w = os_wait(child) else |_| { -1 }
+    }
+}
+
+/// GET `path` with the header lines `more`: the status, 0 when there was
+/// none within 10 s, and how many bytes came. Total.
+fn ask(port: int, path: str, more: str) -> (int, int) {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return (0, 0)
+    }
+    net_deadline(c, 10000) else |_| {}
+    net_write(c, "GET {path} HTTP/1.1\r\nHost: x\r\n{more}Connection: close\r\n\r\n") else |_| {}
+    answer(c)
+}
+
+/// The status and the size of what `c` is answered until it closes.
+/// Closes `c`. Total.
+fn answer(c: int) -> (int, int) {
+    var status: int = 0
+    var n: int = 0
+    var more = true
+    while more {
+        let piece = net_read(c, 4096) else |_| { "" }
+        if n == 0 && piece.starts_with("HTTP/1.1 ") {
+            status = digits(piece.get(9..12) else { "" })
+        }
+        n = n + piece.len
+        more = !piece.is_empty()
+    }
+    net_close(c) else |_| {}
+    (status, n)
+}
+
+/// Take one request at `up` and answer it once its body is whole: its
+/// Content-Length and the bytes of body that came. Total.
+fn upstream(up: int) -> (int, int) {
+    net_deadline(up, 10000) else |_| {}
+    let c = net_accept(up) else |_| {
+        return (-1, 0)
+    }
+    net_deadline(c, 10000) else |_| {}
+    var head = ""
+    var want: int = -1
+    var got: int = 0
+    var more = true
+    while more {
+        let piece = net_read(c, 65536) else |_| { "" }
+        if piece.is_empty() {
+            more = false
+        } else if want >= 0 {
+            got = got + piece.len
+        } else {
+            head = "{head}{piece}"
+            let cut = head.find("\r\n\r\n") else -1
+            if cut >= 0 {
+                want = 0
+                got = head.len - cut - 4
+                for line in head[0..cut].lines() {
+                    if line.lower().starts_with("content-length:") {
+                        want = digits(line)
+                    }
+                }
+            }
+        }
+        if want >= 0 && got >= want {
+            more = false
+        }
+    }
+    net_write(c, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nup") else |_| {}
+    net_close(c) else |_| {}
+    (want, got)
+}
+
+/// Read what `child` has been resident, print it and hold it to `most`
+/// MiB. Total.
+fn hold(mut fails: List[str], d: str, child: int, name: str, most: int) {
+    let pid = os_proc_pid(child) else |_| { -1 }
+    let kb = resident_kb(d, pid)
+    print("request_memory: measured {name}: {kb / 1024} MiB")
+    if kb < 0 || kb > most * 1024 {
+        note(mut fails, "memory-bound", "{name}: {kb} KiB (at most {most} MiB; -1: not read)")
+    }
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/request_memory_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let up = net_listen("127.0.0.1:0") else |_| { -1 }
+    let upp = net_port(up) else |_| { 0 }
+    let file = "location / {{ root {d}/w; }}"
+    let chunked = "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+    for k in [
+        ("20,000 chunks of one byte", "1\r\nx\r\n".repeat(20000), 20000),
+        ("250 chunks of 4 KiB", "1000\r\n{"x".repeat(4096)}\r\n".repeat(250), 1024000),
+    ] {
+        let hp = free_port() else |_| { 0 }
+        let child = start(
+            d,
+            hp,
+            "  server {{\n    listen 127.0.0.1:{hp};\n    {file}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n",
+        )
+        if child < 0 {
+            note(mut fails, "memory-ready", "{k.0}: lobo never served its file")
+        } else {
+            let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+            net_deadline(c, 10000) else |_| {}
+            net_write(c, "POST /p/x HTTP/1.1\r\nHost: x\r\n{chunked}{k.1}0\r\n\r\n") else |_| {}
+            let u = upstream(up)
+            let a = answer(c)
+            if a.0 != 200 || u.0 != k.2 || u.1 != k.2 {
+                note(
+                    mut fails,
+                    "memory-body",
+                    "{k.0}: {a.0}, the upstream had a length of {u.0} and {u.1} bytes (wanted 200 and {k.2})",
+                )
+            }
+            hold(mut fails, d, child, k.0, 48)
+            stop(child)
+        }
+    }
+    let quotes = "\"".repeat(7900)
+    let one = "User-Agent: {quotes}\r\n"
+    let two = "{one}Referer: {quotes}\r\n"
+    let json = "  log_format j escape=json '\"$http_user_agent\" \"$http_referer\"';\n"
+    let wide = "  large_client_header_buffers 4 32k;\n"
+    // the name, the format, lines for the `http` block, the fields sent,
+    // the least the line can have
+    for k in [
+        ("one field in combined", "combined", "", one, 31600),
+        ("two fields in combined", "combined", "", two, 63200),
+        ("two fields in json", "j", json, two, 31600),
+        (
+            "a field of 16 KB in combined",
+            "combined",
+            wide,
+            "User-Agent: {"\"".repeat(16000)}\r\n",
+            64000,
+        ),
+    ] {
+        let hp = free_port() else |_| { 0 }
+        let child = start(
+            d,
+            hp,
+            "{k.2}  access_log {d}/a.log {k.1};\n  server {{\n    listen 127.0.0.1:{hp};\n    {file}\n  }}\n",
+        )
+        if child < 0 {
+            note(mut fails, "memory-ready", "{k.0}: lobo never served its file")
+        } else {
+            let a = ask(hp, "/r.html", k.3)
+            // written on the loop, so before the next answers
+            let _b = ask(hp, "/r.html", "")
+            let _c = ask(hp, "/r.html", "")
+            time_sleep_ms(1200)
+            let log = fs_read_text("{d}/a.log") else |_| { "" }
+            var longest: int = 0
+            for line in log.lines() {
+                if line.len > longest {
+                    longest = line.len
+                }
+            }
+            if a.0 != 200 || longest < k.4 {
+                note(
+                    mut fails,
+                    "memory-line",
+                    "{k.0}: {a.0}, the longest line has {longest} bytes (wanted 200 and {k.4} or more)",
+                )
+            }
+            hold(mut fails, d, child, k.0, 48)
+            stop(child)
+        }
+        fs_remove("{d}/a.log") else |_| {}
+    }
+    let hp = free_port() else |_| { 0 }
+    let child = start(d, hp, "  server {{\n    listen 127.0.0.1:{hp};\n    {file}\n  }}\n")
+    if child < 0 {
+        note(mut fails, "memory-ready", "a long path: lobo never served its file")
+    } else {
+        let a = ask(hp, "{"/a".repeat(3900)}/./r.html", "")
+        if a.0 != 404 {
+            note(mut fails, "memory-path", "a long path: {a.0} (wanted 404)")
+        }
+        hold(mut fails, d, child, "a path of 3,900 segments", 12)
+        stop(child)
+    }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("request_memory: each request held in memory near its own size")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("request_memory: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
