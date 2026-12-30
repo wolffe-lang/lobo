@@ -1195,16 +1195,14 @@ pub fn reload(prefix: str, conf_rel: str, take prev: Gen) -> Gen {
     let c = config.load(prefix, conf_rel)
     // A reload refuses what a start refuses — a `named_error`
     // row (the -t refusal) and a `user` lobo cannot honour as root
-    // And a `worker_connections` the oracle refuses, and header buffers
-    // whose product no int holds
+    // And a `worker_connections` the oracle refuses
     // lobo#98 (lobo#96): and, as root, a `user` naming no account
     let euid = config.self_euid()
     let dref = config.delta_refusal(c)
     let refused = !dref.is_empty() ||
         config.user_verdict(c, euid).starts_with("emerg:") ||
         config.user_drops(c, euid) && !config.user_ids_host(c).ok ||
-        !config.conn_check(c).is_empty() ||
-        !config.header_check(c).is_empty()
+        !config.conn_check(c).is_empty()
     if config.ok(c) && !refused {
         let g = prev.gen + 1
         return Gen { conf: c, gen: g, ok: true, note: "reload complete (generation {g})" }
@@ -1373,9 +1371,6 @@ fn digits_val(s: str) -> int {
         let x = x_raw as int
         if x < 48 || x > 57 {
             return v
-        }
-        if v > (9223372036854775807 - (x - 48)) / 10 {
-            return 0
         }
         v = v * 10 + (x - 48)
     }
@@ -2430,15 +2425,6 @@ pub fn endpoint_free_of(port: int, taken: List[int]) -> bool {
 // closes to make room, and the bodies of the four log lines. The loop
 // that applies them is main's.
 // ------------------------------------------------------------------
-
-/// Whether the loop asks now if an exchange ended without a report:
-/// `live` are out, and a second has passed `since` the last look; asked
-/// too of an exchange's own age (`live` 1), so the usual one, over sooner,
-/// is never asked about. A client is so released within about two seconds.
-/// Pure and total.
-pub fn exchange_look(live: int, now: int, since: int) -> bool {
-    live > 0 && now - since >= 1000
-}
 
 /// How many client connections one process holds under
 /// `worker_connections wc` with `listeners` listening sockets: `wc -

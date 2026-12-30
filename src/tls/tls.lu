@@ -263,20 +263,6 @@ fn hello_bad(reason: str) -> Hello {
     }
 }
 
-/// The longest body of the message a handshake at `st` waits for. A
-/// ClientHello (RFC 8446 §4.1.2) with each field at the most its length
-/// allows: the version (2), the random (32), the session id (1 + 32), the
-/// cipher suites (2 + 65534), the compression methods (1 + 255) and the
-/// extensions (2 + 65535). After it the client's Finished, a SHA-256
-/// digest (32); lobo asks for no client certificate and sends no
-/// HelloRetryRequest, so no other message is awaited. The four bytes in
-/// front of a message can announce 16 MiB, and a message is collected
-/// until it is whole, so one that announces more than this is refused at
-/// its header. Total.
-fn message_max(st: int) -> int {
-    if st == 0 { 131396 } else { 32 }
-}
-
 /// Parse one ClientHello (§4.1.2) from its complete handshake message
 /// (4-byte header included). Structure errors answer ok=false with
 /// alert decode_error(50); the negotiation gates (1.3, the suite, the
@@ -972,16 +958,6 @@ pub fn hs_feed(mut h: Hs, input: List[byte]) -> HsOut {
         var msgs = h.msgs
         push_all(mut msgs, hs_bytes)
         h.msgs = msgs
-        if h.msgs.len >= 4 && be24(h.msgs, 1) > message_max(h.st) {
-            let alert = if h.st == 0 { plain_alert(50) } else { sealed_alert(h, 50) }
-            return hs_fail(
-                mut h,
-                sent,
-                alert,
-                50,
-                "a handshake message longer than its fields allow",
-            )
-        }
         if h.msgs.len >= 4 && h.msgs.len >= 4 + be24(h.msgs, 1) {
             let msg = bsub(h.msgs, 0, 4 + be24(h.msgs, 1))
             h.msgs = List[byte]()

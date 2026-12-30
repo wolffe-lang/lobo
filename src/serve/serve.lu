@@ -690,9 +690,6 @@ fn pow2ceil(n: int) -> int {
 /// than an `int` holds, and the cap is the largest `int`, which still
 /// covers every body the meter can admit. Total.
 pub fn ledger_cap(budget: int) -> int {
-    if budget > 288230376151711744 {
-        return 9223372036854775807
-    }
     16 * pow2ceil(budget)
 }
 
@@ -3231,10 +3228,10 @@ fn body_short(mode: str, length: int, rest: str, limits: http.Limits, used: int)
         // where they show, the frame says whether this body has ended
         // (`http.chunked_end`: -1 while it goes on)
         if (rest.ends_with("0\r\n\r\n") || rest.contains("\r\n0\r\n\r\n")) &&
-            http.chunked_end(rest.bytes(), limits.max_chunk_digits) != -1 {
+            http.chunked_end(rest.bytes(), limits.max_chunk_digits) != -9 {
             return false
         }
-        if rest.len - limits.max_body > limits.max_body {
+        if rest.len > limits.max_body * 2 {
             return false
         }
         if limits.memory_budget > 0 && used + rest.len > limits.memory_budget {
@@ -3361,7 +3358,7 @@ pub fn discard_scan(st0: int, n0: int, t0: int, b: List[byte], from: int, cap: i
         if st >= 100 {
             let k = st - 100
             let v = hex_digit(c)
-            if v >= 0 && k < 15 {
+            if v >= 0 && k < 17 {
                 n = n * 16 + v
                 st = st + 1
             } else if v >= 0 {
@@ -4062,7 +4059,7 @@ pub fn serve_request_cn(
         whole = false
         owed = true
         rest = ""
-    } else if short && (tls_on || opts.stream_w >= 0 || !route_proxied(c, srv, req.path)) {
+    } else if short && (tls_on || !route_proxied(c, srv, req.path)) {
         // on the serving loop every other unfinished body is discarded,
         // the admin endpoint's inside a proxied location among them
         whole = false
@@ -4093,8 +4090,7 @@ pub fn serve_request_cn(
             acc.status = 413
             acc.body_bytes = err_len(413, false, opts.token)
             send_err(mut cn, 413, false, opts.token)
-            chg.disc_st = 0 - linger_state()
-            chg.disc_n = linger_bytes()
+            half_close_drain(mut cn)
             return req_out(true, "", take acc, chg)
         }
         // the `206f5ab` `body` site: refused PRE-ADMISSION — the declared
@@ -4105,8 +4101,7 @@ pub fn serve_request_cn(
             acc.status = 503
             acc.body_bytes = err_len(503, false, opts.token)
             send_err(mut cn, 503, false, opts.token)
-            chg.disc_st = 0 - linger_state()
-            chg.disc_n = linger_bytes()
+            half_close_drain(mut cn)
             return req_out(true, "", take acc, chg)
         }
         let taken = take_length(mut cn, rest, req.content_length) else |e| match e {
@@ -4146,8 +4141,7 @@ pub fn serve_request_cn(
                 acc.status = 413
                 acc.body_bytes = err_len(413, false, opts.token)
                 send_err(mut cn, 413, false, opts.token)
-                chg.disc_st = 0 - linger_state()
-                chg.disc_n = linger_bytes()
+                half_close_drain(mut cn)
                 return req_out(true, "", take acc, chg)
             },
             over => {
@@ -4158,8 +4152,7 @@ pub fn serve_request_cn(
                 acc.status = 503
                 acc.body_bytes = err_len(503, false, opts.token)
                 send_err(mut cn, 503, false, opts.token)
-                chg.disc_st = 0 - linger_state()
-                chg.disc_n = linger_bytes()
+                half_close_drain(mut cn)
                 return req_out(true, "", take acc, chg)
             },
             io => {

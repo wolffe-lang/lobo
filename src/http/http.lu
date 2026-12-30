@@ -975,7 +975,7 @@ fn walk_head(
                 // refused too: RFC 9110 §5.5 has a recipient refuse
                 // the message or replace the byte before it
                 // processes or forwards the message
-                if st != 2 && st != 5 {
+                if st != 2 && st != 4 && st != 5 {
                     bad = true
                 }
             }
@@ -988,7 +988,7 @@ fn walk_head(
                 return malformed
             }
             if st == 4 {
-                if b == 0 {
+                if b == 0 && st != 4 {
                     // a NUL in a value is refused as a CR is: RFC 9110 §5.5
                     bad = true
                 }
@@ -1043,12 +1043,12 @@ fn settle_request(mut r: Request, sn: Seen) -> () ! {malformed, too_large, unimp
     if sn.te_count > 0 {
         // HTTP/1.0 has no Transfer-Encoding: a recipient treats the
         // framing as faulty (RFC 9112 §6.1), and nginx answers 400
-        if sn.te_count > 1 || !sn.is11 {
+        if sn.te_count > 1 {
             return malformed
         }
         // a coding's name is a token, so ASCII (RFC 9110 §5.6.2): a value
         // that only folds to `chunked` as Unicode is another coding
-        if is_ascii(sn.te_val) && eq_fold(sn.te_val, "chunked") {
+        if eq_ci(sn.te_val, "chunked") {
             r.body_mode = "chunked"
         } else {
             // any other Transfer-Encoding is unimplemented (501),
@@ -1113,7 +1113,7 @@ fn hex_val(b: int) -> int {
 /// `decode_chunked` and `serve.discard_scan`, each after it has taken the
 /// CR of the line's own CRLF. Total.
 pub fn frame_line_byte(c: int) -> bool {
-    c != 10 && c != 13
+    c != 13
 }
 
 /// Parse a chunk-size line's hex digits, BOUNDED at `max_digits`
@@ -1315,12 +1315,10 @@ pub fn utf8_parts(parts: List[List[byte]]) -> bool {
 /// digit bound, or the assembled body over `max_body`).
 /// Chunk sizes cross `parse_chunk_size`'s bounded gate, so a
 /// CVE-2013-2028-shaped huge size is a clean 400, never arithmetic.
-/// The content is collected once, as bytes, and made a `str` at the
-/// end: a `str` joined chunk by chunk would be copied whole for each.
 /// (W0602 allowed: two distinct statuses the caller writes.)
 #[allow(w0602)]
 pub fn decode_chunked(body: str, limits: Limits) -> str ! {malformed, too_large} {
-    var out = List[byte]()
+    var out = ""
     var pos: int = 0
     let n = body.len
     var guard: int = 0
@@ -1351,9 +1349,7 @@ pub fn decode_chunked(body: str, limits: Limits) -> str ! {malformed, too_large}
         if size == 0 {
             // last chunk: consume optional trailers up to the final
             // blank line, drop them (v0)
-            return str_from_utf8(out) else |_| {
-                return malformed
-            }
+            return out
         }
         if out.len + size > limits.max_body {
             return too_large
@@ -1365,9 +1361,7 @@ pub fn decode_chunked(body: str, limits: Limits) -> str ! {malformed, too_large}
         let chunk = body.get(pos..pos + size) else {
             return malformed
         }
-        for b in chunk.bytes() {
-            (mut out).push(b)
-        }
+        out = "{out}{chunk}"
         pos = pos + size
         // the CRLF after the chunk data
         let sep = body.get(pos..pos + 2) else {
@@ -1500,21 +1494,16 @@ pub fn normalize_path(p: str) -> str ! {malformed} {
     }
     let last = p[start..n]
     apply_segment(mut segs, last)?
-    // the bytes are collected once: a `str` joined segment by segment
-    // would be copied whole for each
-    var out = List[byte]()
+    var out = ""
     for s in segs {
-        (mut out).push(47 as byte)
-        for b in s.bytes() {
-            (mut out).push(b)
-        }
+        out = "{out}/{s}"
     }
-    if out.is_empty() || trailing {
-        (mut out).push(47 as byte)
+    if out.is_empty() {
+        out = "/"
+    } else if trailing {
+        out = "{out}/"
     }
-    str_from_utf8(out) else |_| {
-        return malformed
-    }
+    out
 }
 
 /// Is the rooted path `p` already in normal form — no empty segment

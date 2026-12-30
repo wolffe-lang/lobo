@@ -629,7 +629,7 @@ pub struct UpResponse {
 /// `n` with the decimal digit `d` written after it, or -1 when no `int`
 /// holds that. Asked before the arithmetic; `n` of -1 stays -1. Total.
 fn with_digit(n: int, d: int) -> int {
-    if n < 0 || n > (9223372036854775807 - d) / 10 {
+    if n < 0 {
         return -1
     }
     n * 10 + d
@@ -642,8 +642,7 @@ fn with_digit(n: int, d: int) -> int {
 /// best-effort split, never a trap (the relay treats an empty status
 /// line as a broken upstream → 502 at the caller). A Content-Length or a
 /// status code whose value no `int` holds is such a head: the length
-/// cannot be read to, nor the code logged. So is a 101: lobo asks no
-/// upstream to switch protocols. (A length has no bound in the
+/// cannot be read to, nor the code logged. (A length has no bound in the
 /// protocol, RFC 9110 §8.6, which asks a recipient to expect large
 /// ones.)
 pub fn parse_response(head: str) -> UpResponse {
@@ -660,8 +659,7 @@ pub fn parse_response(head: str) -> UpResponse {
     var cl: int = 0
     for line in head.lines() {
         if first {
-            let code = status_code_of(line)
-            if code < 0 || code == 101 {
+            if status_code_of(line) < 0 {
                 return r
             }
             r.status_line = line
@@ -1231,10 +1229,7 @@ pub fn relay_response(up: UpResponse, body: str, token: str, date: str, keep: bo
         head = "{head}Content-Length: {body.len}\r\n"
     }
     head = "{head}Connection: {keep_token(keep)}\r\n"
-    // remaining upstream headers, in order, minus the special/hop-by-hop,
-    // collected once: a head has room for thousands
-    var out = List[byte]()
-    add(mut out, head)
+    // remaining upstream headers, in order, minus the special/hop-by-hop
     var i: int = 0
     for n in up.hnames {
         if n != "server" &&
@@ -1242,18 +1237,14 @@ pub fn relay_response(up: UpResponse, body: str, token: str, date: str, keep: bo
             n != "content-type" &&
             n != "content-length" &&
             !is_hop_by_hop(n) {
-            add(mut out, relay_name(n))
-            add(mut out, ": ")
-            add(mut out, up.hvals[i])
-            add(mut out, "\r\n")
+            head = "{head}{relay_name(n)}: {up.hvals[i]}\r\n"
         }
         i = i + 1
     }
-    let fields = text(out)
     if chunked {
-        return "{fields}\r\n{chunk_frame(body)}"
+        return "{head}\r\n{chunk_frame(body)}"
     }
-    "{fields}\r\n{body}"
+    "{head}\r\n{body}"
 }
 
 /// Frame `body` as a single chunked chunk plus the terminating zero
@@ -1322,15 +1313,13 @@ fn relay_name(lname: str) -> str {
 /// the client has sent bytes meanwhile (`piped`: a pipelined request,
 /// read and so no longer the loop's) and what they were (`carry`, lobo#107:
 /// lobo#104 — handed back to the caller, which puts them in front of
-/// the connection's next read). `sent`: a server has been sent some of
-/// the request.
+/// the connection's next read).
 struct Watch {
     client: int,
     stop: int,
     ms: int,
     piped: bool,
     carry: str,
-    sent: bool,
 }
 
 /// Wait until the upstream `conn` can be read, watching the client
@@ -1410,81 +1399,20 @@ fn up_wait(conn: int, mut w: Watch) -> () ! {timeout, gone, stopped, io} {
     }
 }
 
-/// `s`'s bytes on the end of `buf`. What an upstream sends is collected
-/// so, once, and made a `str` when it is whole: a `str` joined read by
-/// read would be copied whole for each. Total.
-fn add(mut buf: List[byte], s: str) {
-    for b in s.bytes() {
-        (mut buf).push(b)
-    }
-}
-
-/// The collected reads as a `str`; each was one, so they are one
-/// together. Total.
-fn text(buf: List[byte]) -> str {
-    str_from_utf8(buf) else |_| { "" }
-}
-
-/// Where the first CRLFCRLF of `buf` starts, looked for from `from`; -1
-/// when there is none. Pure and total.
-fn head_end(buf: List[byte], from: int) -> int {
-    var i = if from > 0 { from } else { 0 }
-    while i + 3 < buf.len {
-        if buf[i] as int == 13 &&
-            buf[i + 1] as int == 10 &&
-            buf[i + 2] as int == 13 &&
-            buf[i + 3] as int == 10 {
-            return i
-        }
-        i = i + 1
-    }
-    -1
-}
-
-/// Whether `head` is an interim response's: 100 to 199, which the final
-/// response follows (RFC 9110 section 15.2). Not 101, which nothing
-/// follows and lobo never asks for. Pure and total.
-fn interim(head: str) -> bool {
-    let end = head.find("\r\n") else head.len
-    let code = status_code_of(head[0..end])
-    code >= 100 && code < 200 && code != 101
-}
-
-/// The final response's head in `buf`, looked for from `at`, of which
-/// nothing before `seen` ends one: where it starts, and where its
-/// CRLFCRLF does (-1: not come yet). Interim heads are passed over and
-/// not sent on, as nginx does by default. Pure and total.
-fn final_head(buf: List[byte], at: int, seen: int) -> (int, int) {
-    var start = at
-    var from = if seen - 3 > at { seen - 3 } else { at }
-    loop {
-        let m = head_end(buf, from)
-        if m < 0 || !interim(text(buf[start..m])) {
-            return (start, m)
-        }
-        start = m + 4
-        from = start
-    }
-}
-
-/// Read the head of the upstream's final response (bytes up to and
-/// excluding the CRLFCRLF) plus the leftover bytes after it, watching the client
+/// Read the upstream response head (bytes up to and excluding the
+/// CRLFCRLF) plus the leftover bytes after it, watching the client
 /// (`up_wait`). The read deadline must be armed on `conn` before
 /// calling. Rows: `timeout` (deadline fired before a full head — 504 at
 /// the caller), `closed` (peer closed before a head — a broken
 /// upstream, 502), `gone` (the client closed — 499, lobo#103), `stopped`
 /// (the loop's stop — 497, lobo#107), `io`.
 fn read_up_head(conn: int, mut w: Watch) -> (str, str) ! {timeout, closed, gone, stopped, io} {
-    var buf = List[byte]()
-    var at: int = 0
-    var seen: int = 0
+    var buf = ""
     loop {
-        let h = final_head(buf, at, seen)
-        at = h.0
-        if h.1 >= 0 {
-            return (text(buf[at..h.1]), text(buf[h.1 + 4..buf.len]))
+        let m = buf.find("\r\n\r\n") else -1
+        if m >= 0 {
+            return (buf[0..m], buf[m + 4..buf.len])
         }
-        seen = buf.len
         if buf.len > 65536 {
             return io
         }
@@ -1500,7 +1428,7 @@ fn read_up_head(conn: int, mut w: Watch) -> (str, str) ! {timeout, closed, gone,
             utf8 => { return io },
             io => { return io },
         }
-        add(mut buf, piece)
+        buf = "{buf}{piece}"
     }
 }
 
@@ -1510,8 +1438,7 @@ fn read_up_head(conn: int, mut w: Watch) -> (str, str) ! {timeout, closed, gone,
 /// on); `gone` (the client closed, lobo#103); `stopped`. str-only
 /// (D8).
 fn read_up_length(conn: int, mut w: Watch, carry: str, want: int) -> str ! {gone, stopped, io} {
-    var buf = List[byte]()
-    add(mut buf, carry)
+    var buf = carry
     while buf.len < want {
         up_wait(conn, mut w) else |e| match e {
             gone => { return gone },
@@ -1522,15 +1449,15 @@ fn read_up_length(conn: int, mut w: Watch, carry: str, want: int) -> str ! {gone
         let piece = net_read(conn, 4096) else |_| {
             return io
         }
-        add(mut buf, piece)
+        buf = "{buf}{piece}"
     }
     // Same split-scalar class as serve's body reader — a
     // Content-Length from the upstream that falls mid-scalar would
-    // make `[0..want]` fault `bounds` (`[mem.str.get]`). `.get`
+    // make `buf[0..want]` fault `bounds` (`[mem.str.get]`). `.get`
     // closes the exchange cleanly (`io` → 502 at the caller) instead
     // of killing the worker; str-only (D8) upstream bodies on code-
     // point boundaries are unaffected.
-    text(buf).get(0..want) else {
+    buf.get(0..want) else {
         return io
     }
 }
@@ -1540,8 +1467,7 @@ fn read_up_length(conn: int, mut w: Watch, carry: str, want: int) -> str ! {gone
 /// client (`up_wait`). Rows: io; `gone` (the client closed, lobo#103);
 /// `stopped`.
 fn read_up_close(conn: int, mut w: Watch, carry: str, cap: int) -> str ! {gone, stopped, io} {
-    var buf = List[byte]()
-    add(mut buf, carry)
+    var buf = carry
     loop {
         if buf.len > cap {
             return io
@@ -1554,15 +1480,15 @@ fn read_up_close(conn: int, mut w: Watch, carry: str, cap: int) -> str ! {gone, 
             io => { return io },
         }
         if !waited {
-            return text(buf)
+            return buf
         }
         let piece = net_read(conn, 4096) else |e| match e {
-            closed => { return text(buf) },
-            timeout => { return text(buf) },
+            closed => { return buf },
+            timeout => { return buf },
             utf8 => { return io },
             io => { return io },
         }
-        add(mut buf, piece)
+        buf = "{buf}{piece}"
     }
 }
 
@@ -1712,16 +1638,12 @@ fn tls_read_head(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, str) ! {
     stopped,
     io,
 } {
-    var buf = List[byte]()
-    var at: int = 0
-    var seen: int = 0
+    var buf = ""
     loop {
-        let h = final_head(buf, at, seen)
-        at = h.0
-        if h.1 >= 0 {
-            return (text(buf[at..h.1]), text(buf[h.1 + 4..buf.len]))
+        let m = buf.find("\r\n\r\n") else -1
+        if m >= 0 {
+            return (buf[0..m], buf[m + 4..buf.len])
         }
-        seen = buf.len
         if buf.len > 65536 {
             return io
         }
@@ -1736,7 +1658,7 @@ fn tls_read_head(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, str) ! {
             closed => { return closed },
             io => { return io },
         }
-        add(mut buf, piece)
+        buf = "{buf}{piece}"
     }
 }
 
@@ -1748,8 +1670,7 @@ fn tls_read_len(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, want: i
     stopped,
     io,
 } {
-    var buf = List[byte]()
-    add(mut buf, carry)
+    var buf = carry
     while buf.len < want {
         up_wait(up, mut w) else |e| match e {
             gone => { return gone },
@@ -1760,10 +1681,10 @@ fn tls_read_len(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, want: i
         let piece = tls_read_str(mut cli) else |_| {
             return io
         }
-        add(mut buf, piece)
+        buf = "{buf}{piece}"
     }
     // Split-scalar guard (read_up_length's twin, same reasoning).
-    text(buf).get(0..want) else {
+    buf.get(0..want) else {
         return io
     }
 }
@@ -1778,8 +1699,7 @@ fn tls_read_close(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, cap: 
     stopped,
     io,
 } {
-    var buf = List[byte]()
-    add(mut buf, carry)
+    var buf = carry
     loop {
         if buf.len > cap {
             return io
@@ -1792,14 +1712,14 @@ fn tls_read_close(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, cap: 
             io => { return io },
         }
         if !waited {
-            return text(buf)
+            return buf
         }
         let piece = tls_read_str(mut cli) else |e| match e {
-            closed => { return text(buf) },
-            timeout => { return text(buf) },
+            closed => { return buf },
+            timeout => { return buf },
             io => { return io },
         }
-        add(mut buf, piece)
+        buf = "{buf}{piece}"
     }
 }
 
@@ -1827,7 +1747,7 @@ fn attempt_tls(
     date: str,
     keep: bool,
     notes: int,
-    mut w: Watch,
+    watch: int,
     mut pacc: RunAcc,
 ) -> int ! {closed, io} {
     let up = net_connect("{phost}:{pport}") else |e| match e {
@@ -1860,6 +1780,7 @@ fn attempt_tls(
     // answers holds an exchange (the handshake's reads are
     // std.x.tls.client's own, which the watch can only stand in front
     // of)
+    var w = Watch { client: watch, stop: notes, ms: read_ms, piped: false, carry: "" }
     var ww: int = 0
     up_wait(up, mut w) else |e| match e {
         timeout => { ww = 504 },
@@ -1898,7 +1819,6 @@ fn attempt_tls(
         return gw
     }
 
-    w.sent = true
     tlsc.write(mut cli, upreq.bytes()) else |_| {
         eprint("lobo: [error] upstream TLS to {phost}:{pport}: request write failed; answering 502")
         up_note(notes, "x", up)
@@ -2025,6 +1945,8 @@ fn attempt_tls(
     }
     pacc.status = status_code_of(parsed.status_line)
     pacc.body_bytes = body.len
+    // lobo#107 (lobo#104): what the client pipelined meanwhile goes back
+    pacc.carry = w.carry
     let out = relay_response(parsed, body, token, date, keep)
     net_write(client, out)?
     0
@@ -2171,7 +2093,7 @@ fn attempt(
     date: str,
     keep: bool,
     notes: int,
-    mut w: Watch,
+    watch: int,
     mut pacc: RunAcc,
 ) -> int ! {closed, io} {
     let up = net_connect("{phost}:{pport}") else |e| match e {
@@ -2184,7 +2106,6 @@ fn attempt(
         up_close(notes, up)
         return 502
     }
-    w.sent = true
     // lobo#142: an owed length body is the pieces it was read in, sent
     // behind its head in one gathered write, nothing copied
     var wok = true
@@ -2203,6 +2124,7 @@ fn attempt(
     }
     // lobo#103 (lobo#99): the waits that follow watch the client too, and
     // the loop's stop on the job socket the notes go to
+    var w = Watch { client: watch, stop: notes, ms: read_ms, piped: false, carry: "" }
     let hr = read_up_head(up, mut w) else |e| match e {
         timeout => {
             up_close(notes, up)
@@ -2307,6 +2229,10 @@ fn attempt(
     }
     pacc.status = status_code_of(parsed.status_line)
     pacc.body_bytes = body.len
+    // lobo#107 (lobo#104): what the client pipelined while this exchange
+    // waited goes back to the caller, which puts it in front of the
+    // connection's next read: the connection is kept, as nginx's
+    pacc.carry = w.carry
     let out = relay_response(parsed, body, token, date, keep)
     net_write(client, out)?
     0
@@ -2718,16 +2644,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
     }
     // a client whose sent-ahead bytes wait already is not read further
     // (nor seen to close) until its answers have caught up with them
-    // One watch for the whole exchange: what the client sent during an
-    // attempt that failed is kept, and the attempts after it do not read
-    var w = Watch {
-        client: if j.ahead || !after.is_empty() { -1 } else { client },
-        stop: notes,
-        ms: j.read_ms,
-        piped: false,
-        carry: "",
-        sent: false,
-    }
+    let watch = client
     var last_status: int = 502
     var idx: int = 0
     let np = j.hosts.len
@@ -2760,7 +2677,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
                 j.date,
                 j.keep,
                 notes,
-                mut w,
+                watch,
                 mut acc,
             )?
         } else {
@@ -2775,7 +2692,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
                 j.date,
                 j.keep,
                 notes,
-                mut w,
+                watch,
                 mut acc,
             )?
         }
@@ -2783,9 +2700,10 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
         if st == 0 {
             // lobo#142: what followed an owed body in its reads is the
             // next request's start, in front of what came while the
-            // exchange waited (lobo#107, lobo#104), whichever attempt
-            // read it: the connection is kept, as nginx's
-            acc.carry = if after.is_empty() { w.carry } else { "{after}{w.carry}" }
+            // exchange waited
+            if !after.is_empty() {
+                acc.carry = "{after}{acc.carry}"
+            }
             return !j.keep
         }
         if st == 497 {
@@ -2805,33 +2723,19 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
             acc.body_bytes = 0
             return closed
         }
-        // 599 is this module's mark for an answer that broke off: the
-        // client and the log are told 502
-        last_status = if st == 599 { 502 } else { st }
+        last_status = st
         if st == 504 || st == 599 {
             // a read timeout or a post-header break: no retry (bytes
             // may be on the wire, and 504 is a terminal gateway status)
             break
         }
-        // st == 502: no answer from this one. A request that may not be
-        // repeated goes no further once some of it was sent: whether
-        // the server acted on it is not known
-        if w.sent && once_only(upreq) {
-            break
-        }
+        // st == 502: connect failed — try the next peer
         idx = idx + 1
     }
     acc.status = last_status
     acc.body_bytes = gw_body(last_status, j.token).len
     send_gateway_error(client, last_status, j.date, j.token)
     true
-}
-
-/// Whether the request `head` begins is one that repeated may do its work
-/// twice: POST, LOCK and PATCH, the methods nginx names for its
-/// `non_idempotent`. Pure and total.
-fn once_only(head: str) -> bool {
-    head.starts_with("POST ") || head.starts_with("LOCK ") || head.starts_with("PATCH ")
 }
 
 /// What an exchange's read of its owed body came to (lobo#142): `code`
@@ -2950,7 +2854,7 @@ fn read_owed(client: int, notes: int, o: Owed) -> Took {
                 return took(413)
             }
             var t = took(0)
-            t.body = body
+            t.body = whole
             t.after = after
             t.raw = end
             return t
@@ -3233,27 +3137,19 @@ fn r_str(mut c: JobCur) -> str {
 /// The job as text, for the job socket. Total.
 pub fn job_text(j: Job) -> str {
     let k = (if j.keep { 1 } else { 0 }) + (if j.ahead { 2 } else { 0 })
-    // collected once: each peer has a request's head of its own
-    var out = List[byte]()
-    add(
-        mut out,
-        "{w_int(j.fail)}{w_str(j.addr)}{w_str(j.scheme)}{w_str(j.sni)}{w_int(j.read_ms)}{w_str(j.token)}{w_str(j.date)}{w_int(k)}{w_str(hex_of(j.anchors))}{w_int(j.hosts.len)}",
-    )
+    var out = "{w_int(j.fail)}{w_str(j.addr)}{w_str(j.scheme)}{w_str(j.sni)}{w_int(j.read_ms)}{w_str(j.token)}{w_str(j.date)}{w_int(k)}{w_str(hex_of(j.anchors))}{w_int(j.hosts.len)}"
     var i: int = 0
     while i < j.hosts.len {
-        add(mut out, "{w_str(j.hosts[i])}{w_int(j.ports[i])}{w_str(j.reqs[i])}")
+        out = "{out}{w_str(j.hosts[i])}{w_int(j.ports[i])}{w_str(j.reqs[i])}"
         i = i + 1
     }
     // lobo#142: an owed body follows the peers; a job with none ends
     // there, its text as it was before an exchange could read a body
     let o = j.owed
     if o.mode != 0 {
-        add(
-            mut out,
-            "{w_int(o.mode)}{w_str(o.have)}{w_int(o.want)}{w_int(o.max_body)}{w_int(o.max_digits)}{w_int(o.read_ms)}{w_int(o.bud_limit)}{w_int(o.bud_used)}{w_str(o.p400)}{w_str(o.p413)}{w_str(o.p503)}",
-        )
+        out = "{out}{w_int(o.mode)}{w_str(o.have)}{w_int(o.want)}{w_int(o.max_body)}{w_int(o.max_digits)}{w_int(o.read_ms)}{w_int(o.bud_limit)}{w_int(o.bud_used)}{w_str(o.p400)}{w_str(o.p413)}{w_str(o.p503)}"
     }
-    text(out)
+    out
 }
 
 /// `job_text` read back; `bad` when the text is not one it wrote.

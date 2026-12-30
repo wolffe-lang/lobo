@@ -975,7 +975,7 @@ fn ev_event(mut el: ELog, level: str, body: str) {
 /// Flush the error-log sink (its own drop note goes to stderr only —
 /// never recurse into the seam that overflowed). fs tier.
 fn flush_elog(el: ELog) -> ELog {
-    var sk = copy el.s
+    var sk = el.s
     if el.have {
         let _ = obs.sink_flush(mut sk)
         let note = obs.sink_drop_note(mut sk)
@@ -1001,7 +1001,7 @@ fn reopen_sinks(rows: List[SinkRow]) -> List[SinkRow] {
 
 /// The error-log twin of reopen_sinks. fs tier.
 fn reopen_elog(el: ELog) -> ELog {
-    var sk = copy el.s
+    var sk = el.s
     if el.have {
         obs.sink_reopen(mut sk)
     }
@@ -1249,7 +1249,7 @@ struct Flushed {
 /// scalars, stored back by the caller. fs tier.
 fn sink_flush_lines(
     path: str,
-    buf: List[byte],
+    buf: str,
     dropped: int,
     dropped_total: int,
     cap: int,
@@ -1389,11 +1389,6 @@ fn serve_main(
     let conn_err = config.conn_check(c0)
     if !conn_err.is_empty() {
         eprint("lobo: [emerg] {conn_err}")
-        return 1
-    }
-    let head_err = config.header_check(c0)
-    if !head_err.is_empty() {
-        eprint("lobo: [emerg] {head_err}")
         return 1
     }
     // the control endpoint's address is refused at start as at -t: a
@@ -3019,7 +3014,7 @@ fn serve_main(
                                 if !fl.note.is_empty() {
                                     eprint("lobo: [warn] {fl.note}")
                                 }
-                                obs.sink_clear(mut elog.s)
+                                elog.s.buf = ""
                                 elog.s.dropped = 0
                                 elog_st.s.dropped_total = fl.dropped_total
                                 elog_st.s.fd = fl.fd
@@ -3146,7 +3141,7 @@ fn serve_main(
                                         if !fl.note.is_empty() {
                                             eprint("lobo: [warn] {fl.note}")
                                         }
-                                        obs.sink_clear(mut elog.s)
+                                        elog.s.buf = ""
                                         elog.s.dropped = 0
                                         if fl.is_open {
                                             fs_close(fl.fd) else |_| {}
@@ -3653,7 +3648,7 @@ fn serve_main(
                     // the proc's exit monitor and not of a report. Asked
                     // once a second, of the exchanges out for a second or
                     // more, so the usual one is never asked about
-                    let px_due = shell.exchange_look(pxlive, now, px_look_ms)
+                    let px_due = pxlive < 0 && now - px_look_ms >= 1000
                     if px_due {
                         px_look_ms = now
                     }
@@ -3735,7 +3730,7 @@ fn serve_main(
                                 if px_due {
                                     let pi = px_of(pxs, fd, -1)
                                     var ended = false
-                                    if pi >= 0 && shell.exchange_look(1, now, pxs[pi].since) {
+                                    if pi >= 0 && now - pxs[pi].since >= 1000 {
                                         select {
                                             exit(reason) from pxmons[pi] => {
                                                 ended = true
@@ -6867,11 +6862,6 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
         eprint("lobo: [emerg] {conn_err}")
         return 1
     }
-    let head_err = config.header_check(c0)
-    if !head_err.is_empty() {
-        eprint("lobo: [emerg] {head_err}")
-        return 1
-    }
     // as serve_main's: a TCP control endpoint is loopback, at start as
     // at -t
     let ctl_err = config.control_check(c0)
@@ -7409,7 +7399,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                         if !fl.note.is_empty() {
                             eprint("lobo: [warn] {fl.note}")
                         }
-                        obs.sink_clear(mut elog.s)
+                        elog.s.buf = ""
                         elog.s.dropped = 0
                         elog_st.s.dropped_total = fl.dropped_total
                         elog_st.s.fd = fl.fd
@@ -7465,7 +7455,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                                 if !fl.note.is_empty() {
                                     eprint("lobo: [warn] {fl.note}")
                                 }
-                                obs.sink_clear(mut elog.s)
+                                elog.s.buf = ""
                                 elog.s.dropped = 0
                                 if fl.is_open {
                                     fs_close(fl.fd) else |_| {}

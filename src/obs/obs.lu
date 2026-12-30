@@ -172,81 +172,72 @@ pub fn seconds3(ms: int) -> str {
 // continuously by tools/lobo-logdiff)
 // ------------------------------------------------------------------
 
-/// `s`'s bytes on the end of `out`. Total.
-fn add(mut out: List[byte], s: str) {
-    for b in s.bytes() {
-        (mut out).push(b)
-    }
-}
-
 /// nginx `escape=default`: `"` and `\` and every byte outside
 /// 0x20..0x7E become `\xHH` (uppercase hex — probed: \x22, \x5C,
-/// \x08, \x1B, \x7F, \xC3\xA9 for é). Output is pure ASCII. A value
-/// with none of them is its own answer, a view; else the answer's bytes
-/// are collected once. Total.
+/// \x08, \x1B, \x7F, \xC3\xA9 for é). Output is pure ASCII. Total.
 pub fn esc_default(v: str) -> str {
-    var plain = true
+    var out = ""
+    var start: int = 0
+    var i: int = 0
     for b_raw in v.bytes() {
         let b = b_raw as int
-        if b < 32 || b == 34 || b == 92 || b >= 127 {
-            plain = false
+        let unsafe_b = b < 32 || b == 34 || b == 92 || b >= 127
+        if unsafe_b {
+            if i > start {
+                out = "{out}{v[start..i]}"
+            }
+            out = "{out}\\x{hex2(b)}"
+            start = i + 1
         }
+        i = i + 1
     }
-    if plain {
-        return v
+    if i > start {
+        out = "{out}{v[start..i]}"
     }
-    var out = List[byte]()
-    for b_raw in v.bytes() {
-        let b = b_raw as int
-        if b < 32 || b == 34 || b == 92 || b >= 127 {
-            add(mut out, "\\x{hex2(b)}")
-        } else {
-            (mut out).push(b_raw)
-        }
-    }
-    str_from_utf8(out) else |_| { "" }
+    out
 }
 
 /// nginx `escape=json`: `\"` `\\` `\b` `\f` `\n` `\r` `\t`, any other
 /// byte below 0x20 as `\u00HH` (uppercase hex — probed: );
 /// 0x7F and everything >= 0x80 stay RAW (probed — the oracle does not
 /// escape them, and neither do we: the compat door does what the
-/// oracle does). Built as `esc_default` is. Total.
+/// oracle does). Total.
 pub fn esc_json(v: str) -> str {
-    var plain = true
+    var out = ""
+    var start: int = 0
+    var i: int = 0
     for b_raw in v.bytes() {
         let b = b_raw as int
-        if b < 32 || b == 34 || b == 92 {
-            plain = false
+        let unsafe_b = b < 32 || b == 34 || b == 92
+        if unsafe_b {
+            if i > start {
+                out = "{out}{v[start..i]}"
+            }
+            if b == 34 {
+                out = "{out}\\\""
+            } else if b == 92 {
+                out = "{out}\\\\"
+            } else if b == 8 {
+                out = "{out}\\b"
+            } else if b == 12 {
+                out = "{out}\\f"
+            } else if b == 10 {
+                out = "{out}\\n"
+            } else if b == 13 {
+                out = "{out}\\r"
+            } else if b == 9 {
+                out = "{out}\\t"
+            } else {
+                out = "{out}\\u00{hex2(b)}"
+            }
+            start = i + 1
         }
+        i = i + 1
     }
-    if plain {
-        return v
+    if i > start {
+        out = "{out}{v[start..i]}"
     }
-    var out = List[byte]()
-    for b_raw in v.bytes() {
-        let b = b_raw as int
-        if b == 34 {
-            add(mut out, "\\\"")
-        } else if b == 92 {
-            add(mut out, "\\\\")
-        } else if b == 8 {
-            add(mut out, "\\b")
-        } else if b == 12 {
-            add(mut out, "\\f")
-        } else if b == 10 {
-            add(mut out, "\\n")
-        } else if b == 13 {
-            add(mut out, "\\r")
-        } else if b == 9 {
-            add(mut out, "\\t")
-        } else if b < 32 {
-            add(mut out, "\\u00{hex2(b)}")
-        } else {
-            (mut out).push(b_raw)
-        }
-    }
-    str_from_utf8(out) else |_| { "" }
+    out
 }
 
 // ------------------------------------------------------------------
@@ -956,7 +947,7 @@ pub fn event_fields(msg: str) -> str {
 /// the append handle between flushes.
 pub struct Sink {
     path: str,
-    buf: List[byte],
+    buf: str,
     cap: int,
     dropped: int,
     dropped_total: int,
@@ -972,15 +963,7 @@ pub fn sink_new(path: str, cap: int) -> Sink {
     if c <= 0 {
         c = 65536
     }
-    Sink {
-        path: path,
-        buf: List[byte](),
-        cap: c,
-        dropped: 0,
-        dropped_total: 0,
-        fd: 0,
-        is_open: false,
-    }
+    Sink { path: path, buf: "", cap: c, dropped: 0, dropped_total: 0, fd: 0, is_open: false }
 }
 
 /// Queue one rendered line (newline appended here). NEVER blocks and
@@ -993,12 +976,7 @@ pub fn sink_emit(mut s: Sink, line: str) {
         s.dropped_total = s.dropped_total + 1
         return
     }
-    // a push a byte: joined as text, the buffer would be copied whole for
-    // every line, and `buffer=` may make it large
-    for b in line.bytes() {
-        (mut s.buf).push(b)
-    }
-    (mut s.buf).push(10 as byte)
+    s.buf = "{s.buf}{line}\n"
 }
 
 /// Flush the buffer to the output with ONE bounded append (opening
@@ -1027,7 +1005,7 @@ pub fn sink_flush(mut s: Sink) -> bool {
         s.is_open = true
     }
     var ok = true
-    fs_write_chunk(s.fd, s.buf) else |_| {
+    fs_write_chunk(s.fd, s.buf.bytes()) else |_| {
         ok = false
     }
     if !ok {
@@ -1036,26 +1014,16 @@ pub fn sink_flush(mut s: Sink) -> bool {
         s.is_open = false
         return false
     }
-    s.buf = List[byte]()
+    s.buf = ""
     true
-}
-
-/// Empty the buffer: its lines were written by the caller. Total.
-pub fn sink_clear(mut s: Sink) {
-    s.buf = List[byte]()
 }
 
 /// Count the buffered lines as dropped and clear the buffer. Total.
 fn drop_buffer(mut s: Sink) {
-    var n: int = 0
-    for b in s.buf {
-        if b as int == 10 {
-            n = n + 1
-        }
-    }
+    let n = s.buf.count("\n")
     s.dropped = s.dropped + n
     s.dropped_total = s.dropped_total + n
-    s.buf = List[byte]()
+    s.buf = ""
 }
 
 /// Close the append fd (flushing first) so the NEXT flush reopens —
