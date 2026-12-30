@@ -1,0 +1,221 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! REQUESTS SENT AHEAD ARE ANSWERED WHOLE AND IN ORDER. A connection that
+//! already carries a client's next bytes is not read while an exchange
+//! waits (tests/proxy/sent_ahead_e2e.lu); nothing sent may be lost or
+//! moved by that. Against the real binary, with an upstream that answers
+//! 200 ms after each request with the path it was asked and the body it was
+//! sent, each case one connection:
+//!   * a body in the same write as its request, then a second request in
+//!     that write, once with a Content-Length and once chunked
+//!     (`ahead-body`, `ahead-chunked`);
+//!   * two whole requests in one write (`ahead-two`);
+//!   * two in one write, a third while the first waits, and a file
+//!     behind them (`ahead-later`);
+//!   * a client that has sent two and closes while the first waits: the
+//!     exchange ends by `proxy_read_timeout`, here 1 s, and its place is
+//!     free again (`ahead-closed`).
+//! Each failure prints an `ahead_order: FAILED — [row]` line as it
+//! happens; the last line names the last of them. Loopback only,
+//! OS-chosen ports; the scratch tree is cleared at the start and at the
+//! end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("ahead_order: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Whether port `hp` serves the file. Total.
+fn serves(hp: int) -> bool {
+    let c = net_connect("127.0.0.1:{hp}") else |_| {
+        return false
+    }
+    net_deadline(c, 2000) else |_| {}
+    net_write(c, "GET /r.html HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n") else |_| {}
+    var got = ""
+    while !got.ends_with("READY\n") {
+        let piece = net_read(c, 4096) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        got = "{got}{piece}"
+    }
+    net_close(c) else |_| {}
+    got.ends_with("READY\n")
+}
+
+/// One request at the upstream: read whole, answered 200 ms later with
+/// `<path>=<body>;`. Total.
+fn upstream(up: int) {
+    net_deadline(up, 3000) else |_| {}
+    let uc = net_accept(up) else |_| {
+        return
+    }
+    net_deadline(uc, 1000) else |_| {}
+    var got = ""
+    var want: int = -1
+    while want < 0 || got.len < want {
+        let piece = net_read(uc, 4096) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        got = "{got}{piece}"
+        let e = got.find("\r\n\r\n") else -1
+        if e >= 0 {
+            want = e + 4 + (if got.contains("Content-Length: 5\r\n") { 5 } else { 0 })
+        }
+    }
+    let e = got.find("\r\n\r\n") else 0
+    let line = got.words()
+    let path = if line.len > 1 { line[1] } else { "?" }
+    let body = "{path}={got[if e + 4 > got.len { got.len } else { e + 4 }..got.len]};"
+    time_sleep_ms(200)
+    net_write(uc, "HTTP/1.1 200 OK\r\nContent-Length: {body.len}\r\n\r\n{body}") else |_| {}
+    net_close(uc) else |_| {}
+}
+
+/// What `c` is sent until it ends with `tail`, or 3 s pass without a byte:
+/// the bodies alone, each answer's head cut away. Total.
+fn bodies(c: int, tail: str) -> str {
+    net_deadline(c, 3000) else |_| {}
+    var got = ""
+    while !got.ends_with(tail) {
+        let piece = net_read(c, 4096) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        got = "{got}{piece}"
+    }
+    var out = ""
+    for part in got.split("HTTP/1.1 ") {
+        let e = part.find("\r\n\r\n") else -1
+        if e >= 0 {
+            out = "{out}{part[e + 4..part.len]}"
+        }
+    }
+    out
+}
+
+/// One connection that writes `first`, then `later` while the first
+/// answer is awaited: what it is answered, with `asks` requests for the
+/// upstream. Total.
+fn told(hp: int, up: int, first: str, later: str, asks: int, tail: str) -> str {
+    let c = net_connect("127.0.0.1:{hp}") else |_| {
+        return "not connected"
+    }
+    net_write(c, first) else |_| {}
+    if !later.is_empty() {
+        time_sleep_ms(100)
+        net_write(c, later) else |_| {}
+    }
+    var i: int = 0
+    while i < asks {
+        upstream(up)
+        i = i + 1
+    }
+    let got = bodies(c, tail)
+    net_close(c) else |_| {}
+    got
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/ahead_order_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let up = net_listen("127.0.0.1:0") else |_| {
+        print("ahead_order: FAILED — no upstream port")
+        return 1
+    }
+    let upp = net_port(up) else |_| { 0 }
+    let hp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    fs_write_text(
+        "{d}/lobo.conf",
+        "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 16; }}\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; proxy_read_timeout 1s; }}\n  }}\n}}\n",
+    ) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        print("ahead_order: FAILED — lobo did not start")
+        return 1
+    }
+    var up_yet = false
+    var i: int = 0
+    while i < 200 && !up_yet {
+        up_yet = serves(hp)
+        time_sleep_ms(20)
+        i = i + 1
+    }
+    let h = "HTTP/1.1\r\nHost: h\r\n"
+    let two = "GET /p/1 {h}\r\nGET /p/2 {h}\r\n"
+    for k in [
+        (
+            "ahead-body",
+            "POST /p/1 {h}Content-Length: 5\r\n\r\nhelloGET /p/2 {h}\r\n",
+            "",
+            2,
+            "/p/1=hello;/p/2=;",
+        ),
+        (
+            "ahead-chunked",
+            "POST /p/1 {h}Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\nGET /p/2 {h}\r\n",
+            "",
+            2,
+            "/p/1=hello;/p/2=;",
+        ),
+        ("ahead-two", two, "", 2, "/p/1=;/p/2=;"),
+        ("ahead-later", two, "GET /p/3 {h}\r\nGET /r.html {h}\r\n", 3, "/p/1=;/p/2=;/p/3=;READY\n"),
+    ] {
+        let tail = if k.4.ends_with("READY\n") { "READY\n" } else { "/p/2=;" }
+        let got = told(hp, up, k.1, k.2, k.3, tail)
+        if got != k.4 {
+            note(mut fails, k.0, "answered `{got}` (wanted `{k.4}`)")
+        }
+    }
+    var cs = List[int]()
+    while cs.len < 7 {
+        let c = net_connect("127.0.0.1:{hp}") else |_| {
+            break
+        }
+        net_write(c, two) else |_| {}
+        (mut cs).push(c)
+    }
+    time_sleep_ms(300)
+    for c in cs {
+        net_close(c) else |_| {}
+    }
+    // the upstream takes none of them; each exchange has 1 s
+    time_sleep_ms(3000)
+    if cs.len < 7 || !serves(hp) {
+        note(mut fails, "ahead-closed", "{cs.len} connected; no file 3 s after they closed")
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("ahead_order: every request sent ahead answered whole and in order")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("ahead_order: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
