@@ -1795,6 +1795,7 @@ fn attempt_tls(
     date: str,
     keep: bool,
     notes: int,
+    watch: int,
     mut pacc: RunAcc,
 ) -> int ! {closed, io} {
     let up = net_connect("{phost}:{pport}") else |e| match e {
@@ -1827,7 +1828,7 @@ fn attempt_tls(
     // answers holds an exchange (the handshake's reads are
     // std.x.tls.client's own, which the watch can only stand in front
     // of)
-    var w = Watch { client: client, stop: notes, ms: read_ms, piped: false, carry: "" }
+    var w = Watch { client: watch, stop: notes, ms: read_ms, piped: false, carry: "" }
     var ww: int = 0
     up_wait(up, mut w) else |e| match e {
         timeout => { ww = 504 },
@@ -2140,6 +2141,7 @@ fn attempt(
     date: str,
     keep: bool,
     notes: int,
+    watch: int,
     mut pacc: RunAcc,
 ) -> int ! {closed, io} {
     let up = net_connect("{phost}:{pport}") else |e| match e {
@@ -2170,7 +2172,7 @@ fn attempt(
     }
     // lobo#103 (lobo#99): the waits that follow watch the client too, and
     // the loop's stop on the job socket the notes go to
-    var w = Watch { client: client, stop: notes, ms: read_ms, piped: false, carry: "" }
+    var w = Watch { client: watch, stop: notes, ms: read_ms, piped: false, carry: "" }
     let hr = read_up_head(up, mut w) else |e| match e {
         timeout => {
             up_close(notes, up)
@@ -2406,7 +2408,10 @@ pub fn run(
 /// (DER), loaded once at `prepare`. `owed` is the request's body
 /// when it had not all come at the hand-over (lobo#142, `owe`): the
 /// exchange reads it first, and each request in `reqs` is then a head
-/// left open for its framing (`finish`).
+/// left open for its framing (`finish`). `ahead`: the connection already
+/// holds bytes the client sent after this request, so the exchange reads
+/// no more of them; what one connection holds is then what one exchange
+/// read, however many requests are sent ahead.
 pub struct Job {
     fail: int,
     addr: str,
@@ -2416,6 +2421,7 @@ pub struct Job {
     token: str,
     date: str,
     keep: bool,
+    ahead: bool,
     anchors: List[byte],
     hosts: List[str],
     ports: List[int],
@@ -2478,6 +2484,7 @@ fn job_failed(code: int, addr: str, token: str, date: str) -> Job {
         token: token,
         date: date,
         keep: false,
+        ahead: false,
         anchors: List[byte](),
         hosts: List[str](),
         ports: List[int](),
@@ -2613,6 +2620,7 @@ pub fn prepare(
         token: token,
         date: date,
         keep: keep,
+        ahead: false,
         anchors: anchors,
         hosts: hosts,
         ports: ports,
@@ -2682,6 +2690,9 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
         send_gateway_error(client, j.fail, j.date, j.token)
         return true
     }
+    // a client whose sent-ahead bytes wait already is not read further
+    // (nor seen to close) until its answers have caught up with them
+    let watch = if j.ahead || !after.is_empty() { -1 } else { client }
     var last_status: int = 502
     var idx: int = 0
     let np = j.hosts.len
@@ -2714,6 +2725,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
                 j.date,
                 j.keep,
                 notes,
+                watch,
                 mut acc,
             )?
         } else {
@@ -2728,6 +2740,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
                 j.date,
                 j.keep,
                 notes,
+                watch,
                 mut acc,
             )?
         }
@@ -3171,7 +3184,7 @@ fn r_str(mut c: JobCur) -> str {
 
 /// The job as text, for the job socket. Total.
 pub fn job_text(j: Job) -> str {
-    let k = if j.keep { 1 } else { 0 }
+    let k = (if j.keep { 1 } else { 0 }) + (if j.ahead { 2 } else { 0 })
     var out = "{w_int(j.fail)}{w_str(j.addr)}{w_str(j.scheme)}{w_str(j.sni)}{w_int(j.read_ms)}{w_str(j.token)}{w_str(j.date)}{w_int(k)}{w_str(hex_of(j.anchors))}{w_int(j.hosts.len)}"
     var i: int = 0
     while i < j.hosts.len {
@@ -3198,7 +3211,9 @@ pub fn job_parse(s: str) -> Job ! {bad} {
     let read_ms = r_int(mut c)
     let token = r_str(mut c)
     let date = r_str(mut c)
-    let keep = r_int(mut c) == 1
+    // 1: keep; 2: ahead
+    let k0 = r_int(mut c)
+    let keep = k0 == 1 || k0 == 3
     let ahex = r_str(mut c)
     let n = r_int(mut c)
     if c.bad || n < 0 || ahex.len % 2 != 0 {
@@ -3255,6 +3270,7 @@ pub fn job_parse(s: str) -> Job ! {bad} {
         token: token,
         date: date,
         keep: keep,
+        ahead: k0 >= 2,
         anchors: anchors,
         hosts: hosts,
         ports: ports,

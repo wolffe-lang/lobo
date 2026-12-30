@@ -1,0 +1,75 @@
+//! check: run(exit=0, stdout="sent ahead ok\n")
+//! phase: run
+//! lanes: native checked
+//! stage-src: proxy http config resolver
+//!
+//! WHAT A CLIENT SENDS AHEAD IS READ ONCE. While an exchange waits on
+//! its upstream it reads what its client sends meanwhile, up to 4 KiB,
+//! and hands it back for the connection's next request. A connection that
+//! already carries such bytes is not read further (`Job.ahead`). One
+//! exchange with an upstream that accepts and never answers,
+//! `proxy_read_timeout 300ms`, the client's bytes there before it starts:
+//!   * nothing carried: the exchange reads them and stops watching;
+//!   * bytes carried: it leaves them in the socket, where the next read
+//!     finds them whole;
+//!   * the mark survives the job's text, and a job without it writes
+//!     the text it always wrote (tests/proxy/job_text_pin.lu).
+//! Lane: native and checked (sockets). Loopback only.
+
+use config
+use http
+use proxy
+use resolver
+
+/// One exchange for a client that has sent `more` ahead: what is left in
+/// the socket after it. Total.
+fn left(ahead: bool, more: str) -> str {
+    let up = net_listen("127.0.0.1:0") else |_| { return "no upstream" }
+    let port = net_port(up) else |_| { 0 }
+    let src = "http {{ server {{ listen 127.0.0.1:8080; location /up {{ proxy_pass http://127.0.0.1:{port}; proxy_read_timeout 300ms; }} }} }}"
+    let c = config.parse_str(src, "ahead.conf")
+    let req = http.parse_request("GET /up HTTP/1.1\r\nHost: h", http.default_limits()) else |_| {
+        return "no request"
+    }
+    var rs = resolver.new()
+    var job = proxy.prepare(
+        c,
+        req,
+        "",
+        proxy.plan(c, "/up"),
+        "127.0.0.1",
+        "lobo",
+        "D",
+        true,
+        mut rs,
+    )
+    job.ahead = ahead
+    let l = net_listen("127.0.0.1:0") else |_| { return "no listener" }
+    let lp = net_port(l) else |_| { 0 }
+    let client = net_connect("127.0.0.1:{lp}") else |_| { return "no client" }
+    let sock = net_accept(l) else |_| { return "no socket" }
+    net_write(client, more) else |_| {}
+    time_sleep_ms(50)
+    let sent = proxy.job_parse(proxy.job_text(job)) else |_| { return "the job does not read back" }
+    var acc = proxy.run_acc()
+    let _c = proxy.exchange(sock, sent, -1, mut acc) else |_| { true }
+    net_deadline(sock, 200) else |_| {}
+    let got = net_read(sock, 4096) else |_| { "" }
+    for fd in [sock, client, l, up] {
+        net_close(fd) else |_| {}
+    }
+    if acc.status != 504 { "status {acc.status}" } else { got }
+}
+
+fn main() -> int {
+    let more = "GET /next HTTP/1.1\r\nHost: h\r\n\r\n"
+    let a = left(false, more)
+    let b = left(true, more)
+    if !a.is_empty() || b != more {
+        print("nothing carried, left in the socket: `{a}`; bytes carried: `{b}`")
+    }
+    assert(a.is_empty(), "with nothing carried the exchange reads what the client sent")
+    assert(b == more, "with bytes carried the exchange leaves the socket unread")
+    print("sent ahead ok")
+    0
+}
