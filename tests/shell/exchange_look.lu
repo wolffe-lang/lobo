@@ -1,0 +1,42 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked lupin
+//! stage-src: shell config http
+//!
+//! WHEN THE LOOP ASKS WHETHER AN EXCHANGE HAS ENDED WITHOUT A REPORT.
+//! `shell.exchange_look` answers for a time since the last look, and for
+//! an exchange's own age: once a second, and never with none out. So the
+//! client of an exchange that ends silently is released within about two
+//! seconds. Pure, no socket and no process.
+
+use shell
+
+fn main() -> int {
+    var red: int = 0
+    // exchanges out, now, since, whether to ask
+    for k in [
+        (0, 10000, 0, false),
+        (1, 999, 0, false),
+        (1, 1000, 0, true),
+        (24, 5999, 5000, false),
+        (24, 6000, 5000, true),
+        (24, 60000, 5000, true),
+        // a clock that went back asks later, and does not trap
+        (
+            1,
+            0,
+            5000,
+            false,
+        ),
+    ] {
+        let got = shell.exchange_look(k.0, k.1, k.2)
+        if got != k.3 {
+            print("exchange_look: FAILED — {k.0} out at {k.1}, since {k.2}: {got} (wanted {k.3})")
+            red = red + 1
+        }
+    }
+    if red == 0 {
+        print("exchange_look: asked once a second")
+    }
+    red
+}
