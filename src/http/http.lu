@@ -1315,10 +1315,12 @@ pub fn utf8_parts(parts: List[List[byte]]) -> bool {
 /// digit bound, or the assembled body over `max_body`).
 /// Chunk sizes cross `parse_chunk_size`'s bounded gate, so a
 /// CVE-2013-2028-shaped huge size is a clean 400, never arithmetic.
+/// The content is collected once, as bytes, and made a `str` at the
+/// end: a `str` joined chunk by chunk would be copied whole for each.
 /// (W0602 allowed: two distinct statuses the caller writes.)
 #[allow(w0602)]
 pub fn decode_chunked(body: str, limits: Limits) -> str ! {malformed, too_large} {
-    var out = ""
+    var out = List[byte]()
     var pos: int = 0
     let n = body.len
     var guard: int = 0
@@ -1349,7 +1351,9 @@ pub fn decode_chunked(body: str, limits: Limits) -> str ! {malformed, too_large}
         if size == 0 {
             // last chunk: consume optional trailers up to the final
             // blank line, drop them (v0)
-            return out
+            return str_from_utf8(out) else |_| {
+                return malformed
+            }
         }
         if out.len + size > limits.max_body {
             return too_large
@@ -1361,7 +1365,9 @@ pub fn decode_chunked(body: str, limits: Limits) -> str ! {malformed, too_large}
         let chunk = body.get(pos..pos + size) else {
             return malformed
         }
-        out = "{out}{chunk}"
+        for b in chunk.bytes() {
+            (mut out).push(b)
+        }
         pos = pos + size
         // the CRLF after the chunk data
         let sep = body.get(pos..pos + 2) else {
