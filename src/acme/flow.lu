@@ -102,6 +102,19 @@ fn dial_ok(hostport: str) -> bool {
     hostport.starts_with("127.0.0.1:") || hostport.starts_with("localhost:")
 }
 
+/// `s`'s bytes on the end of `out`: an answer is collected so, once, and
+/// made a `str` when it is whole. Total.
+fn add(mut out: List[byte], s: str) {
+    for b in s.bytes() {
+        (mut out).push(b)
+    }
+}
+
+/// The collected answer as a `str`; each read was one. Total.
+fn text(out: List[byte]) -> str {
+    str_from_utf8(out) else |_| { "" }
+}
+
 /// One HTTP transaction: dial loopback, send `req`, read to close
 /// (the harness CA answers Connection: close). Deadline-bounded so a
 /// wedged CA is a named failure, never a hung serve loop. Rows: io
@@ -119,7 +132,7 @@ fn http_txn(hostport: str, req: str) -> str ! {io} {
         net_close(fd) else |_| {}
         return io
     }
-    var out = ""
+    var out = List[byte]()
     var reading = true
     while reading {
         let piece = net_read(fd, 4096) else |_| {
@@ -129,11 +142,11 @@ fn http_txn(hostport: str, req: str) -> str ! {io} {
         if piece.is_empty() {
             reading = false
         } else {
-            out = "{out}{piece}"
+            add(mut out, piece)
         }
     }
     net_close(fd) else |_| {}
-    out
+    text(out)
 }
 
 // ------------------------------------------------------------------
@@ -220,7 +233,7 @@ fn tls_txn(hostport: str, req: str, ca_root: str) -> str ! {io} {
         tlsc.close(take cli) else |_| {}
         return io
     }
-    var out = ""
+    var out = List[byte]()
     var reading = true
     while reading {
         var got = List[byte]()
@@ -252,19 +265,19 @@ fn tls_txn(hostport: str, req: str, ca_root: str) -> str ! {io} {
         }
         got = piece
         if reading {
-            let text = str_from_utf8(got) else |_| {
+            let piece1 = str_from_utf8(got) else |_| {
                 reading = false
                 ""
             }
-            if text.is_empty() {
+            if piece1.is_empty() {
                 reading = false
             } else {
-                out = "{out}{text}"
+                add(mut out, piece1)
             }
         }
     }
     tlsc.close(take cli) else |_| {}
-    out
+    text(out)
 }
 
 /// The operator hint that follows a NAMED ACME-directory TLS refusal —
@@ -468,7 +481,7 @@ pub fn js_str(body: str, key: str) -> str {
     if q < 0 {
         return ""
     }
-    var out = ""
+    var out = List[byte]()
     var esc = false
     var i = q + 1
     let bytes6 = after.bytes()
@@ -477,19 +490,17 @@ pub fn js_str(body: str, key: str) -> str {
         let b = bytes6[i]
         if esc {
             if b as int == 110 {
-                out = "{out}\n"
-            } else {
-                let piece = after.get(i..i + 1) else ""
-                out = "{out}{piece}"
+                (mut out).push(10 as byte)
+            } else if b as int < 128 {
+                (mut out).push(b)
             }
             esc = false
         } else if b as int == 92 {
             esc = true
         } else if b as int == 34 {
-            return out
-        } else {
-            let piece = after.get(i..i + 1) else ""
-            out = "{out}{piece}"
+            return text(out)
+        } else if b as int < 128 {
+            (mut out).push(b)
         }
         i = i + 1
     }
