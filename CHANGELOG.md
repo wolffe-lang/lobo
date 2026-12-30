@@ -64,6 +64,9 @@ to the next server.** When the first server of an upstream closes without an
 answer and the next one gives it, the requests that came meanwhile are
 answered after it, whole and in order.
 
+**An upstream's answer that breaks off is a 502**, to the client and in the
+access log. The next server is not asked, as before.
+
 **An interim response is not relayed as the answer.** lobo passes over an
 upstream's 1xx responses and relays the final one (RFC 9110 section 15.2),
 as nginx does by default. An upstream that ends after a 1xx has given no

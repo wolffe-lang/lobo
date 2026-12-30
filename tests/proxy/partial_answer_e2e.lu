@@ -1,0 +1,142 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! AN ANSWER THAT BREAKS OFF IS A 502. An upstream begins an answer and
+//! closes before its end. Against the real binary, on a connection each:
+//!   * inside a body with a Content-Length (`partial-length`);
+//!   * a chunked body without its last chunk (`partial-chunked`).
+//! The client is answered one 502, the connection closes, and the access
+//! log says 502 (`partial-log`).
+//! Each failure prints a `partial: FAILED — [row]` line as it happens;
+//! the last line names the last of them. Loopback only, OS-chosen ports;
+//! the scratch tree is cleared at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("partial: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Whether port `hp` serves the file. Total.
+fn serves(hp: int) -> bool {
+    let c = net_connect("127.0.0.1:{hp}") else |_| {
+        return false
+    }
+    net_deadline(c, 2000) else |_| {}
+    net_write(c, "GET /r.html HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n") else |_| {}
+    var got = ""
+    while !got.ends_with("READY\n") {
+        let piece = net_read(c, 4096) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        got = "{got}{piece}"
+    }
+    net_close(c) else |_| {}
+    got.ends_with("READY\n")
+}
+
+/// One request at the upstream, answered with `parts`, 50 ms apart, and
+/// the end of the connection. Total.
+fn upstream(up: int, parts: List[str]) {
+    net_deadline(up, 2000) else |_| {}
+    let uc = net_accept(up) else |_| {
+        return
+    }
+    net_deadline(uc, 1000) else |_| {}
+    let _r = net_read(uc, 4096) else |_| { "" }
+    for p in parts {
+        net_write(uc, p) else |_| {}
+        time_sleep_ms(50)
+    }
+    net_close(uc) else |_| {}
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/partial_answer_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let up = net_listen("127.0.0.1:0") else |_| {
+        print("partial: FAILED — no upstream port")
+        return 1
+    }
+    let upp = net_port(up) else |_| { 0 }
+    let hp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    let root = os_cwd() else |_| "."
+    fs_write_text(
+        "{d}/lobo.conf",
+        "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n  access_log {d}/a.log combined;\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n}}\n",
+    ) else |_| {}
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        print("partial: FAILED — lobo did not start")
+        return 1
+    }
+    var up_yet = false
+    var i: int = 0
+    while i < 200 && !up_yet {
+        up_yet = serves(hp)
+        time_sleep_ms(20)
+        i = i + 1
+    }
+    if !up_yet {
+        note(mut fails, "partial-ready", "lobo never served its file")
+    }
+    let h = "HTTP/1.1\r\nHost: h\r\n"
+    for k in [
+        ("partial-length", "Content-Length: 10\r\n\r\nabc"),
+        ("partial-chunked", "Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n"),
+    ] {
+        let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+        net_write(c, "GET /p/1 {h}\r\nGET /r.html {h}\r\n") else |_| {}
+        upstream(up, ["HTTP/1.1 200 OK\r\n{k.1}"])
+        net_deadline(c, 1500) else |_| {}
+        var got = ""
+        while !got.ends_with("READY\n") {
+            let piece = net_read(c, 4096) else |_| { "" }
+            if piece.is_empty() {
+                break
+            }
+            got = "{got}{piece}"
+        }
+        if !got.starts_with("HTTP/1.1 502 ") || got.count("HTTP/1.1 ") != 1 {
+            note(mut fails, k.0, "answered `{got}` (wanted one 502)")
+        }
+        net_close(c) else |_| {}
+    }
+    // written on the loop, so before the next answers
+    let _f = serves(hp)
+    time_sleep_ms(300)
+    let log = fs_read_text("{d}/a.log") else |_| { "" }
+    if log.count(" 502 ") != 2 {
+        note(mut fails, "partial-log", "the access log: `{log}` (wanted two 502)")
+    }
+    os_kill(child) else |_| {}
+    let _w = os_wait(child) else |_| { -1 }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("partial: an answer that breaks off is a 502")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("partial: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
