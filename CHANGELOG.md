@@ -52,6 +52,11 @@ body, an answer read from an upstream, a log line with bytes to escape, a
 path with dot segments and an answer from the ACME directory are each
 collected once. A proxied answer of 32 MiB is relayed whole (lobo#204).
 
+**A TLS handshake message has a longest length.** The fields of a ClientHello
+leave it room for 131,396 bytes (RFC 8446 section 4.1.2). A message that
+announces more is answered with a decode_error alert, and the connection
+closes.
+
 **Header buffers whose product does not fit are refused by name.** The count
 and the size of `large_client_header_buffers` can each fit in 64 bits when
 the two multiplied do not. `lobo -t` names such a pair, a start refuses it as
