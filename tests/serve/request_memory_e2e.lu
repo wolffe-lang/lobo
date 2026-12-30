@@ -192,22 +192,33 @@ fn main() -> int {
     let upp = net_port(up) else |_| { 0 }
     let file = "location / {{ root {d}/w; }}"
     let chunked = "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+    let field = "f".repeat(7900)
     for k in [
-        ("20,000 chunks of one byte", "1\r\nx\r\n".repeat(20000), 20000),
-        ("250 chunks of 4 KiB", "1000\r\n{"x".repeat(4096)}\r\n".repeat(250), 1024000),
+        ("20,000 chunks of one byte", "1\r\nx\r\n".repeat(20000), 20000, "", 1),
+        ("250 chunks of 4 KiB", "1000\r\n{"x".repeat(4096)}\r\n".repeat(250), 1024000, "", 1),
+        (
+            "a head of 23 KB for an upstream of 64 servers",
+            "1\r\nx\r\n",
+            1,
+            "X-A: {field}\r\nX-B: {field}\r\nX-C: {field}\r\n",
+            64,
+        ),
     ] {
         let hp = free_port() else |_| { 0 }
         let child = start(
             d,
             hp,
-            "  server {{\n    listen 127.0.0.1:{hp};\n    {file}\n    location /p/ {{ proxy_pass http://127.0.0.1:{upp}; }}\n  }}\n",
+            "  upstream u {{ {"server 127.0.0.1:{upp}; ".repeat(k.4)}}}\n  server {{\n    listen 127.0.0.1:{hp};\n    {file}\n    location /p/ {{ proxy_pass http://u; }}\n  }}\n",
         )
         if child < 0 {
             note(mut fails, "memory-ready", "{k.0}: lobo never served its file")
         } else {
             let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
             net_deadline(c, 10000) else |_| {}
-            net_write(c, "POST /p/x HTTP/1.1\r\nHost: x\r\n{chunked}{k.1}0\r\n\r\n") else |_| {}
+            net_write(
+                c,
+                "POST /p/x HTTP/1.1\r\nHost: x\r\n{k.3}{chunked}{k.1}0\r\n\r\n",
+            ) else |_| {}
             let u = upstream(up)
             let a = answer(c)
             if a.0 != 200 || u.0 != k.2 || u.1 != k.2 {

@@ -1,0 +1,71 @@
+//! check: run(exit=0, stdout="sink memory ok\n")
+//! phase: run
+//! lanes: native checked
+//! stage-src: obs
+//!
+//! WHAT A LOG BUFFER COSTS IS ITS SIZE. `access_log ... buffer=` sets how
+//! much one pass may hold, and may be large. 1,500 lines of 1 KB go into a
+//! sink of 16 MiB: all are kept, in order, and written whole, and the
+//! process grows by less than 256 MiB for them: by a few MiB as a
+//! program, by some 85 in the checked lane, which holds each byte in more
+//! room. Joined line by line they would be copied more than a thousand
+//! million bytes. Read from `VmHWM` where the host tells it, else from
+//! `ps`. fs tier.
+
+use obs
+
+/// The most resident memory this process has had, in KiB; -1 when it
+/// cannot be read. Total.
+fn resident_kb() -> int {
+    var line = ""
+    let t = fs_read_text("/proc/{os_pid()}/status") else |_| { "" }
+    for l in t.lines() {
+        if l.starts_with("VmHWM:") {
+            line = l
+        }
+    }
+    if line.is_empty() {
+        let f = "target/sink_memory/rss"
+        let c = os_spawn(["/bin/sh", "-c", "ps -o rss= -p {os_pid()} > {f}"]) else |_| {
+            return -1
+        }
+        let _w = os_wait(c) else |_| { -1 }
+        line = fs_read_text(f) else |_| { "" }
+    }
+    var v: int = 0
+    for b in line.bytes() {
+        let d = b as int
+        if d >= 48 && d <= 57 {
+            v = v * 10 + (d - 48)
+        }
+    }
+    if v > 0 { v } else { -1 }
+}
+
+fn main() -> !int {
+    let d = "target/sink_memory"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all(d)?
+    let line = "x".repeat(1020)
+    let before = resident_kb()
+    var s = obs.sink_new("{d}/a.log", 16777216)
+    var i: int = 0
+    while i < 1500 {
+        obs.sink_emit(mut s, "{i % 10}{line}")
+        i = i + 1
+    }
+    assert(s.dropped == 0, "all lines fit")
+    assert(obs.sink_flush(mut s), "the buffer is written")
+    let after = resident_kb()
+    let grown = after - before
+    if before < 0 || after < 0 || grown > 262144 {
+        print("the process grew by {grown} KiB ({before} to {after}; at most 262144)")
+    }
+    let got = fs_read_text("{d}/a.log")?
+    assert(got.len == 1500 * 1022, "every line written: {got.len}")
+    assert(got.starts_with("0xx") && got.ends_with("9{line}\n"), "in order")
+    assert(before >= 0 && after >= 0 && grown <= 262144, "grew by {grown} KiB")
+    fs_remove_dir_all(d) else |_| {}
+    print("sink memory ok")
+    0
+}
