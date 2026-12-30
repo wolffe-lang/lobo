@@ -47,6 +47,16 @@ as faulty; nginx answers the same.
 **A field value that holds a NUL is refused with 400**, on every path, as
 one that holds a CR is (RFC 9110 section 5.5); nginx answers the same.
 
+**Memory grows with what is received, not faster.** The content of a chunked
+body, an answer read from an upstream, a log line with bytes to escape, a
+path with dot segments and an answer from the ACME directory are each
+collected once. A proxied answer of 32 MiB is relayed whole (lobo#204).
+
+**Header buffers whose product does not fit are refused by name.** The count
+and the size of `large_client_header_buffers` can each fit in 64 bits when
+the two multiplied do not. `lobo -t` names such a pair, a start refuses it as
+`-t` does, and a reload to it is rejected.
+
 **The largest limits serve.** lobo serves under any `client_max_body_size`
 and `memory_budget` that `lobo -t` accepts, up to the largest.
 
