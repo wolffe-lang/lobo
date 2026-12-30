@@ -1795,7 +1795,7 @@ fn attempt_tls(
     date: str,
     keep: bool,
     notes: int,
-    watch: int,
+    mut w: Watch,
     mut pacc: RunAcc,
 ) -> int ! {closed, io} {
     let up = net_connect("{phost}:{pport}") else |e| match e {
@@ -1828,7 +1828,6 @@ fn attempt_tls(
     // answers holds an exchange (the handshake's reads are
     // std.x.tls.client's own, which the watch can only stand in front
     // of)
-    var w = Watch { client: watch, stop: notes, ms: read_ms, piped: false, carry: "" }
     var ww: int = 0
     up_wait(up, mut w) else |e| match e {
         timeout => { ww = 504 },
@@ -1993,8 +1992,6 @@ fn attempt_tls(
     }
     pacc.status = status_code_of(parsed.status_line)
     pacc.body_bytes = body.len
-    // lobo#107 (lobo#104): what the client pipelined meanwhile goes back
-    pacc.carry = w.carry
     let out = relay_response(parsed, body, token, date, keep)
     net_write(client, out)?
     0
@@ -2141,7 +2138,7 @@ fn attempt(
     date: str,
     keep: bool,
     notes: int,
-    watch: int,
+    mut w: Watch,
     mut pacc: RunAcc,
 ) -> int ! {closed, io} {
     let up = net_connect("{phost}:{pport}") else |e| match e {
@@ -2172,7 +2169,6 @@ fn attempt(
     }
     // lobo#103 (lobo#99): the waits that follow watch the client too, and
     // the loop's stop on the job socket the notes go to
-    var w = Watch { client: watch, stop: notes, ms: read_ms, piped: false, carry: "" }
     let hr = read_up_head(up, mut w) else |e| match e {
         timeout => {
             up_close(notes, up)
@@ -2277,10 +2273,6 @@ fn attempt(
     }
     pacc.status = status_code_of(parsed.status_line)
     pacc.body_bytes = body.len
-    // lobo#107 (lobo#104): what the client pipelined while this exchange
-    // waited goes back to the caller, which puts it in front of the
-    // connection's next read: the connection is kept, as nginx's
-    pacc.carry = w.carry
     let out = relay_response(parsed, body, token, date, keep)
     net_write(client, out)?
     0
@@ -2692,7 +2684,15 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
     }
     // a client whose sent-ahead bytes wait already is not read further
     // (nor seen to close) until its answers have caught up with them
-    let watch = if j.ahead || !after.is_empty() { -1 } else { client }
+    // One watch for the whole exchange: what the client sent during an
+    // attempt that failed is kept, and the attempts after it do not read
+    var w = Watch {
+        client: if j.ahead || !after.is_empty() { -1 } else { client },
+        stop: notes,
+        ms: j.read_ms,
+        piped: false,
+        carry: "",
+    }
     var last_status: int = 502
     var idx: int = 0
     let np = j.hosts.len
@@ -2725,7 +2725,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
                 j.date,
                 j.keep,
                 notes,
-                watch,
+                mut w,
                 mut acc,
             )?
         } else {
@@ -2740,7 +2740,7 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
                 j.date,
                 j.keep,
                 notes,
-                watch,
+                mut w,
                 mut acc,
             )?
         }
@@ -2748,10 +2748,9 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
         if st == 0 {
             // lobo#142: what followed an owed body in its reads is the
             // next request's start, in front of what came while the
-            // exchange waited
-            if !after.is_empty() {
-                acc.carry = "{after}{acc.carry}"
-            }
+            // exchange waited (lobo#107, lobo#104), whichever attempt
+            // read it: the connection is kept, as nginx's
+            acc.carry = if after.is_empty() { w.carry } else { "{after}{w.carry}" }
             return !j.keep
         }
         if st == 497 {
