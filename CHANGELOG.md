@@ -1,12 +1,99 @@
 # Changelog
 
-## Unreleased
+## 0.1.8 — 2026-12-29 — every number lobo receives is bounded before it is used; a header value that holds a carriage return is refused; a line of a chunked body ends in CRLF only; the archives carry their third-party notices; built with wolf 0.2.47
 
-**The archive says whose code it holds.** lobo contains wolf's runtime
-library, and with it Rust's standard library and the crates inside that. Each
-archive now ships `THIRD-PARTY-NOTICES` with their licence texts and, on
-Linux, those of the C start files. `tools/lobo-dist` refuses an archive
-without it.
+The ninth release. **Every number lobo reads from a client, an upstream,
+the ACME directory or its configuration is now checked before it is
+used**, and one that does not fit has a defined answer. **A request with
+a carriage return inside a header value is answered 400**; 0.1.7 accepted
+it. **A line of a chunked body ends in CRLF and in nothing else**; 0.1.7
+read past a lone line feed. Each archive carries the licence texts of the
+code it contains. The toolchain, the command line and the configuration
+format are 0.1.7's.
+
+### Upgrading from 0.1.7
+
+What an operator may notice:
+
+- A request whose header line ends CR CR LF, or holds a carriage return
+  anywhere inside a value, is answered 400 on every path, and the
+  connection closes. nginx 1.30.4 serves such a request, except where
+  the value is a `Host` that holds nothing else.
+- A chunked request body with a lone line feed or carriage return in a
+  chunk extension, in a trailer line, or in place of the final CRLF is
+  malformed: 400 on a proxied path, the path's usual answer elsewhere, and
+  the connection closes. nginx 1.30.4 refuses the same bodies.
+- Three requests that 0.1.7 served are refused, and the connection closes; a
+  client sees the status named here, as from nginx:
+  - 501 for a `Transfer-Encoding` that is `chunked` only after Unicode case
+    folding;
+  - 400 for any `Transfer-Encoding` on an HTTP/1.0 request;
+  - 400 for a NUL inside a header value.
+  A client that is still sending when one of these answers comes may see
+  its connection reset instead, as with any 400.
+- `lobo -t` refuses a size, count, time, port or upstream parameter that
+  does not fit in 64 bits, in nginx's words. A time of more than
+  4611686018427387903 milliseconds is refused too; nginx takes twice
+  that. A server started without `-t` reads such a value as the
+  directive's default. A `large_client_header_buffers` whose count and
+  size fit and whose product does not is refused at the start and at a
+  reload too.
+- An upstream response whose status code or `Content-Length` does not
+  fit is a 502, after the next upstream server has been tried.
+- An answer that an upstream breaks off is a 502, to the client and in the
+  access log; 0.1.7 wrote the status 599.
+- An upstream's 1xx responses are not sent on; the client gets the final one.
+- A POST, LOCK or PATCH to which the first server of an upstream gives no
+  answer is a 502; 0.1.7 sent it to the next server.
+
+Known and not fixed in 0.1.8. Two limits stay: a slow reader can delay
+other clients (lobo#166), and large chunked uploads to a proxied path are
+costly in processor time. A HEAD request through `proxy_pass` is answered
+502 when the upstream's answer names a `Content-Length`, and so is a 304
+that names one.
+
+Then the upgrade itself:
+
+1. Install 0.1.8 (below) or unpack the archive over a copy of your
+   prefix. `lobo -v` must print `lobo/0.1.8`.
+2. Test your configuration with the new binary: `lobo -t -c
+   conf/lobo.conf`.
+3. Stop the old server and start the new one, soon after the install:
+   `lobo -s stop -c conf/lobo.conf`, then `lobo -c conf/lobo.conf
+   serve`. A reload keeps the running binary.
+
+### Install
+
+```sh
+brew trust wolffe-lang/wolf            # macOS arm64; once, before the tap
+brew tap   wolffe-lang/wolf
+brew install lobo
+yay -S lobo-bin                        # Arch x86-64
+```
+
+or download the archive for your host, unpack it, and run it in place:
+
+```sh
+tar -xzf lobo-0.1.8-x86_64-unknown-linux-gnu.tar.gz   # macOS: lobo-0.1.8-aarch64-apple-darwin
+cd lobo-0.1.8-x86_64-unknown-linux-gnu
+./lobo -v
+./lobo -t -c conf/lobo.conf
+./lobo -c conf/lobo.conf serve      # then: curl -i http://127.0.0.1:8080/
+```
+
+The Linux archive needs glibc 2.34 or newer. `GETTING-STARTED.md` in the
+archive is the learner path.
+
+### `lobo -v`
+
+```
+lobo version: lobo/0.1.8 (built with wolf 0.2.47, pin 14ed91f)
+```
+
+The pins are 0.1.7's: wolf 0.2.47 (`14ed91f`), lupin 0.1.63 (`2becebc`)
+and wolf-std `20e8dab`.
+
+### Numbers and header values
 
 **Chunk sizes are bounded the same way everywhere.** Every reader of a
 chunked body now counts a chunk size's digits before it converts them: at
@@ -105,6 +192,30 @@ in 64 bits fails that attempt**, and the next is scheduled as usual.
 upstream parameter of more than 64 bits, and a time of more than
 4611686018427387903 milliseconds, is an invalid value. A server
 started without `-t` reads it as the directive's default.
+
+### The archives carry third-party notices
+
+**The archive says whose code it holds.** lobo contains wolf's runtime
+library, and with it Rust's standard library and the crates inside that. Each
+archive now ships `THIRD-PARTY-NOTICES` with their licence texts and, on
+Linux, those of the C start files. `tools/lobo-dist` refuses an archive
+without it.
+
+### The hosts, and what is still known wrong or limited
+
+The hosts are 0.1.7's: `x86_64-unknown-linux-gnu` and
+`aarch64-apple-darwin` archives; windows and linux aarch64 not built.
+
+- A proxied response is held in memory whole before it is sent on, at a few
+  times its size.
+- HEAD through `proxy_pass`, a 304 with a `Content-Length`, and large chunked
+  uploads, as named above.
+- Everything listed under 0.1.7 below still holds: memory over long
+  keep-alive runs (lobo#184), slow readers (lobo#166), a reload of files
+  only root may read, control connections over `unix:` endpoints,
+  `cert auto` under `user` (lobo#102), a proxied exchange's CPU cost
+  (lobo#100), per-server limits, logs and metrics (lobo#82), and the
+  limits follow-ups (lobo#87).
 
 ## 0.1.7 — 2026-12-22 — the Linux archive starts on glibc 2.34; a server block's own body and header limits apply to it; a refused method keeps the connection; a starting worker gets the orders it missed; built with wolf 0.2.47
 
