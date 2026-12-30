@@ -1229,7 +1229,10 @@ pub fn relay_response(up: UpResponse, body: str, token: str, date: str, keep: bo
         head = "{head}Content-Length: {body.len}\r\n"
     }
     head = "{head}Connection: {keep_token(keep)}\r\n"
-    // remaining upstream headers, in order, minus the special/hop-by-hop
+    // remaining upstream headers, in order, minus the special/hop-by-hop,
+    // collected once: a head has room for thousands
+    var out = List[byte]()
+    add(mut out, head)
     var i: int = 0
     for n in up.hnames {
         if n != "server" &&
@@ -1237,14 +1240,18 @@ pub fn relay_response(up: UpResponse, body: str, token: str, date: str, keep: bo
             n != "content-type" &&
             n != "content-length" &&
             !is_hop_by_hop(n) {
-            head = "{head}{relay_name(n)}: {up.hvals[i]}\r\n"
+            add(mut out, relay_name(n))
+            add(mut out, ": ")
+            add(mut out, up.hvals[i])
+            add(mut out, "\r\n")
         }
         i = i + 1
     }
+    let fields = text(out)
     if chunked {
-        return "{head}\r\n{chunk_frame(body)}"
+        return "{fields}\r\n{chunk_frame(body)}"
     }
-    "{head}\r\n{body}"
+    "{fields}\r\n{body}"
 }
 
 /// Frame `body` as a single chunked chunk plus the terminating zero
@@ -1399,6 +1406,37 @@ fn up_wait(conn: int, mut w: Watch) -> () ! {timeout, gone, stopped, io} {
     }
 }
 
+/// `s`'s bytes on the end of `buf`. What an upstream sends is collected
+/// so, once, and made a `str` when it is whole: a `str` joined read by
+/// read would be copied whole for each. Total.
+fn add(mut buf: List[byte], s: str) {
+    for b in s.bytes() {
+        (mut buf).push(b)
+    }
+}
+
+/// The collected reads as a `str`; each was one, so they are one
+/// together. Total.
+fn text(buf: List[byte]) -> str {
+    str_from_utf8(buf) else |_| { "" }
+}
+
+/// Where the first CRLFCRLF of `buf` starts, looked for from `from`; -1
+/// when there is none. Pure and total.
+fn head_end(buf: List[byte], from: int) -> int {
+    var i = if from > 0 { from } else { 0 }
+    while i + 3 < buf.len {
+        if buf[i] as int == 13 &&
+            buf[i + 1] as int == 10 &&
+            buf[i + 2] as int == 13 &&
+            buf[i + 3] as int == 10 {
+            return i
+        }
+        i = i + 1
+    }
+    -1
+}
+
 /// Read the upstream response head (bytes up to and excluding the
 /// CRLFCRLF) plus the leftover bytes after it, watching the client
 /// (`up_wait`). The read deadline must be armed on `conn` before
@@ -1407,12 +1445,15 @@ fn up_wait(conn: int, mut w: Watch) -> () ! {timeout, gone, stopped, io} {
 /// upstream, 502), `gone` (the client closed — 499, lobo#103), `stopped`
 /// (the loop's stop — 497, lobo#107), `io`.
 fn read_up_head(conn: int, mut w: Watch) -> (str, str) ! {timeout, closed, gone, stopped, io} {
-    var buf = ""
+    var buf = List[byte]()
+    var seen: int = 0
     loop {
-        let m = buf.find("\r\n\r\n") else -1
+        let m = head_end(buf, seen - 3)
         if m >= 0 {
-            return (buf[0..m], buf[m + 4..buf.len])
+            let whole = text(buf)
+            return (whole[0..m], whole[m + 4..whole.len])
         }
+        seen = buf.len
         if buf.len > 65536 {
             return io
         }
@@ -1428,7 +1469,7 @@ fn read_up_head(conn: int, mut w: Watch) -> (str, str) ! {timeout, closed, gone,
             utf8 => { return io },
             io => { return io },
         }
-        buf = "{buf}{piece}"
+        add(mut buf, piece)
     }
 }
 
@@ -1438,7 +1479,8 @@ fn read_up_head(conn: int, mut w: Watch) -> (str, str) ! {timeout, closed, gone,
 /// on); `gone` (the client closed, lobo#103); `stopped`. str-only
 /// (D8).
 fn read_up_length(conn: int, mut w: Watch, carry: str, want: int) -> str ! {gone, stopped, io} {
-    var buf = carry
+    var buf = List[byte]()
+    add(mut buf, carry)
     while buf.len < want {
         up_wait(conn, mut w) else |e| match e {
             gone => { return gone },
@@ -1449,15 +1491,15 @@ fn read_up_length(conn: int, mut w: Watch, carry: str, want: int) -> str ! {gone
         let piece = net_read(conn, 4096) else |_| {
             return io
         }
-        buf = "{buf}{piece}"
+        add(mut buf, piece)
     }
     // Same split-scalar class as serve's body reader — a
     // Content-Length from the upstream that falls mid-scalar would
-    // make `buf[0..want]` fault `bounds` (`[mem.str.get]`). `.get`
+    // make `[0..want]` fault `bounds` (`[mem.str.get]`). `.get`
     // closes the exchange cleanly (`io` → 502 at the caller) instead
     // of killing the worker; str-only (D8) upstream bodies on code-
     // point boundaries are unaffected.
-    buf.get(0..want) else {
+    text(buf).get(0..want) else {
         return io
     }
 }
@@ -1467,7 +1509,8 @@ fn read_up_length(conn: int, mut w: Watch, carry: str, want: int) -> str ! {gone
 /// client (`up_wait`). Rows: io; `gone` (the client closed, lobo#103);
 /// `stopped`.
 fn read_up_close(conn: int, mut w: Watch, carry: str, cap: int) -> str ! {gone, stopped, io} {
-    var buf = carry
+    var buf = List[byte]()
+    add(mut buf, carry)
     loop {
         if buf.len > cap {
             return io
@@ -1480,15 +1523,15 @@ fn read_up_close(conn: int, mut w: Watch, carry: str, cap: int) -> str ! {gone, 
             io => { return io },
         }
         if !waited {
-            return buf
+            return text(buf)
         }
         let piece = net_read(conn, 4096) else |e| match e {
-            closed => { return buf },
-            timeout => { return buf },
+            closed => { return text(buf) },
+            timeout => { return text(buf) },
             utf8 => { return io },
             io => { return io },
         }
-        buf = "{buf}{piece}"
+        add(mut buf, piece)
     }
 }
 
@@ -1638,12 +1681,15 @@ fn tls_read_head(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, str) ! {
     stopped,
     io,
 } {
-    var buf = ""
+    var buf = List[byte]()
+    var seen: int = 0
     loop {
-        let m = buf.find("\r\n\r\n") else -1
+        let m = head_end(buf, seen - 3)
         if m >= 0 {
-            return (buf[0..m], buf[m + 4..buf.len])
+            let whole = text(buf)
+            return (whole[0..m], whole[m + 4..whole.len])
         }
+        seen = buf.len
         if buf.len > 65536 {
             return io
         }
@@ -1658,7 +1704,7 @@ fn tls_read_head(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, str) ! {
             closed => { return closed },
             io => { return io },
         }
-        buf = "{buf}{piece}"
+        add(mut buf, piece)
     }
 }
 
@@ -1670,7 +1716,8 @@ fn tls_read_len(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, want: i
     stopped,
     io,
 } {
-    var buf = carry
+    var buf = List[byte]()
+    add(mut buf, carry)
     while buf.len < want {
         up_wait(up, mut w) else |e| match e {
             gone => { return gone },
@@ -1681,10 +1728,10 @@ fn tls_read_len(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, want: i
         let piece = tls_read_str(mut cli) else |_| {
             return io
         }
-        buf = "{buf}{piece}"
+        add(mut buf, piece)
     }
     // Split-scalar guard (read_up_length's twin, same reasoning).
-    buf.get(0..want) else {
+    text(buf).get(0..want) else {
         return io
     }
 }
@@ -1699,7 +1746,8 @@ fn tls_read_close(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, cap: 
     stopped,
     io,
 } {
-    var buf = carry
+    var buf = List[byte]()
+    add(mut buf, carry)
     loop {
         if buf.len > cap {
             return io
@@ -1712,14 +1760,14 @@ fn tls_read_close(mut cli: tlsc.Client, up: int, mut w: Watch, carry: str, cap: 
             io => { return io },
         }
         if !waited {
-            return buf
+            return text(buf)
         }
         let piece = tls_read_str(mut cli) else |e| match e {
-            closed => { return buf },
-            timeout => { return buf },
+            closed => { return text(buf) },
+            timeout => { return text(buf) },
             io => { return io },
         }
-        buf = "{buf}{piece}"
+        add(mut buf, piece)
     }
 }
 
