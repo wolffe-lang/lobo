@@ -1,0 +1,146 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! A HANDSHAKE MESSAGE IS NO LONGER THAN A CLIENTHELLO CAN BE. The length
+//! fields of a ClientHello (RFC 8446 §4.1.2) leave its body room for
+//! 131,396 bytes and no more. The real binary, asked on a `listen … ssl`
+//! port, before any key is agreed:
+//!   * a message that announces one byte more, and one that announces
+//!     16,777,215, are answered with a decode_error alert, and the
+//!     connection closes within 2 s (`hello-long`);
+//!   * one that announces 131,396 is waited for (`hello-fits`);
+//!   * a file is served after each (`hello-next`).
+//! Each failure prints a `hello_length: FAILED — [row]` line as it
+//! happens; the last line names the last of them. Loopback only,
+//! OS-chosen ports; the scratch tree is cleared at the start and at the
+//! end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    print("hello_length: FAILED — [{row}] {msg}")
+    (mut fails).push(row)
+}
+
+/// Whether a GET of the file is answered 200. Total.
+fn serves(port: int) -> bool {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return false
+    }
+    net_deadline(c, 3000) else |_| {}
+    net_write(c, "GET /r.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+    let r = net_read(c, 4096) else |_| { "" }
+    net_close(c) else |_| {}
+    r.starts_with("HTTP/1.1 200 ")
+}
+
+/// Send the start of a ClientHello that announces a body of `len` bytes,
+/// in one record of 64: the bytes answered, as numbers, and whether the
+/// connection closed within `ms`. Total.
+fn hello(port: int, len: int, ms: int) -> (str, bool) {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return ("not connected", true)
+    }
+    var b = List[byte]()
+    for v in [22, 3, 1, 0, 64, 1, len / 65536, len / 256 % 256, len % 256] {
+        (mut b).push(v as byte)
+    }
+    while b.len < 69 {
+        (mut b).push(3 as byte)
+    }
+    net_write_bytes(c, b) else |_| {}
+    net_deadline(c, ms) else |_| {}
+    var got = ""
+    var closed = false
+    var more = true
+    while more {
+        let piece = net_read_bytes(c, 64) else |e| match e {
+            closed => {
+                closed = true
+                List[byte]()
+            },
+            timeout => { List[byte]() },
+            io => {
+                closed = true
+                List[byte]()
+            },
+        }
+        more = !piece.is_empty()
+        for v in piece {
+            got = "{got} {v as int}"
+        }
+    }
+    net_close(c) else |_| {}
+    (got, closed)
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/hello_length_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let hp = free_port() else |_| { 0 }
+    let sp = free_port() else |_| { 0 }
+    let cp = free_port() else |_| { 0 }
+    let root = os_cwd() else |_| "."
+    let fx = "{root}/tests/tls/fixtures"
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n  }}\n  server {{\n    listen 127.0.0.1:{sp} ssl;\n    ssl_certificate {fx}/fullchain.pem;\n    ssl_certificate_key {fx}/leaf.key;\n    location / {{ root {d}/w; }}\n  }}\n}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| { -1 }
+    var up = false
+    let until = time_unix_ms() + 10000
+    while child >= 0 && !up && time_unix_ms() < until {
+        up = serves(hp)
+        if !up {
+            time_sleep_ms(50)
+        }
+    }
+    if !up {
+        note(mut fails, "hello-ready", "lobo never served its file")
+    } else {
+        for len in [131397, 16777215] {
+            let r = hello(sp, len, 2000)
+            // an alert record: fatal, decode_error
+            if r.0 != " 21 3 3 0 2 2 50" || !r.1 {
+                note(mut fails, "hello-long", "{len} announced: answered `{r.0}`, closed {r.1}")
+            }
+            if !serves(hp) {
+                note(mut fails, "hello-next", "after {len} announced")
+            }
+        }
+        let r = hello(sp, 131396, 500)
+        if !r.0.is_empty() || r.1 {
+            note(mut fails, "hello-fits", "131396 announced: answered `{r.0}`, closed {r.1}")
+        }
+        if !serves(hp) {
+            note(mut fails, "hello-next", "after 131396 announced")
+        }
+    }
+    if child >= 0 {
+        os_kill(child) else |_| {}
+        let _w = os_wait(child) else |_| { -1 }
+    }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("hello_length: a longer one refused at its header, the longest waited for")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("hello_length: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}

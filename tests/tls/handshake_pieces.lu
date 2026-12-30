@@ -24,7 +24,8 @@
 //!   5. a ClientHello with no X25519 key share fails with
 //!      handshake_failure (40), its plaintext alert sent;
 //!   6. a client Finished with one byte flipped fails with
-//!      bad_record_mac (20).
+//!      bad_record_mac (20), and one that announces 33 bytes, one more
+//!      than a SHA-256 digest has, with decode_error (50) at its header.
 //! Lane: native only. The fixtures are files (lupin is ruled out), and
 //! the checked tier's step budget does not cover curve25519 (the
 //! ssl_resolve_errors precedent). Fixture paths are repo-relative.
@@ -180,12 +181,13 @@ fn feed(mut h: tls.Hs, bytes: List[byte], size: int) -> Fed {
     Fed { send: sent, done_at: done_at, failed: failed, alert: alert, early: early }
 }
 
-/// One whole handshake in pieces of `size`. With `flip`, one byte of
-/// the client Finished's record is flipped and the server must refuse
-/// it; otherwise the session must open with the client's keys, and the
-/// application record sent right behind the Finished must wait in its
-/// buffer. Answers 0, or the number of the first check that failed.
-fn handshake_in_pieces(sc: config.SslConf, size: int, flip: bool) -> int {
+/// One whole handshake in pieces of `size`, by what the client sends
+/// `last`: its Finished "flipped" in one byte, or "long", the header of
+/// one byte too many, which the server must refuse; or "whole", when the
+/// session must open with the client's keys, and the application record
+/// sent right behind the Finished must wait in its buffer. Answers 0, or
+/// the number of the first check that failed.
+fn handshake_in_pieces(sc: config.SslConf, size: int, last: str) -> int {
     let cpriv = fill(32, 3)
     let ch = client_hello_of(cpriv, true)
     var h = tls.hs_begin(sc)
@@ -251,10 +253,32 @@ fn handshake_in_pieces(sc: config.SslConf, size: int, flip: bool) -> int {
     let th_sfin = handshake.transcript_hash(tr)
     let cfin = handshake.finished_for(chts, th_sfin)
     let crec = record.seal(record.traffic_key(chts, 32), record.traffic_iv(chts), 0, 22, cfin, 0)
-    if flip {
-        let last = crec[crec.len - 1] as int
+    if last == "long" {
+        // the header of a Finished one byte longer than a digest
+        var head = List[byte]()
+        for v in [20, 0, 0, 33] {
+            (mut head).push(v as byte)
+        }
+        let long = record.seal(
+            record.traffic_key(chts, 32),
+            record.traffic_iv(chts),
+            0,
+            22,
+            head,
+            0,
+        )
+        let b = feed(mut h, long, size)
+        assert(b.failed, "pieces of {size}: a Finished of 33 bytes was waited for")
+        assert(
+            b.alert == 50,
+            "pieces of {size}: a Finished of 33 bytes fails with decode_error (50), got {b.alert}",
+        )
+        return 0
+    }
+    if last == "flipped" {
+        let end = crec[crec.len - 1] as int
         var bad = part(crec, 0, crec.len - 1)
-        let flipped = if last % 2 == 0 { last + 1 } else { last - 1 }
+        let flipped = if end % 2 == 0 { end + 1 } else { end - 1 }
         (mut bad).push(flipped as byte)
         let b = feed(mut h, bad, size)
         assert(b.failed, "pieces of {size}: a Finished with a flipped byte was accepted")
@@ -325,8 +349,9 @@ fn main() -> int {
     assert(config.ssl_ok(sc), "the fixture pair resolves: {sc.err}")
 
     for size in [1, 7, 64] {
-        assert(handshake_in_pieces(sc, size, false) == 0, "pieces of {size}")
-        assert(handshake_in_pieces(sc, size, true) == 0, "pieces of {size}, flipped")
+        assert(handshake_in_pieces(sc, size, "whole") == 0, "pieces of {size}")
+        assert(handshake_in_pieces(sc, size, "flipped") == 0, "pieces of {size}, flipped")
+        assert(handshake_in_pieces(sc, size, "long") == 0, "pieces of {size}, too long")
     }
 
     // no X25519 key share: handshake_failure, the plaintext alert sent
