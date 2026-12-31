@@ -309,18 +309,39 @@ fn main() -> int {
         ("trailing_crlf", "GET /a HTTP/1.1\r\nHost: x\r\n"),
         ("tab_in_val", "GET / HTTP/1.1\r\nHost: x\r\nX-Tab: a\tb"),
         ("empty_val", "GET / HTTP/1.1\r\nHost: x\r\nX-Empty: "),
+        ("two_sp_after_colon", "GET / HTTP/1.1\r\nHost: x\r\nX-Two:  val"),
+        ("trail_sp_val", "GET / HTTP/1.1\r\nHost: x\r\nX-Trail: val "),
+        ("conn_upgrade_11", "GET / HTTP/1.1\r\nHost: x\r\nConnection: upgrade"),
         ("abs_form", "GET http://abs.test/p?q=1 HTTP/1.1\r\nHost: other.test"),
     ] {
         assert_both_paths(v.1, lim, two_srv, "ok", v.0)
     }
+    let rup = http.parse_request("GET / HTTP/1.1\r\nHost: x\r\nConnection: upgrade", lim) else |_| {
+        assert(false, "conn_upgrade_11 ok")
+        return 1
+    }
+    assert(rup.keepalive, "Connection: upgrade on HTTP/1.1 keeps the connection")
+    let r2s = http.parse_request("GET / HTTP/1.1\r\nHost: x\r\nX-Two:  val", lim) else |_| {
+        assert(false, "two_sp_after_colon ok")
+        return 1
+    }
+    assert(r2s.hvals[1] == "val", "two spaces after colon trimmed")
+    let rts = http.parse_request("GET / HTTP/1.1\r\nHost: x\r\nX-Trail: val ", lim) else |_| {
+        assert(false, "trail_sp_val ok")
+        return 1
+    }
+    assert(rts.hvals[1] == "val", "trailing space in value trimmed")
 
     // Classic RFC 9112 refusals and limits on both paths.
+    let del = str_from_utf8([127 as byte]) else |_| { "" }
     for bad in [
         ("empty", "", "malformed"),
         ("missing_host_11", "GET / HTTP/1.1\r\nAccept: */*", "malformed"),
         ("dup_host_11", "GET / HTTP/1.1\r\nHost: a\r\nHost: b", "malformed"),
         ("dup_host_10", "GET / HTTP/1.0\r\nHost: a\r\nHost: b", "malformed"),
         ("space_before_colon", "GET / HTTP/1.1\r\nHost : a", "malformed"),
+        ("empty_name", "GET / HTTP/1.1\r\nHost: a\r\n: x", "malformed"),
+        ("del_in_target", "GET /a{del}b HTTP/1.1\r\nHost: a", "malformed"),
         ("obs_fold_sp", "GET / HTTP/1.1\r\nHost: a\r\n continued", "malformed"),
         ("obs_fold_tab", "GET / HTTP/1.1\r\nHost: a\r\n\tcontinued", "malformed"),
         ("bare_lf", "GET / HTTP/1.1\nHost: a", "malformed"),
