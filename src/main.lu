@@ -1419,6 +1419,9 @@ fn serve_main(
         for line in config.vhost_notes(c0).lines() {
             eprint("lobo: [warn] {line}")
         }
+        for line in config.inert_notes(c0).lines() {
+            eprint("lobo: [warn] {line}")
+        }
     }
     // A HAND takes its control endpoint from the master's argv
     // (the config's `control` is the master's) and never touches the
@@ -3057,6 +3060,11 @@ fn serve_main(
                                 note = ng.note
                                 if ng.ok && ng.gen > curgen {
                                     took = true
+                                    if worker == 0 {
+                                        for line in config.inert_notes(ng.conf).lines() {
+                                            ev_log(mut elog, "warn", line)
+                                        }
+                                    }
                                     memo_drop = true
                                     newgen = ng.gen
                                     let nhash = shell.conf_hash(ng.conf)
@@ -3157,6 +3165,9 @@ fn serve_main(
                                     elog.json = elog_st.json
                                     elog.level = level_lit(elog_st.level)
                                 }
+                            }
+                            if !took && worker == 0 {
+                                ev_log(mut elog, "error", note)
                             }
                             reply(cc, "{note}\n")
                         } else if verb == "upgrade" {
@@ -6877,6 +6888,9 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
     for line in config.vhost_notes(c0).lines() {
         eprint("lobo: [warn] {line}")
     }
+    for line in config.inert_notes(c0).lines() {
+        eprint("lobo: [warn] {line}")
+    }
     let exe = os_exe() else |_| {
         eprint(
             "lobo: [emerg] cannot learn this executable's path (os_exe), so no worker can be started",
@@ -7425,6 +7439,9 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                         note = ng.note
                         if ng.ok && ng.gen > mgen {
                             took = true
+                            for line in config.inert_notes(ng.conf).lines() {
+                                ev_log(mut elog, "warn", line)
+                            }
                             let nhash = shell.conf_hash(ng.conf)
                             ev_event(mut elog, "notice", shell.ev_generation_draining(mgen, 0))
                             ev_event(mut elog, "notice", shell.ev_generation_loaded(ng.gen, nhash))
@@ -7473,6 +7490,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                             )
                         }
                     } else {
+                        ev_log(mut elog, "error", note)
                         reply(cc, "{note}\n")
                     }
                 } else if verb == "upgrade" {
