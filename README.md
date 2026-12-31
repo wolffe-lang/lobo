@@ -29,13 +29,22 @@ lobo -s stop -c conf/lobo.conf
 `lobo -v` prints the version and the compiler that built it:
 
 ```
-lobo version: lobo/0.1.8 (built with wolf 0.2.47, pin 14ed91f)
+lobo version: lobo/0.1.9 (built with wolf 0.2.47, pin 14ed91f)
 ```
 
-> **Version 0.1.8.** Static serving, reverse proxy, TLS, ACME, prefork
+> **Version 0.1.9.** Static serving, reverse proxy, TLS, ACME, prefork
 > workers, reload with connection draining, structured logs and a
 > control socket all work and are tested. It has not carried anyone's
 > production traffic. Please file what breaks.
+>
+> **Upgrade from any earlier version, and run `lobo -t` before you
+> restart: a setting that decides what a client may get and that lobo
+> does not carry out now stops the start.** Among them are `return`, `if`,
+> `rewrite`, `fastcgi_pass` and a location with a regular expression.
+> Up to 0.1.8 they were accepted and ignored, so scripts and hidden files
+> under `root` could be served.
+> [`docs/GETTING-STARTED.md`](docs/GETTING-STARTED.md) says what to do for
+> each.
 >
 > **Upgrade from 0.1.7: some malformed requests that it served are
 > refused, and `lobo -t` refuses a number that does not fit in 64
