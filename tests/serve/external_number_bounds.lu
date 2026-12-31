@@ -1,0 +1,130 @@
+//! check: run(exit=0, stdout="external_number_bounds: all bounded\n")
+//! phase: run
+//! lanes: native checked lupin
+//! conforms: err.union
+//! stage-src: serve budget conn tls proxy http config obs metrics resolver
+//!
+//! External integer fields across HTTP, discard, proxy, and config stay bounded within 64-bit signed arithmetic.
+
+use config
+use http
+use proxy
+use serve
+
+fn bytes_of(s: str) -> List[byte] {
+    var out = List[byte]()
+    for b in s.bytes() {
+        (mut out).push(b)
+    }
+    out
+}
+
+fn parse_req_err(raw: str, lim: http.Limits) -> str {
+    let _ = http.parse_request(raw, lim) else |e| match e {
+        malformed => { return "malformed" },
+        too_large => { return "too_large" },
+        unimplemented => { return "unimplemented" },
+        uri_too_long => { return "uri_too_long" },
+    }
+    "ok"
+}
+
+fn decode_err(body: str, lim: http.Limits) -> str {
+    let _ = http.decode_chunked(body, lim) else |e| match e {
+        malformed => { return "malformed" },
+        too_large => { return "too_large" },
+    }
+    "ok"
+}
+
+fn job_parse_ok(s: str) -> bool {
+    let _ = proxy.job_parse(s) else |_| {
+        return false
+    }
+    true
+}
+
+fn main() -> int {
+    let d20 = "99999999999999999999"
+    let d40 = "9999999999999999999999999999999999999999"
+    let h20 = "ffffffffffffffffffff"
+    let i64_max: int = 9223372036854775807
+
+    // 1. http.chunked_end enforces the 15-hex-digit signed-64 ceiling even when
+    // a caller passes a larger max_digits parameter, and guards i + size + 2.
+    assert(http.chunked_end(bytes_of("fffffffffffffff\r\n"), 20) == -1, "15-hex edge incomplete")
+    assert(http.chunked_end(bytes_of("8000000000000000\r\n"), 20) == -2, "16-hex past i64::MAX")
+    assert(http.chunked_end(bytes_of("1000000000000000\r\n"), 20) == -2, "16-hex past 15 digits")
+    assert(http.chunked_end(bytes_of("{h20}\r\n"), 32) == -2, "20-hex refused")
+
+    // 2. http.decode_chunked enforces the 15-hex-digit ceiling and subtraction-safe
+    // body and slice bounds even when limits carry max_body == i64::MAX.
+    var wide = http.default_limits()
+    wide.max_body = i64_max
+    wide.max_chunk_digits = 20
+    assert(decode_err("8000000000000000\r\n", wide) == "malformed", "decode 16-hex")
+    assert(decode_err("1000000000000000\r\n", wide) == "malformed", "decode 16-hex low")
+    assert(
+        decode_err("1\r\na\r\nfffffffffffffff\r\n", wide) == "malformed",
+        "decode large chunk truncated",
+    )
+
+    // 3. http.parse_request bounds Content-Length at 20 and 40 digits.
+    let lim = http.default_limits()
+    assert(
+        parse_req_err("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9223372036854775808", lim) ==
+            "too_large",
+        "req cl past i64::MAX",
+    )
+    assert(
+        parse_req_err("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: {d20}", lim) == "too_large",
+        "req cl 20 digits",
+    )
+    assert(
+        parse_req_err("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: {d40}", lim) == "too_large",
+        "req cl 40 digits",
+    )
+
+    // 4. serve.discard_scan checks t + n and t + 1 against cap before adding.
+    let ck = serve.discard_chunked()
+    let d_exact = serve.discard_scan(
+        ck,
+        0,
+        i64_max - 7,
+        bytes_of("7\r\n1234567\r\n0\r\n\r\n"),
+        0,
+        i64_max,
+    )
+    assert(!d_exact.bad && d_exact.end == 17, "discard exact cap at i64::MAX")
+
+    let d_over = serve.discard_scan(ck, 0, i64_max - 7, bytes_of("10\r\n"), 0, i64_max)
+    assert(d_over.bad, "discard chunk size pushing t past i64::MAX is bad")
+
+    let d_ext = serve.discard_scan(3, 0, i64_max, bytes_of("x"), 0, i64_max)
+    assert(d_ext.bad, "discard extension byte at t == i64::MAX is bad")
+
+    let d_trl = serve.discard_scan(8, 0, i64_max, bytes_of("X"), 0, i64_max)
+    assert(d_trl.bad, "discard trailer byte at t == i64::MAX is bad")
+
+    // 5. proxy.job_parse guards string lengths against c.at + n overflow.
+    assert(!job_parse_ok("0;9223372036854775807:x"), "job_parse refuses length i64::MAX")
+
+    // 6. config.status_euid bounds decimal accumulation before multiplying.
+    assert(
+        config.status_euid("Uid:\t0\t9223372036854775807\t0\t0\n") == i64_max,
+        "status_euid i64::MAX",
+    )
+    assert(
+        config.status_euid("Uid:\t0\t9223372036854775808\t0\t0\n") == -1,
+        "status_euid past i64::MAX",
+    )
+    assert(config.status_euid("Uid:\t0\t{d20}\t0\t0\n") == -1, "status_euid 20 digits")
+
+    // 7. Trunk's upstream response bounds stay in force.
+    let cl_past = proxy.parse_response("HTTP/1.1 200 OK\r\nContent-Length: 9223372036854775808")
+    assert(cl_past.status_line.is_empty(), "upstream cl past i64::MAX")
+    assert(proxy.status_code_of("HTTP/1.1 9223372036854775808 X") == -1, "status past i64::MAX")
+
+    print("external_number_bounds: all bounded")
+    0
+}
