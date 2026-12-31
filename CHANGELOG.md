@@ -9,9 +9,10 @@ could end the server. lobo#214 has the details.
 The eleventh release, with one repair. **On Linux, a client that sent several
 requests on one connection and left without reading the answers could end
 the process that served it.** With one worker, the default, that process is
-the whole server and nothing restarts it. Every release from 0.1.1 to 0.1.9
-has this fault on Linux; macOS is not affected. **Upgrade every lobo on
-Linux.**
+the whole server and nothing restarts it, unless lobo 0.1.5 or later was
+started as root: it then keeps a master above the worker, and the master
+starts another. Every release from 0.1.1 to 0.1.9 has this fault on Linux;
+macOS is not affected. **Upgrade every lobo on Linux.**
 
 The fault was in the runtime library of wolf (wolf-lang#1530), and wolf
 0.2.49 repairs it. The binary is built with that version, where 0.1.9 was
