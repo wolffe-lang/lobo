@@ -29,10 +29,10 @@ lobo -s stop -c conf/lobo.conf
 `lobo -v` prints the version and the compiler that built it:
 
 ```
-lobo version: lobo/0.1.9 (built with wolf 0.2.47, pin 14ed91f)
+lobo version: lobo/0.1.10 (built with wolf 0.2.49, pin 3ef6edd)
 ```
 
-> **Version 0.1.9.** Static serving, reverse proxy, TLS, ACME, prefork
+> **Version 0.1.10.** Static serving, reverse proxy, TLS, ACME, prefork
 > workers, reload with connection draining, structured logs and a
 > control socket all work and are tested. It has not carried anyone's
 > production traffic. Please file what breaks.
