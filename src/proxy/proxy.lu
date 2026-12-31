@@ -538,47 +538,39 @@ pub fn is_hop_by_hop(lname: str) -> bool {
 /// `expand_var` to resolve per request. PURE. Any block index may be
 /// -1 (no such block).
 pub fn set_headers(c: config.Conf, loc: int, srv: int, http_blk: int) -> (List[str], List[str]) {
-    var level: int = -2
-    if block_has_psh(c, loc) {
-        level = loc
-    } else if block_has_psh(c, srv) {
-        level = srv
-    } else if block_has_psh(c, http_blk) {
-        level = http_blk
-    }
     var names = List[str]()
     var vals = List[str]()
-    if level == -2 {
+    if collect_psh(c, loc, mut names, mut vals) {
         return (names, vals)
     }
-    var i: int = 0
-    let total = c.names.len
-    while i < total {
-        if c.names[i] == "proxy_set_header" && c.parent[i] == level && c.args_n[i] >= 2 {
-            let at = c.args_at[i]
-            (mut names).push(c.argp[at])
-            (mut vals).push(c.argp[at + 1])
-        }
-        i = i + 1
+    if collect_psh(c, srv, mut names, mut vals) {
+        return (names, vals)
     }
+    let _ = collect_psh(c, http_blk, mut names, mut vals)
     (names, vals)
 }
 
-/// Whether block `blk` directly holds any `proxy_set_header`. A `blk`
-/// of -1 (no such block) holds none. Total.
-fn block_has_psh(c: config.Conf, blk: int) -> bool {
+/// Collect all direct `proxy_set_header` directives under block `blk`
+/// into (`names`, `vals`), returning whether any were found. Total.
+fn collect_psh(c: config.Conf, blk: int, mut names: List[str], mut vals: List[str]) -> bool {
     if blk < 0 {
         return false
     }
-    var i: int = 0
-    let total = c.names.len
-    while i < total {
-        if c.names[i] == "proxy_set_header" && c.parent[i] == blk {
-            return true
+    let at = config.kid_first(c, blk)
+    let n = config.kid_count(c, blk)
+    var j: int = 0
+    var found = false
+    while j < n {
+        let r = c.kids[at + j]
+        if c.names[r] == "proxy_set_header" && c.args_n[r] >= 2 {
+            let a = c.args_at[r]
+            (mut names).push(c.argp[a])
+            (mut vals).push(c.argp[a + 1])
+            found = true
         }
-        i = i + 1
+        j = j + 1
     }
-    false
+    found
 }
 
 /// Expand the nginx variables lobo supports inside a proxy_set_header
@@ -756,8 +748,12 @@ pub struct Plan {
     http_blk: int,
     matched: str,
     pt: PassTarget,
+    host: str,
+    port: int,
+    addr: str,
     connect_ms: int,
     read_ms: int,
+    has_psh: bool,
     trust_path: str,
     ssl_name: str,
     resolver: str,
@@ -765,29 +761,11 @@ pub struct Plan {
     resolver_timeout_ms: int,
 }
 
-/// A timeout directive value in ms, taken from the innermost level
-/// (loc, else srv, else http) that sets it, else `deflt`, which one that
-/// does not fit reads as too. Total.
-fn timeout_ms(c: config.Conf, loc: int, srv: int, http_blk: int, name: str, deflt: int) -> int {
-    var t = config.child_arg1(c, loc, name) else ""
-    if t.is_empty() {
-        t = config.child_arg1(c, srv, name) else ""
-    }
-    if t.is_empty() {
-        t = config.child_arg1(c, http_blk, name) else ""
-    }
-    if t.is_empty() {
-        return deflt
-    }
-    let v = parse_time_ms(t)
-    if v < 0 { deflt } else { v }
-}
-
 /// Resolve the proxy plan for a decoded, normalized request `path`.
 /// PURE. Finds the best-matching location (longest plain prefix, `=`
 /// exact wins), checks it for a `proxy_pass`; absent → `is_proxy`
-/// false (static). Present → parses the target and the leg deadlines.
-/// Total.
+/// false (static). Present → reads the load-time prepared target and
+/// deadlines. Total.
 pub fn plan(c: config.Conf, path: str) -> Plan {
     plan_at(c, 0, path)
 }
@@ -810,8 +788,12 @@ pub fn plan_at(c: config.Conf, s: int, path: str) -> Plan {
             uri: "",
             err: "",
         },
+        host: "",
+        port: 80,
+        addr: "",
         connect_ms: 60000,
         read_ms: 60000,
+        has_psh: false,
         trust_path: "",
         ssl_name: "",
         resolver: "",
@@ -884,22 +866,37 @@ pub fn plan_at(c: config.Conf, s: int, path: str) -> Plan {
         return pl
     }
     pl.is_proxy = true
-    pl.pt = parse_pass(c, pp)
-    pl.connect_ms = timeout_ms(c, loc, srv, pl.http_blk, "proxy_connect_timeout", 60000)
-    pl.read_ms = timeout_ms(c, loc, srv, pl.http_blk, "proxy_read_timeout", 60000)
-    pl.trust_path = str_setting(c, loc, srv, pl.http_blk, "proxy_ssl_trusted_certificate")
-    pl.ssl_name = str_setting(c, loc, srv, pl.http_blk, "proxy_ssl_name")
+    pl.pt = PassTarget {
+        scheme: config.route_px_scheme(c, tbl),
+        authority: config.route_px_auth(c, tbl),
+        is_pool: config.route_px_is_pool(c, tbl),
+        has_uri: config.route_px_has_uri(c, tbl),
+        uri: config.route_px_uri(c, tbl),
+        err: config.route_px_err(c, tbl),
+    }
+    pl.host = config.route_px_host(c, tbl)
+    pl.port = config.route_px_port(c, tbl)
+    pl.addr = config.route_px_addr(c, tbl)
+    pl.connect_ms = config.route_px_connect_ms(c, tbl)
+    pl.read_ms = config.route_px_read_ms(c, tbl)
+    pl.has_psh = config.route_px_has_psh(c, tbl)
+    if pl.pt.scheme == "https" {
+        pl.trust_path = str_setting(c, loc, srv, pl.http_blk, "proxy_ssl_trusted_certificate")
+        pl.ssl_name = str_setting(c, loc, srv, pl.http_blk, "proxy_ssl_name")
+    }
     // The resolver in effect at the proxy_pass row (nearest
     // enclosing block that holds one), its `valid=` override and the
     // innermost `resolver_timeout`
-    let prow = config.child_row(c, loc, "proxy_pass")
-    if prow >= 0 {
-        let rr = config.resolver_row_for(c, prow)
-        if rr >= 0 {
-            pl.resolver = config.resolver_address(c, rr)
-            pl.resolver_valid_ms = config.resolver_valid_ms(c, rr)
+    if config.has_resolver(c) {
+        let prow = config.child_row(c, loc, "proxy_pass")
+        if prow >= 0 {
+            let rr = config.resolver_row_for(c, prow)
+            if rr >= 0 {
+                pl.resolver = config.resolver_address(c, rr)
+                pl.resolver_valid_ms = config.resolver_valid_ms(c, rr)
+            }
+            pl.resolver_timeout_ms = config.resolver_timeout_for(c, prow)
         }
-        pl.resolver_timeout_ms = config.resolver_timeout_for(c, prow)
     }
     pl
 }
@@ -946,6 +943,9 @@ fn peer_resolver(c: config.Conf, row: int) -> (str, int, int) {
 /// request whose path does not route to a proxy, or whose target is
 /// literal, or whose names are all fresh, needs nothing. Total.
 pub fn resolve_need(c: config.Conf, s: int, path: str, rs: resolver.Resolver, now: int) -> Need {
+    if !config.has_resolver(c) {
+        return no_need()
+    }
     // lobo#63 (F1): a config whose resolved route rows carry no
     // `proxy_pass` has no upstream to resolve, so every request on it
     // was decoding, normalizing and planning its path here a second
@@ -987,15 +987,15 @@ pub fn resolve_need(c: config.Conf, s: int, path: str, rs: resolver.Resolver, no
         }
         return no_need()
     }
-    let hp = split_hostport(pl.pt.authority)
-    if resolver.is_ip_literal(hp.0) || pl.resolver.is_empty() {
+    let host = pl.host
+    if resolver.is_ip_literal(host) || pl.resolver.is_empty() {
         return no_need()
     }
-    if resolver.is_fresh(rs, hp.0, now) {
+    if resolver.is_fresh(rs, host, now) {
         return no_need()
     }
     Need {
-        host: hp.0,
+        host: host,
         addr: pl.resolver,
         timeout_ms: pl.resolver_timeout_ms,
         valid_ms: pl.resolver_valid_ms,
@@ -1106,7 +1106,33 @@ fn upstream_text(
     owed: bool,
 ) -> str {
     let target = rewrite_target(pl.matched, pl.pt.has_uri, pl.pt.uri, req.path, req.query)
-    let proxy_host = "{phost}:{pport}"
+    let proxy_host = if !pl.pt.is_pool &&
+        phost == pl.host &&
+        pport == pl.port &&
+        !pl.addr.is_empty() {
+        pl.addr
+    } else {
+        "{phost}:{pport}"
+    }
+    let drop_cl = !body.is_empty() || owed
+    if !pl.has_psh {
+        var head = "{req.method} {target} HTTP/1.1\r\nHost: {proxy_host}\r\n"
+        var j: int = 0
+        for cn in req.hnames {
+            let framed_here = drop_cl && cn == "content-length"
+            if cn != "host" && !is_hop_by_hop(cn) && !framed_here {
+                head = "{head}{cn}: {req.hvals[j]}\r\n"
+            }
+            j = j + 1
+        }
+        if owed {
+            return head
+        }
+        if body.is_empty() {
+            return "{head}\r\n"
+        }
+        return "{head}Content-Length: {body.len}\r\n\r\n{body}"
+    }
     let xff = inbound_xff(req)
     let host_for_var = req.host
 
@@ -1139,7 +1165,7 @@ fn upstream_text(
     // `finish`, which writes the one Content-Length for it
     var j: int = 0
     for cn in req.hnames {
-        let framed_here = cn == "content-length" && (!body.is_empty() || owed)
+        let framed_here = drop_cl && cn == "content-length"
         if !is_hop_by_hop(cn) && !name_in(override_names, cn) && !framed_here {
             head = "{head}{cn}: {req.hvals[j]}\r\n"
         }
@@ -2605,24 +2631,20 @@ pub fn prepare(
             return job_failed(502, copy pl.pt.authority, token, date)
         }
     } else {
-        let hp = split_hostport(pl.pt.authority)
-        var dport = hp.1
-        if pl.pt.scheme == "https" && !pl.pt.authority.contains(":") {
-            // split_hostport's no-colon default is 80; https defaults 443
-            dport = 443
-        }
+        let dhost = pl.host
+        let dport = pl.port
         // A NAME under a resolver dials its cached addresses in
         // round-robin order (nginx's several-addresses rule); a held
         // failure is a 502 naming the host, never a dial of the text
         let ex = expand_peer(
             mut rs,
-            hp.0,
+            dhost,
             pl.resolver,
             pl.resolver_timeout_ms,
             pl.resolver_valid_ms,
         )
         if ex.len == 0 {
-            return job_failed(502, "{hp.0}:{dport}", token, date)
+            return job_failed(502, copy pl.addr, token, date)
         }
         var ei: int = 0
         while ei < ex.len {

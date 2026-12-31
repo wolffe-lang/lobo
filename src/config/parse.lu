@@ -72,6 +72,7 @@ pub struct Conf {
     err_line: int,
     ix_http: int,
     ix_server: int,
+    ix_has_res: bool,
     loc_row: List[int],
     loc_mod: List[str],
     loc_prefix: List[str],
@@ -85,6 +86,18 @@ pub struct Conf {
     rr_index_at: List[int],
     rr_index_n: List[int],
     rr_ranges: List[int],
+    rr_px_conn_ms: List[int],
+    rr_px_read_ms: List[int],
+    rr_px_psh: List[bool],
+    rr_px_scheme: List[str],
+    rr_px_auth: List[str],
+    rr_px_host: List[str],
+    rr_px_port: List[int],
+    rr_px_addr: List[str],
+    rr_px_has_uri: List[bool],
+    rr_px_uri: List[str],
+    rr_px_is_pool: List[bool],
+    rr_px_err: List[str],
     srv_rows: List[int],
     fence_body: List[int],
     fence_header_line: List[int],
@@ -135,6 +148,7 @@ fn empty_conf() -> Conf {
         err_line: 0,
         ix_http: -1,
         ix_server: -1,
+        ix_has_res: false,
         loc_row: List[int](),
         loc_mod: List[str](),
         loc_prefix: List[str](),
@@ -148,6 +162,18 @@ fn empty_conf() -> Conf {
         rr_index_at: List[int](),
         rr_index_n: List[int](),
         rr_ranges: List[int](),
+        rr_px_conn_ms: List[int](),
+        rr_px_read_ms: List[int](),
+        rr_px_psh: List[bool](),
+        rr_px_scheme: List[str](),
+        rr_px_auth: List[str](),
+        rr_px_host: List[str](),
+        rr_px_port: List[int](),
+        rr_px_addr: List[str](),
+        rr_px_has_uri: List[bool](),
+        rr_px_uri: List[str](),
+        rr_px_is_pool: List[bool](),
+        rr_px_err: List[str](),
         srv_rows: List[int](),
         fence_body: List[int](),
         fence_header_line: List[int](),
@@ -689,6 +715,241 @@ fn kid_index_at(c: Conf, blk: int) -> List[str] {
     out
 }
 
+/// `n` with the decimal digit `d` written after it, or -1 when no `int`
+/// holds that. Asked before the arithmetic; `n` of -1 stays -1. Total.
+fn px_with_digit(n: int, d: int) -> int {
+    if n < 0 || n > (9223372036854775807 - d) / 10 {
+        return -1
+    }
+    n * 10 + d
+}
+
+/// `n` units of `ms` each, or -1 past half of what an `int` holds (or
+/// for an `n` of -1). Total.
+fn px_time_in(n: int, ms: int) -> int {
+    if n < 0 || n > 4611686018427387903 / ms {
+        return -1
+    }
+    n * ms
+}
+
+/// Parse a proxy timeout value ("30s", "1m", "500ms", "10") into
+/// milliseconds, matching `proxy.parse_time_ms`: empty or a value past
+/// half of what an `int` holds defaults to 60000 ms. Total.
+fn px_time_ms(s: str) -> int {
+    if s.is_empty() {
+        return 60000
+    }
+    if s.ends_with("ms") {
+        let num = s[0..s.len - 2]
+        var m: int = 0
+        for b_raw in num.bytes() {
+            let b = b_raw as int
+            if b >= 48 && b <= 57 {
+                m = px_with_digit(m, b - 48)
+            }
+        }
+        let v = px_time_in(m, 1)
+        return if v >= 0 { v } else { 60000 }
+    }
+    var n: int = 0
+    var unit = "s"
+    for b_raw in s.bytes() {
+        let b = b_raw as int
+        if b >= 48 && b <= 57 {
+            n = px_with_digit(n, b - 48)
+        } else if b == 115 {
+            unit = "s"
+        } else if b == 109 {
+            unit = "m"
+        } else if b == 104 {
+            unit = "h"
+        }
+    }
+    let v = if unit == "m" {
+        px_time_in(n, 60000)
+    } else if unit == "h" {
+        px_time_in(n, 3600000)
+    } else {
+        px_time_in(n, 1000)
+    }
+    if v >= 0 { v } else { 60000 }
+}
+
+/// True when block `blk` declares at least one direct
+/// `proxy_set_header` directive with >= 2 args. Total.
+fn kid_has_psh(c: Conf, blk: int) -> bool {
+    let bucket = blk + 1
+    if bucket < 0 || bucket >= c.kid_at.len {
+        return false
+    }
+    let at = copy c.kid_at[bucket]
+    let n = copy c.kid_n[bucket]
+    var j: int = 0
+    while j < n {
+        let r = copy c.kids[at + j]
+        if c.names[r] == "proxy_set_header" && c.args_n[r] >= 2 {
+            return true
+        }
+        j = j + 1
+    }
+    false
+}
+
+/// True when an `upstream` block named `name` exists under `http` (or
+/// top-level when no `http` block exists). Total.
+fn px_pool_exists(c: Conf, name: str) -> bool {
+    if c.ix_http >= 0 {
+        let b = c.ix_http + 1
+        if b < c.kid_at.len {
+            let at = copy c.kid_at[b]
+            let n = copy c.kid_n[b]
+            var j: int = 0
+            while j < n {
+                let r = copy c.kids[at + j]
+                if c.names[r] == "upstream" && c.kinds[r] == "b" && c.args_n[r] >= 1 {
+                    if c.argp[c.args_at[r]] == name {
+                        return true
+                    }
+                }
+                j = j + 1
+            }
+        }
+        return false
+    }
+    var i: int = 0
+    while i < c.names.len {
+        if c.names[i] == "upstream" && c.kinds[i] == "b" && c.args_n[i] >= 1 {
+            if c.argp[c.args_at[i]] == name {
+                return true
+            }
+        }
+        i = i + 1
+    }
+    false
+}
+
+/// Split `host:port` at its last colon (matching `proxy.split_hostport`).
+/// Total.
+fn px_split_hp(addr: str) -> (str, int) {
+    let colon = addr.rfind(":") else -1
+    if colon < 0 {
+        return (addr, 80)
+    }
+    let host = addr[0..colon]
+    let ptext = addr[colon + 1..addr.len]
+    var port: int = 0
+    var ok = false
+    for b_raw in ptext.bytes() {
+        let b = b_raw as int
+        if b < 48 || b > 57 {
+            return (addr, 80)
+        }
+        port = px_with_digit(port, b - 48)
+        ok = true
+    }
+    if port < 0 || !ok {
+        return (host, 80)
+    }
+    (host, port)
+}
+
+/// Push an empty proxy-target row onto `c.rr_px_*`. Total.
+fn push_empty_px(mut c: Conf) {
+    (mut c.rr_px_conn_ms).push(60000)
+    (mut c.rr_px_read_ms).push(60000)
+    (mut c.rr_px_psh).push(false)
+    (mut c.rr_px_scheme).push("http")
+    (mut c.rr_px_auth).push("")
+    (mut c.rr_px_host).push("")
+    (mut c.rr_px_port).push(80)
+    (mut c.rr_px_addr).push("")
+    (mut c.rr_px_has_uri).push(false)
+    (mut c.rr_px_uri).push("")
+    (mut c.rr_px_is_pool).push(false)
+    (mut c.rr_px_err).push("")
+}
+
+/// Pre-parse a `proxy_pass` argument into `c.rr_px_*` at config load
+/// time (matching `proxy.parse_pass` and `proxy.split_hostport`). Total.
+fn push_parsed_px(mut c: Conf, pp: str, conn_ms: int, read_ms: int, psh: bool) {
+    (mut c.rr_px_conn_ms).push(conn_ms)
+    (mut c.rr_px_read_ms).push(read_ms)
+    (mut c.rr_px_psh).push(psh)
+    var scheme = "http"
+    var off: int = 0
+    if pp.starts_with("http://") {
+        off = 7
+    } else if pp.starts_with("https://") {
+        scheme = "https"
+        off = 8
+    } else {
+        let em = if pp.contains("$") {
+            "proxy_pass with a variable is named_error at v0 (nginx changes resolution mode entirely; honest refusal beats a half-right emulation)"
+        } else {
+            "proxy_pass scheme must be http:// or https:// at v0"
+        }
+        (mut c.rr_px_scheme).push(scheme)
+        (mut c.rr_px_auth).push("")
+        (mut c.rr_px_host).push("")
+        (mut c.rr_px_port).push(80)
+        (mut c.rr_px_addr).push("")
+        (mut c.rr_px_has_uri).push(false)
+        (mut c.rr_px_uri).push("")
+        (mut c.rr_px_is_pool).push(false)
+        (mut c.rr_px_err).push(em)
+        return
+    }
+    let rest = pp[off..pp.len]
+    var slash: int = -1
+    var has_colon = false
+    var i: int = 0
+    for b_raw in rest.bytes() {
+        let b = b_raw as int
+        if b == 36 {
+            (mut c.rr_px_scheme).push(scheme)
+            (mut c.rr_px_auth).push("")
+            (mut c.rr_px_host).push("")
+            (mut c.rr_px_port).push(80)
+            (mut c.rr_px_addr).push("")
+            (mut c.rr_px_has_uri).push(false)
+            (mut c.rr_px_uri).push("")
+            (mut c.rr_px_is_pool).push(false)
+            (mut c.rr_px_err).push(
+                "proxy_pass with a variable is named_error at v0 (nginx changes resolution mode entirely; honest refusal beats a half-right emulation)",
+            )
+            return
+        }
+        if slash < 0 {
+            if b == 47 {
+                slash = i
+            } else if b == 58 {
+                has_colon = true
+            }
+        }
+        i = i + 1
+    }
+    let auth = if slash < 0 { rest } else { rest[0..slash] }
+    let has_uri = slash >= 0
+    let uri = if slash < 0 { "" } else { rest[slash..rest.len] }
+    let is_pool = if !has_colon { px_pool_exists(c, auth) } else { false }
+    let hp = px_split_hp(auth)
+    var port = hp.1
+    if scheme == "https" && !has_colon {
+        port = 443
+    }
+    let addr = "{hp.0}:{port}"
+    (mut c.rr_px_scheme).push(scheme)
+    (mut c.rr_px_auth).push(auth)
+    (mut c.rr_px_host).push(hp.0)
+    (mut c.rr_px_port).push(port)
+    (mut c.rr_px_addr).push(addr)
+    (mut c.rr_px_has_uri).push(has_uri)
+    (mut c.rr_px_uri).push(uri)
+    (mut c.rr_px_is_pool).push(is_pool)
+    (mut c.rr_px_err).push("")
+}
+
 /// Derive the route index (lobo#14). ONE pass for the two first-block
 /// rows, a counting pass and a fill pass for the direct-children
 /// buckets, one walk of the first server's children for the location
@@ -707,6 +968,8 @@ fn build_index(mut c: Conf) {
             } else if c.ix_server < 0 && c.names[i] == "server" && c.ctx[i] == "http" {
                 c.ix_server = i
             }
+        } else if !c.ix_has_res && c.names[i] == "resolver" && c.args_n[i] >= 1 {
+            c.ix_has_res = true
         }
         i = i + 1
     }
@@ -840,6 +1103,28 @@ fn build_index(mut c: Conf) {
                 mr = kid_arg1_at(c, c.ix_http, "max_ranges")
             }
             (mut c.rr_ranges).push(ranges_value(mr))
+            if pp.is_empty() {
+                push_empty_px(mut c)
+            } else {
+                var pc = kid_arg1_at(c, blk, "proxy_connect_timeout")
+                if pc.is_empty() && blk != srv {
+                    pc = kid_arg1_at(c, srv, "proxy_connect_timeout")
+                }
+                if pc.is_empty() && c.ix_http >= 0 {
+                    pc = kid_arg1_at(c, c.ix_http, "proxy_connect_timeout")
+                }
+                var pr = kid_arg1_at(c, blk, "proxy_read_timeout")
+                if pr.is_empty() && blk != srv {
+                    pr = kid_arg1_at(c, srv, "proxy_read_timeout")
+                }
+                if pr.is_empty() && c.ix_http >= 0 {
+                    pr = kid_arg1_at(c, c.ix_http, "proxy_read_timeout")
+                }
+                let psh = kid_has_psh(c, blk) ||
+                    blk != srv && kid_has_psh(c, srv) ||
+                    c.ix_http >= 0 && kid_has_psh(c, c.ix_http)
+                push_parsed_px(mut c, pp, px_time_ms(pc), px_time_ms(pr), psh)
+            }
             t = t + 1
         }
         s = s + 1
@@ -863,6 +1148,7 @@ fn build_index(mut c: Conf) {
             mr0 = kid_arg1_at(c, c.ix_http, "max_ranges")
         }
         (mut c.rr_ranges).push(ranges_value(mr0))
+        push_empty_px(mut c)
     }
 }
 
@@ -920,6 +1206,118 @@ pub fn route_max_ranges(c: Conf, t: int) -> int {
         return -1
     }
     c.rr_ranges[t]
+}
+
+/// True when the configuration declares at least one `resolver`
+/// directive. An index read. Total.
+pub fn has_resolver(c: Conf) -> bool {
+    c.ix_has_res
+}
+
+/// Pre-resolved `proxy_connect_timeout` in milliseconds for route row
+/// `t` (default 60000). An index read. Total.
+pub fn route_px_connect_ms(c: Conf, t: int) -> int {
+    if t < 0 || t >= c.rr_px_conn_ms.len {
+        return 60000
+    }
+    c.rr_px_conn_ms[t]
+}
+
+/// Pre-resolved `proxy_read_timeout` in milliseconds for route row `t`
+/// (default 60000). An index read. Total.
+pub fn route_px_read_ms(c: Conf, t: int) -> int {
+    if t < 0 || t >= c.rr_px_read_ms.len {
+        return 60000
+    }
+    c.rr_px_read_ms[t]
+}
+
+/// True when any `proxy_set_header` directive is in effect for route
+/// row `t` (at location, server, or http level). An index read. Total.
+pub fn route_px_has_psh(c: Conf, t: int) -> bool {
+    if t < 0 || t >= c.rr_px_psh.len {
+        return false
+    }
+    c.rr_px_psh[t]
+}
+
+/// Pre-parsed `proxy_pass` scheme for route row `t` ("http" or "https").
+/// An index read. Total.
+pub fn route_px_scheme(c: Conf, t: int) -> str {
+    if t < 0 || t >= c.rr_px_scheme.len {
+        return "http"
+    }
+    c.rr_px_scheme[t]
+}
+
+/// Pre-parsed `proxy_pass` authority for route row `t`. An index read.
+/// Total.
+pub fn route_px_auth(c: Conf, t: int) -> str {
+    if t < 0 || t >= c.rr_px_auth.len {
+        return ""
+    }
+    c.rr_px_auth[t]
+}
+
+/// Pre-parsed `proxy_pass` host for route row `t`. An index read. Total.
+pub fn route_px_host(c: Conf, t: int) -> str {
+    if t < 0 || t >= c.rr_px_host.len {
+        return ""
+    }
+    c.rr_px_host[t]
+}
+
+/// Pre-parsed `proxy_pass` port for route row `t`. An index read. Total.
+pub fn route_px_port(c: Conf, t: int) -> int {
+    if t < 0 || t >= c.rr_px_port.len {
+        return 80
+    }
+    c.rr_px_port[t]
+}
+
+/// Pre-parsed `host:port` authority spelling for route row `t`. An
+/// index read. Total.
+pub fn route_px_addr(c: Conf, t: int) -> str {
+    if t < 0 || t >= c.rr_px_addr.len {
+        return ""
+    }
+    c.rr_px_addr[t]
+}
+
+/// Pre-parsed `proxy_pass` has_uri flag for route row `t`. An index
+/// read. Total.
+pub fn route_px_has_uri(c: Conf, t: int) -> bool {
+    if t < 0 || t >= c.rr_px_has_uri.len {
+        return false
+    }
+    c.rr_px_has_uri[t]
+}
+
+/// Pre-parsed `proxy_pass` URI component for route row `t`. An index
+/// read. Total.
+pub fn route_px_uri(c: Conf, t: int) -> str {
+    if t < 0 || t >= c.rr_px_uri.len {
+        return ""
+    }
+    c.rr_px_uri[t]
+}
+
+/// Pre-parsed `proxy_pass` upstream-pool flag for route row `t`. An
+/// index read. Total.
+pub fn route_px_is_pool(c: Conf, t: int) -> bool {
+    if t < 0 || t >= c.rr_px_is_pool.len {
+        return false
+    }
+    c.rr_px_is_pool[t]
+}
+
+/// Pre-parsed `proxy_pass` config error for route row `t` ("" when
+/// valid). An index read. Total.
+pub fn route_px_err(c: Conf, t: int) -> str {
+    if t < 0 || t >= c.rr_px_err.len {
+        return ""
+    }
+    c.rr_px_err[t]
 }
 
 /// The index list in effect for resolved route row `t` — the
