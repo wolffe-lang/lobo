@@ -213,7 +213,8 @@ hosts.
 [`docs/directives.md`](docs/directives.md) has a row for each of 122 nginx directives: 51 implemented, 42 planned and 29 refused by name when the configuration loads.
 <!-- the sentence above is derived from src/config/table.lu by tools/lobo-directives (--emit rewrites it, --check reds on drift); keep it on one line --> It lists every place lobo's behaviour
 differs from nginx's, and where it differs, lobo says so when the
-configuration loads.
+configuration loads: a setting that decides what a client may get and that
+lobo does not carry out stops the start, any other is named in a warning.
 
 Windows and linux-aarch64 builds do not exist yet. wolf's release
 tier refuses windows by name, and its native code generator does not

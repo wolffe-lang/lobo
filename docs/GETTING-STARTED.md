@@ -65,8 +65,9 @@ curl -i http://127.0.0.1:8080/
 ```
 
 answers `200`, `Server: lobo/0.1.8`, and the bytes of
-`html/index.html`. Edit `conf/lobo.conf` (it is an `nginx.conf`, and
-docs/directives.md is the directive table with its deltas), then:
+`html/index.html`. Edit `conf/lobo.conf` (it is written like an `nginx.conf`; lobo carries out
+only part of nginx's settings, see "Bringing an nginx configuration"
+below), then:
 
 ```sh
 ./lobo -s reload -c conf/lobo.conf     # loads the new config; connections drain, none drop
@@ -88,9 +89,35 @@ The stock config binds loopback on purpose. To serve a network,
 change `listen 127.0.0.1:8080;` to `listen 80;` (every interface, as
 nginx does), point `root` somewhere real, and run `-t` again. TLS is
 `ssl_certificate`/`ssl_certificate_key` as in nginx, or
-`cert auto` for built-in ACME (docs/directives.md, `cert`). Your
-certbot layout keeps working; docs/DIFFERENTIAL.md is the harness
-that proves it against a pinned real nginx on every commit.
+`cert auto` for built-in ACME (docs/directives.md, `cert`). Certificates that certbot writes load where they are; the
+`return 301` that certbot adds for the redirect to https does not, see the
+next section.
+
+## Bringing an nginx configuration
+
+Test it first: `./lobo -t -c your.conf`. lobo carries out only part of
+nginx's settings, and it answers in one of two ways.
+
+**It refuses to start**, and `-t` names the setting, the file and the
+line, when a setting decides what a client may get and lobo does not
+carry it out. Serving on without it would show what it hides. Do not only
+delete the line: what it protected is then served.
+
+| the setting | what you can do |
+|---|---|
+| `return 403;`, `return 404;`, `deny` | keep such files outside `root`; lobo has no rule that hides a file inside it |
+| `return 301 https://...;` | lobo sends no redirect; let another server answer on port 80, or do not listen there |
+| `location ~ ...`, `location ~* ...` | write a plain path, `location /api/ { ... }`, or an exact one, `location = /x { ... }` |
+| `fastcgi_pass`, `uwsgi_pass` | lobo runs no PHP and speaks HTTP only; put the application's own HTTP server behind `proxy_pass`, and keep scripts outside `root` |
+| a `location` inside a `location` | write both beside each other in the `server` block, each with its own `root`, `alias` or `proxy_pass` |
+| `try_files` | `try_files $uri $uri/ =404;` is what lobo does and is taken; no other form is |
+| `if`, `rewrite` | there is no replacement; keep nginx for that site |
+
+**It starts and warns**, once for each setting, when the setting changes
+only how something is sent: `keepalive_timeout`, `gzip`, `expires` and
+others marked `planned` in docs/directives.md. Read those lines too.
+`add_header` is among them: if your site relies on a header such as
+`Strict-Transport-Security`, lobo does not send it.
 
 ## Which hosts
 
