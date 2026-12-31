@@ -2,6 +2,10 @@
 
 ## 0.1.10 — 2026-12-31 — on Linux, a client that disconnects early no longer ends the server; built with wolf 0.2.49
 
+**On Linux, upgrade from every release from 0.1.1 to 0.1.9:** a client
+that sends several requests on one connection and leaves without reading
+could end the server. lobo#214 has the details.
+
 The eleventh release, with one repair. **On Linux, a client that closed its
 connection before it had read the answer could end the process that served
 it.** With one worker, the default, that process is the whole server and
