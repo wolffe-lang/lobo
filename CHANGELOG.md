@@ -103,7 +103,7 @@ Everything listed under 0.1.8 below still holds. A `server_name` with a
 regular expression is still only warned of: requests for it are answered by
 its listener's default server.
 
-## 0.1.8 — 2026-12-29 — every number lobo receives is bounded before it is used; a header value that holds a carriage return is refused; a line of a chunked body ends in CRLF only; the archives carry their third-party notices; built with wolf 0.2.47
+## 0.1.8 — 2026-12-30 — every number lobo receives is bounded before it is used; a header value that holds a carriage return is refused; a line of a chunked body ends in CRLF only; the archives carry their third-party notices; built with wolf 0.2.47
 
 **Upgrade from any earlier release.** 0.1.8 fixes three faults in 0.1.0
 to 0.1.7. One request could end a worker, malformed or by the memory it
