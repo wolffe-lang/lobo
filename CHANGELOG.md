@@ -1,5 +1,104 @@
 # Changelog
 
+## 0.1.9 — 2026-12-31 — a setting that decides what a client may get and that lobo does not carry out stops the start; every other one without effect is named in a warning; built with wolf 0.2.47
+
+The tenth release, with one repair. **lobo no longer accepts a setting
+that decides what a client may get and then ignores it.** Until now
+`location ~ \.php$ { fastcgi_pass ...; }` sent the source text of a script,
+and `location ~ /\. { return 404; }` served the hidden files it names;
+neither `lobo -t` nor the start said a word. Such a setting now stops the
+start by name. Every other setting that has no effect is named in a warning.
+
+### Upgrading from 0.1.8
+
+**Test your configuration with the new binary before you restart:**
+`lobo -t -c conf/lobo.conf`. It fails, and a start or a reload is refused,
+if the file holds one of these:
+
+- `return`, `if`, `rewrite` or `fastcgi_pass`;
+- a location with a regular expression, `location ~ ...` or
+  `location ~* ...`;
+- a location inside another location, or one whose modifier nginx does not
+  know;
+- `try_files`, except `try_files $uri $uri/ =404;` in a block without
+  `proxy_pass`, which is what lobo does anyway.
+
+lobo never carried these out. Do not only delete the line: what it was
+meant to hide is then still served. `GETTING-STARTED.md`, "Bringing an nginx
+configuration", says what to do for each. The stock configuration holds
+none of them.
+
+A reload to such a configuration is rejected, the reply and the error log
+name the setting, and the server serves on with the old one.
+
+Then the upgrade itself:
+
+1. Install 0.1.9 (below) or unpack the archive over a copy of your
+   prefix. `lobo -v` must print `lobo/0.1.9`.
+2. Test your configuration with the new binary, as above, and read its
+   warnings.
+3. Stop the old server and start the new one:
+   `lobo -s stop -c conf/lobo.conf`, then `lobo -c conf/lobo.conf
+   serve`. A reload keeps the running binary.
+
+### Install
+
+```sh
+brew trust wolffe-lang/wolf            # macOS arm64; once, before the tap
+brew tap   wolffe-lang/wolf
+brew install lobo
+yay -S lobo-bin                        # Arch x86-64
+```
+
+or download the archive for your host, unpack it, and run it in place:
+
+```sh
+tar -xzf lobo-0.1.9-x86_64-unknown-linux-gnu.tar.gz   # macOS: lobo-0.1.9-aarch64-apple-darwin
+cd lobo-0.1.9-x86_64-unknown-linux-gnu
+./lobo -v
+./lobo -t -c conf/lobo.conf
+./lobo -c conf/lobo.conf serve      # then: curl -i http://127.0.0.1:8080/
+```
+
+The Linux archive needs glibc 2.34 or newer. `GETTING-STARTED.md` in the
+archive is the learner path.
+
+### `lobo -v`
+
+```
+lobo version: lobo/0.1.9 (built with wolf 0.2.47, pin 14ed91f)
+```
+
+The pins are 0.1.8's: wolf 0.2.47 (`14ed91f`), lupin 0.1.63 (`2becebc`)
+and wolf-std `20e8dab`.
+
+### What changed
+
+**A setting that decides what a client may get is refused by name.** `deny`
+already was. `lobo -t` names the setting, the file and the line and exits 1;
+so do a start, with one worker or many, and a reload.
+
+**A setting that has no effect is named once.** `keepalive_timeout`,
+`add_header`, `gzip` and the others that `docs/directives.md` marks
+`planned` give one warning each, by `lobo -t`, at a start and at a reload,
+with the first place they stand in. `add_header` is among them: a header
+such as `Strict-Transport-Security` is not sent. A value that asks for what
+lobo does anyway, such as `gzip off`, gives none.
+
+**A location's modifier needs no space behind it.** `location =/x` and
+`location ^~/x/` are read as nginx reads them; lobo took them for paths
+that no request has.
+
+**A rejected reload says so in the error log**, with its reason.
+
+`docs/directives.md` marks `default_type` as implemented, which it was.
+
+### Still known wrong or limited
+
+Everything listed under 0.1.8 below still holds. A `server_name` with a
+regular expression is still only warned of: requests for it are answered by
+its listener's default server.
+
 ## 0.1.8 — 2026-12-29 — every number lobo receives is bounded before it is used; a header value that holds a carriage return is refused; a line of a chunked body ends in CRLF only; the archives carry their third-party notices; built with wolf 0.2.47
 
 The ninth release. **Every number lobo reads from a client, an upstream,
