@@ -40,7 +40,7 @@ class Case(unittest.TestCase):
         self.assertIn('REFUSED', got[1])
         self.assertIn(word, got[1])
 
-    def make(self, compiler='wolf 0.2.47 (wolfgang, pin 14ed91f)', host=MAC, runtime=None):
+    def make(self, compiler='wolf 0.2.49 (wolfgang, pin 3ef6edd)', host=MAC, runtime=None):
         out = self.dir / NOTICES
         got = tool('write', '--compiler', compiler, '--host', host, '--toolchain', runtime or self.dir, '--out', out)
         return got, out
