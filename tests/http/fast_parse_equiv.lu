@@ -1,0 +1,368 @@
+//! check: run(exit=0, stdout="fast parse equiv ok\n")
+//! phase: run
+//! lanes: native checked lupin
+//! conforms: err.union
+//! stage-src: http config
+//!
+//! Request head and chunked body parsing produces identical answers on the fast path and the full head walk, including every head and framing refusal.
+
+use config
+use http
+
+fn bytes_of(s: str) -> List[byte] {
+    var out = List[byte]()
+    for b in s.bytes() {
+        (mut out).push(b)
+    }
+    out
+}
+
+fn parse_tag(raw: str, lim: http.Limits) -> str {
+    let _ = http.parse_request(raw, lim) else |e| match e {
+        malformed => { return "malformed" },
+        too_large => { return "too_large" },
+        unimplemented => { return "unimplemented" },
+        uri_too_long => { return "uri_too_long" },
+    }
+    "ok"
+}
+
+fn parse_at_tag(raw: str, lim: http.Limits, two_srv: config.Conf) -> str {
+    let _ = http.parse_request_at(raw, lim, two_srv, "127.0.0.1:8080") else |e| match e {
+        malformed => { return "malformed" },
+        too_large => { return "too_large" },
+        unimplemented => { return "unimplemented" },
+        uri_too_long => { return "uri_too_long" },
+    }
+    "ok"
+}
+
+fn decode_tag(body: str, lim: http.Limits) -> str {
+    let _ = http.decode_chunked(body, lim) else |e| match e {
+        malformed => { return "malformed" },
+        too_large => { return "too_large" },
+    }
+    "ok"
+}
+
+fn assert_same_req(a: http.Request, b: http.Request, label: str) {
+    assert(
+        a.method == b.method &&
+            a.target == b.target &&
+            a.path == b.path &&
+            a.query == b.query &&
+            a.version == b.version &&
+            a.host == b.host &&
+            a.keepalive == b.keepalive &&
+            a.body_mode == b.body_mode &&
+            a.content_length == b.content_length &&
+            a.hnames.len == b.hnames.len &&
+            a.hvals.len == b.hvals.len,
+        "{label}: request fields match",
+    )
+    var i: int = 0
+    while i < a.hnames.len {
+        assert(
+            a.hnames[i] == b.hnames[i] && a.hvals[i] == b.hvals[i],
+            "{label}: header {i} matches",
+        )
+        i = i + 1
+    }
+}
+
+/// Assert `raw` produces `want` on both `parse_request` (fast path + fallback)
+/// and `parse_request_at` (two-server config -> direct `walk_head`). Total.
+fn assert_both_paths(raw: str, lim: http.Limits, two_srv: config.Conf, want: str, label: str) {
+    let p_fast = parse_tag(raw, lim)
+    let p_walk = parse_at_tag(raw, lim, two_srv)
+    assert(p_fast == want, "{label}: parse_request got {p_fast}, wanted {want}")
+    assert(p_walk == want, "{label}: parse_request_at got {p_walk}, wanted {want}")
+    if want == "ok" {
+        let ra = http.parse_request(raw, lim) else |_| {
+            assert(false, "{label}: parse_request ok")
+            return
+        }
+        let rb = http.parse_request_at(raw, lim, two_srv, "127.0.0.1:8080") else |_| {
+            assert(false, "{label}: parse_request_at ok")
+            return
+        }
+        assert_same_req(ra, rb, label)
+    }
+}
+
+/// Send a header-level refusal through both a fast-path-eligible prefix and a
+/// tab-bearing fallback prefix, comparing `parse_request` against `parse_request_at`.
+fn assert_refusal_both_shapes(
+    req_line: str,
+    tail: str,
+    lim: http.Limits,
+    two_srv: config.Conf,
+    want: str,
+    label: str,
+) {
+    let fast_shaped = "{req_line}\r\nX-Clean: ok\r\n{tail}"
+    let walk_shaped = "{req_line}\r\nX-Tab: a\tb\r\n{tail}"
+    assert_both_paths(fast_shaped, lim, two_srv, want, "{label}/fast-prefix")
+    assert_both_paths(walk_shaped, lim, two_srv, want, "{label}/walk-prefix")
+}
+
+fn main() -> int {
+    let lim = http.default_limits()
+    // Two server blocks on the same listener send `parse_request_at` directly
+    // through `walk_head` under identical default limits.
+    let two_srv = config.parse_str(
+        "http {{\n  server {{ listen 127.0.0.1:8080; server_name a.test; }}\n  server {{ listen 127.0.0.1:8080; server_name b.test; }}\n}}\n",
+        "two.conf",
+    )
+    assert(config.ok(two_srv) && config.server_count(two_srv) == 2, "two-server conf")
+
+    // 1. CR inside a header field value (RFC 9110 §5.5): refused on both paths.
+    assert_refusal_both_shapes(
+        "GET / HTTP/1.1",
+        "Host: x\r\nX-Val: v\r\r\nY: w",
+        lim,
+        two_srv,
+        "malformed",
+        "cr_ends_value",
+    )
+    assert_refusal_both_shapes(
+        "GET / HTTP/1.1",
+        "Host: x\r\r\nY: w",
+        lim,
+        two_srv,
+        "malformed",
+        "cr_ends_host",
+    )
+    assert_refusal_both_shapes(
+        "GET / HTTP/1.1",
+        "Host: x\r\nX:\r\r\nY: w",
+        lim,
+        two_srv,
+        "malformed",
+        "cr_alone",
+    )
+    assert_refusal_both_shapes(
+        "GET / HTTP/1.1",
+        "Host: x\r\nX-Val: a\rb\r\nY: w",
+        lim,
+        two_srv,
+        "malformed",
+        "cr_mid_value",
+    )
+    assert_refusal_both_shapes(
+        "GET / HTTP/1.1",
+        "Host: x\r\nX-Val: v\r",
+        lim,
+        two_srv,
+        "malformed",
+        "cr_at_eof",
+    )
+    assert_both_paths("GET / HTTP/1.1\r\nHost: a\rb", lim, two_srv, "malformed", "cr_mid_host")
+
+    // 2. NUL inside a header field value or request line (RFC 9110 §5.5): refused on both paths.
+    let nul = str_from_utf8([0 as byte]) else |_| { "" }
+    assert_refusal_both_shapes(
+        "GET / HTTP/1.1",
+        "Host: x\r\nX-Val: a{nul}b",
+        lim,
+        two_srv,
+        "malformed",
+        "nul_mid_value",
+    )
+    assert_refusal_both_shapes(
+        "GET / HTTP/1.1",
+        "Host: x\r\nX-Val: {nul}v",
+        lim,
+        two_srv,
+        "malformed",
+        "nul_start_value",
+    )
+    assert_refusal_both_shapes(
+        "GET / HTTP/1.1",
+        "Host: x\r\nX-Val: v{nul}",
+        lim,
+        two_srv,
+        "malformed",
+        "nul_end_value",
+    )
+    assert_refusal_both_shapes(
+        "GET / HTTP/1.1",
+        "Host: a{nul}b",
+        lim,
+        two_srv,
+        "malformed",
+        "nul_in_host",
+    )
+    assert_both_paths(
+        "GET /a{nul}b HTTP/1.1\r\nHost: x",
+        lim,
+        two_srv,
+        "malformed",
+        "nul_in_target",
+    )
+
+    // 3. Transfer-Encoding on HTTP/1.0 (RFC 9112 §6.1): refused on both paths.
+    assert_refusal_both_shapes(
+        "GET / HTTP/1.0",
+        "Host: x\r\nTransfer-Encoding: chunked",
+        lim,
+        two_srv,
+        "malformed",
+        "te_chunked_10",
+    )
+    assert_refusal_both_shapes(
+        "POST / HTTP/1.0",
+        "Transfer-Encoding: chunked",
+        lim,
+        two_srv,
+        "malformed",
+        "te_no_host_10",
+    )
+    assert_refusal_both_shapes(
+        "POST / HTTP/1.0",
+        "Host: x\r\nTransfer-Encoding: CHUNKED",
+        lim,
+        two_srv,
+        "malformed",
+        "te_upper_10",
+    )
+    assert_refusal_both_shapes(
+        "POST / HTTP/1.0",
+        "Host: x\r\nTransfer-Encoding: gzip",
+        lim,
+        two_srv,
+        "malformed",
+        "te_gzip_10",
+    )
+
+    // 4. Transfer coding name must be ASCII (RFC 9110 §5.6.2): non-ASCII folds are unimplemented.
+    assert_refusal_both_shapes(
+        "POST / HTTP/1.1",
+        "Host: x\r\nTransfer-Encoding: chun\u{212a}ed",
+        lim,
+        two_srv,
+        "unimplemented",
+        "te_kelvin_11",
+    )
+    assert_refusal_both_shapes(
+        "POST / HTTP/1.1",
+        "Host: x\r\nTransfer-Encoding: \u{212a}hunked",
+        lim,
+        two_srv,
+        "unimplemented",
+        "te_kelvin_lead_11",
+    )
+    assert_refusal_both_shapes(
+        "POST / HTTP/1.1",
+        "Host: x\r\nTransfer-Encoding: gzip",
+        lim,
+        two_srv,
+        "unimplemented",
+        "te_gzip_11",
+    )
+    assert_both_paths(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: CHUNKED",
+        lim,
+        two_srv,
+        "ok",
+        "te_ascii_upper_11",
+    )
+
+    // 5. Chunked body line endings strictly CRLF (RFC 9112 §2.2, §7.1).
+    assert(http.chunked_end(bytes_of("5;a\nb\r\nhello\r\n0\r\n\r\n"), 15) == -2, "ext lf")
+    assert(http.chunked_end(bytes_of("5;a\rb\r\nhello\r\n0\r\n\r\n"), 15) == -2, "ext cr")
+    assert(http.chunked_end(bytes_of("0\r\nX: 1\n\r\n"), 15) == -2, "trailer lf")
+    assert(http.chunked_end(bytes_of("0\r\nX: a\rb\r\n\r\n"), 15) == -2, "trailer cr")
+    assert(http.chunked_end(bytes_of("0\r\n\n\r\n"), 15) == -2, "final lf")
+    assert(http.chunked_end(bytes_of("0\r\n\rX"), 15) == -2, "final cr")
+    assert(decode_tag("5;a\nb\r\nhello\r\n0\r\n\r\n", lim) == "malformed", "decode ext lf")
+    assert(decode_tag("5;a\rb\r\nhello\r\n0\r\n\r\n", lim) == "malformed", "decode ext cr")
+    let decoded = http.decode_chunked("5;k=v\r\nhello\r\n0\r\nX-T: 1\r\n\r\n", lim) else |_| { "" }
+    assert(decoded == "hello", "valid chunked body decodes")
+    let norm = http.normalize_path("/a/b/../c/./d") else |_| { "" }
+    assert(norm == "/a/c/d", "normalize_path collapses dots")
+
+    // 6. Canonical fast-path requests match mixed-case OWS fallback and walk_head.
+    let clean_get = "GET /items/42?a=1&b=2 HTTP/1.1\r\nHost: example.test:8080\r\nUser-Agent: bench/1\r\nAccept: */*\r\nConnection: keep-alive\r\nAccept-Encoding: gzip\r\nCache-Control: no-cache\r\nPragma: no-cache\r\nRange: bytes=0-9\r\nIf-Modified-Since: Thu, 01 Jan 2026 00:00:00 GMT\r\nIf-None-Match: \"v1\"\r\nX-Custom: val"
+    let mixed_get = "GET /items/42?a=1&b=2 HTTP/1.1\r\nhOsT: \t example.test:8080 \t\r\nuSeR-aGeNt: bench/1\r\naCcEpT: */*\r\ncOnNeCtIoN: keep-alive\r\naCcEpT-eNcOdInG: gzip\r\ncAcHe-CoNtRoL: no-cache\r\npRaGmA: no-cache\r\nrAnGe: bytes=0-9\r\niF-mOdIfIeD-sInCe: Thu, 01 Jan 2026 00:00:00 GMT\r\niF-nOnE-mAtCh: \"v1\"\r\nx-CuStOm: val"
+    assert_both_paths(clean_get, lim, two_srv, "ok", "clean_get")
+    let rc = http.parse_request(clean_get, lim) else |_| {
+        assert(false, "clean_get ok")
+        return 1
+    }
+    let rm = http.parse_request(mixed_get, lim) else |_| {
+        assert(false, "mixed_get ok")
+        return 1
+    }
+    assert_same_req(rc, rm, "clean_get vs mixed_get")
+
+    // Valid fast-path and fallback shapes across HTTP/1.0, Connection, trailing CRLF, tabs.
+    for v in [
+        ("http10_default", "GET / HTTP/1.0\r\nHost: example.test"),
+        ("http10_no_host", "GET / HTTP/1.0"),
+        ("http10_ka", "GET / HTTP/1.0\r\nHost: example.test\r\nConnection: Keep-Alive"),
+        ("http11_close", "HEAD /doc?x=1?y=2 HTTP/1.1\r\nHost: example.test\r\nConnection: Close"),
+        (
+            "http11_two_conn",
+            "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nConnection: keep-alive",
+        ),
+        ("trailing_crlf", "GET /a HTTP/1.1\r\nHost: x\r\n"),
+        ("tab_in_val", "GET / HTTP/1.1\r\nHost: x\r\nX-Tab: a\tb"),
+        ("empty_val", "GET / HTTP/1.1\r\nHost: x\r\nX-Empty: "),
+        ("abs_form", "GET http://abs.test/p?q=1 HTTP/1.1\r\nHost: other.test"),
+    ] {
+        assert_both_paths(v.1, lim, two_srv, "ok", v.0)
+    }
+
+    // Classic RFC 9112 refusals and limits on both paths.
+    for bad in [
+        ("empty", "", "malformed"),
+        ("missing_host_11", "GET / HTTP/1.1\r\nAccept: */*", "malformed"),
+        ("dup_host_11", "GET / HTTP/1.1\r\nHost: a\r\nHost: b", "malformed"),
+        ("dup_host_10", "GET / HTTP/1.0\r\nHost: a\r\nHost: b", "malformed"),
+        ("space_before_colon", "GET / HTTP/1.1\r\nHost : a", "malformed"),
+        ("obs_fold_sp", "GET / HTTP/1.1\r\nHost: a\r\n continued", "malformed"),
+        ("obs_fold_tab", "GET / HTTP/1.1\r\nHost: a\r\n\tcontinued", "malformed"),
+        ("bare_lf", "GET / HTTP/1.1\nHost: a", "malformed"),
+        ("bad_ver", "GET / HTTP/2.0\r\nHost: a", "malformed"),
+        ("http09", "GET /", "malformed"),
+        (
+            "cl_and_te",
+            "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\nTransfer-Encoding: chunked",
+            "malformed",
+        ),
+        (
+            "dup_cl",
+            "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 1",
+            "malformed",
+        ),
+    ] {
+        assert_both_paths(bad.1, lim, two_srv, bad.2, bad.0)
+    }
+
+    var tight = http.default_limits()
+    tight.max_request_line = 20
+    tight.max_header_line = 16
+    tight.max_headers = 2
+    tight.max_header_total = 64
+    tight.max_body = 1024
+    tight.max_chunk_digits = 15
+    assert(
+        parse_tag("GET /0123456789abcdef HTTP/1.1\r\nHost: a", tight) == "uri_too_long" &&
+            parse_tag("get /0123456789abcdef HTTP/1.1\r\nHost: a", tight) == "uri_too_long",
+        "limit_uri_too_long fast vs walk",
+    )
+    assert(
+        parse_tag("GET / HTTP/1.1\r\nHost: 0123456789abcdef", tight) == "too_large" &&
+            parse_tag("GET / HTTP/1.1\r\nHost: \t0123456789abcdef", tight) == "too_large",
+        "limit_header_line fast vs walk",
+    )
+    assert(
+        parse_tag("GET / HTTP/1.1\r\nHost: a\r\nX-1: a\r\nX-2: b", tight) == "too_large" &&
+            parse_tag("GET / HTTP/1.1\r\nHost: a\r\nX-1: a\tb\r\nX-2: b", tight) == "too_large",
+        "limit_header_count fast vs walk",
+    )
+
+    print("fast parse equiv ok")
+    0
+}
