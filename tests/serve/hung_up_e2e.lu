@@ -1,0 +1,262 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! A CLIENT OR AN APPLICATION THAT HANGS UP NEVER ENDS THE SERVER. lobo
+//! writes a head and a body in one gathered write. On Linux, built with
+//! wolf before 0.2.49, that write ended the process by SIGPIPE when the
+//! other side had already closed (wolf-lang#1530); with one worker, the
+//! default, the process is the server. Against the real binary (`LOBO_BIN`,
+//! default target/lobo-debug), once with one worker and once with two:
+//!   * clients that ask and close without reading, one request each and
+//!     several in one write (`hung-page`);
+//!   * clients that ask an application behind the proxy which closes
+//!     without reading the request (`hung-app`).
+//! After each kind the server still runs, a GET is answered, and with two
+//! workers the log has no `worker-exited` line. RED on Linux with wolf
+//! 0.2.47. macOS never raised the signal, so there it is a plain check.
+//! Loopback only, OS-chosen ports; the scratch tree is cleared at the
+//! start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Poll the port up to ~6 s. Total.
+fn wait_up(port: int) -> bool {
+    var i: int = 0
+    while i < 120 {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_close(c) else |_| {}
+            return true
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    false
+}
+
+/// A request written on a fresh connection: the handle, or -1. Total.
+fn send(port: int, path: str) -> int {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return -1
+    }
+    net_write(c, "GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n") else |_| {
+        net_close(c) else |_| {}
+        return -1
+    }
+    c
+}
+
+/// Read `c` to its end within `ms`: the reply, or "". Total.
+fn reply_in(c: int, ms: int) -> str {
+    net_deadline(c, ms) else |_| {}
+    var out = ""
+    var more = true
+    while more {
+        let piece = net_read(c, 4096) else |_| {
+            more = false
+            ""
+        }
+        if piece.is_empty() {
+            more = false
+        } else {
+            out = "{out}{piece}"
+        }
+    }
+    out
+}
+
+/// `bin -p d -c conf -s stop`, to its end: its exit code, or -1. Total.
+fn stop(bin: str, d: str, conf: str, out: int) -> int {
+    var args = List[str]()
+    (mut args).push("-p")
+    (mut args).push(d)
+    (mut args).push("-c")
+    (mut args).push(conf)
+    (mut args).push("-s")
+    (mut args).push("stop")
+    var map = List[int]()
+    (mut map).push(1)
+    (mut map).push(out)
+    (mut map).push(2)
+    (mut map).push(out)
+    let h = os_spawn_fds(bin, args, map) else |_| {
+        return -1
+    }
+    os_wait(h) else |_| { -1 }
+}
+
+fn note(mut fails: List[str], row: str, msg: str) {
+    print("hung_up: FAILED — [{row}] {msg}")
+    (mut fails).push(row)
+}
+
+/// Whether the server `h` still runs, by a poll that reaps it if not. Total.
+fn runs(h: int) -> bool {
+    let w = os_wait_poll() else |_| { (0, 0) }
+    w.0 != h
+}
+
+/// A GET of the page on a fresh connection, answered whole. Total.
+fn answered(port: int) -> bool {
+    let g = send(port, "/index.html")
+    if g < 0 {
+        return false
+    }
+    let r = reply_in(g, 3000)
+    net_close(g) else |_| {}
+    r.starts_with("HTTP/1.1 200") && r.ends_with("small-page\n")
+}
+
+/// `n` clients that write `req` and close at once. Total.
+fn hang_up(port: int, req: str, n: int) {
+    var i = 0
+    while i < n {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_write(c, req) else |_| {}
+            net_close(c) else |_| {}
+        }
+        i = i + 1
+    }
+}
+
+/// `n` clients of the application on `up`, which closes each connection
+/// without reading it; each client waits for its answer. Total.
+fn app_hangs_up(port: int, up: int, req: str, n: int) {
+    var i = 0
+    while i < n {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_write(c, req) else |_| {}
+            net_deadline(up, 1000) else |_| {}
+            let u = net_accept(up) else |_| { -1 }
+            if u >= 0 {
+                net_close(u) else |_| {}
+            }
+            let _r = reply_in(c, 1000)
+            net_close(c) else |_| {}
+        }
+        i = i + 1
+    }
+}
+
+fn case(mut fails: List[str], bin: str, d: str, workers: int) -> int ! {io} {
+    let up = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let uport = net_port(up) else |_| {
+        return io
+    }
+    let hp = free_port()?
+    let conf = "{d}/w{workers}.conf"
+    let elog = "{d}/logs/error{workers}.log"
+    fs_write_text(
+        conf,
+        "worker_processes {workers};\npid {d}/logs/w{workers}.pid;\nerror_log {elog};\ncontrol unix:{d}/logs/c{workers}.sock;\nhttp {{\n  types {{ text/html html; }}\n  access_log off;\n  server {{\n    listen 127.0.0.1:{hp};\n    root {d}/www;\n    location /app/ {{ proxy_pass http://127.0.0.1:{uport}; }}\n  }}\n}}\n",
+    ) else |_| {
+        return io
+    }
+    let so = fs_create("{d}/out{workers}") else |_| {
+        return io
+    }
+    var args = List[str]()
+    (mut args).push("serve")
+    (mut args).push("-p")
+    (mut args).push(d)
+    (mut args).push("-c")
+    (mut args).push(conf)
+    var map = List[int]()
+    (mut map).push(1)
+    (mut map).push(so)
+    (mut map).push(2)
+    (mut map).push(so)
+    let h = os_spawn_fds(bin, args, map) else |_| {
+        return io
+    }
+    var alive = true
+    if !wait_up(hp) || !answered(hp) {
+        note(mut fails, "hung-start", "workers={workers}: the server never answered")
+    } else {
+        let one = "GET /index.html HTTP/1.1\r\nHost: t\r\n\r\n"
+        hang_up(hp, one, 60)
+        hang_up(hp, "{one}{one}{one}{one}{one}{one}{one}{one}", 60)
+        time_sleep_ms(300)
+        alive = runs(h)
+        if !alive {
+            note(mut fails, "hung-page", "workers={workers}: the server ended")
+        } else if !answered(hp) {
+            note(mut fails, "hung-page", "workers={workers}: a GET afterwards is not answered")
+        }
+        if alive {
+            app_hangs_up(hp, up, "GET /app/x HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n", 40)
+            let body = "0123456789".repeat(400)
+            app_hangs_up(
+                hp,
+                up,
+                "POST /app/x HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Length: {body.len}\r\n\r\n{body}",
+                40,
+            )
+            time_sleep_ms(300)
+            alive = runs(h)
+            if !alive {
+                note(mut fails, "hung-app", "workers={workers}: the server ended")
+            } else if !answered(hp) {
+                note(mut fails, "hung-app", "workers={workers}: a GET afterwards is not answered")
+            }
+        }
+        let log = fs_read_text(elog) else |_| ""
+        var ended = 0
+        for l in log.lines() {
+            if l.contains("worker-exited") {
+                ended = ended + 1
+            }
+        }
+        if ended > 0 {
+            note(mut fails, "hung-worker", "workers={workers}: {ended} workers ended")
+        }
+    }
+    if alive {
+        let _s = stop(bin, d, conf, so)
+        let t0 = time_now_ms()
+        while alive && time_now_ms() - t0 < 5000 {
+            alive = runs(h)
+            time_sleep_ms(20)
+        }
+        if alive {
+            // a red run must leave nothing running: put it down by its handle
+            os_kill(h) else |_| {}
+            let _k = os_wait(h) else |_| { 0 }
+        }
+    }
+    net_close(up) else |_| {}
+    fs_close(so) else |_| {}
+    0
+}
+
+fn main() -> !int {
+    let root = os_cwd() else |_| "."
+    let d = "{root}/target/hung_up"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/www")?
+    fs_create_dir_all("{d}/logs")?
+    fs_write_text("{d}/www/index.html", "small-page\n")?
+    let bin = env_get("LOBO_BIN") else |_| { "{root}/target/lobo-debug" }
+    var fails = List[str]()
+    case(mut fails, bin, d, 1)?
+    case(mut fails, bin, d, 2)?
+    print("hung_up: {fails.len} failures")
+    assert(fails.is_empty(), "a peer that hangs up ends nothing: {fails}")
+    fs_remove_dir_all(d) else |_| {}
+    0
+}
