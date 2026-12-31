@@ -2,6 +2,10 @@
 
 ## 0.1.9 — 2026-12-31 — a setting that decides what a client may get and that lobo does not carry out stops the start; every other one without effect is named in a warning; built with wolf 0.2.47
 
+**If you run 0.1.8 or earlier with your own configuration, read lobo#209
+first:** some settings were accepted and ignored, so files meant to be
+hidden could be served.
+
 The tenth release, with one repair. **lobo no longer accepts a setting
 that decides what a client may get and then ignores it.** Until now
 `location ~ \.php$ { fastcgi_pass ...; }` sent the source text of a script,
