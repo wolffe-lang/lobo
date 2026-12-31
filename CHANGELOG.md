@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+**An answer takes fewer instructions.** A small static answer takes about 15
+percent fewer than in 0.1.10, a proxied one about 11 percent fewer (one run
+on Linux x86-64: 19,773 and 16,783; 117,118 and 103,873). This counts
+instructions; it says nothing about requests a second.
+
+- With one server block, lobo reads an ordinary request head in a shorter
+  way. Every other head goes to the full parser, which alone refuses
+  requests (lobo#217).
+- lobo works out a proxied route when the configuration loads, no longer for
+  each request. Names are still looked up while the server runs (lobo#218).
+
+No answer and no setting changes. The functions that read a number now bound
+it themselves as well (lobo#216).
+
 ## 0.1.10 — 2026-12-31 — on Linux, a client that disconnects early no longer ends the server; built with wolf 0.2.49
 
 **On Linux, upgrade from every release from 0.1.1 to 0.1.9:** a client
