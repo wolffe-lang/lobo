@@ -37,7 +37,10 @@ lobo version: lobo/0.1.10 (built with wolf 0.2.49, pin 3ef6edd)
 > control socket all work and are tested. It has not carried anyone's
 > production traffic. Please file what breaks.
 >
-> **Upgrade from any earlier version, and run `lobo -t` before you
+> **On Linux, upgrade from every earlier version:** from 0.1.1 to 0.1.9, a
+> client that disconnected early could end the server.
+>
+> **From 0.1.8 or earlier, run `lobo -t` before you
 > restart: a setting that decides what a client may get and that lobo
 > does not carry out now stops the start.** Among them are `return`, `if`,
 > `rewrite`, `fastcgi_pass` and a location with a regular expression.
