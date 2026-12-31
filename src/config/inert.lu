@@ -1,0 +1,127 @@
+//! member: true
+//! config/inert — what a configuration asks for and lobo does not do.
+//! A setting that is read and then ignored misleads whoever wrote it, so
+//! none is silent. Two answers:
+//!   * a setting that decides WHAT A CLIENT MAY GET is refused by name:
+//!     `-t` fails, a start ends, a reload keeps the old configuration.
+//!     Serving on without it would show what it hides. The table marks
+//!     most of them `named_error`; `refuse_unmatched` adds those that
+//!     hang on an argument or a place;
+//!   * any other setting is named once, as a warning, by `-t`, at a start
+//!     and at a reload (`inert_notes`).
+
+/// A location's modifier and its path. nginx takes the modifier with or
+/// without a space behind it. Total.
+fn loc_parts(c: Conf, r: int) -> (str, str) {
+    let at = c.args_at[r]
+    let n = c.args_n[r]
+    if n < 1 {
+        return ("", "")
+    }
+    let a = c.argp[at]
+    if n >= 2 {
+        return (a, c.argp[at + 1])
+    }
+    for m in ["^~", "~*", "~", "="] {
+        if a.starts_with(m) && a.len > m.len {
+            return (m, a[m.len..a.len])
+        }
+    }
+    ("", a)
+}
+
+/// Whether the `try_files` at `r` asks for what lobo does without it: the
+/// file, else the directory, else a 404, in a block that hands nothing to
+/// an upstream. Total.
+fn try_files_as_served(c: Conf, r: int) -> bool {
+    let at = c.args_at[r]
+    c.args_n[r] == 3 &&
+        c.argp[at] == "$uri" &&
+        c.argp[at + 1] == "$uri/" &&
+        c.argp[at + 2] == "=404" &&
+        child_row(c, c.parent[r], "proxy_pass") < 0
+}
+
+/// Carry as refusals the settings that only their argument or their place
+/// shows to be ignored: a `try_files` other than the one above, and a
+/// location that never wins a request. Total.
+fn refuse_unmatched(mut c: Conf) {
+    let total = c.names.len
+    var i: int = 0
+    while i < total {
+        var why = ""
+        if c.names[i] == "try_files" && c.kinds[i] == "d" && !try_files_as_served(c, i) {
+            why = "lobo serves the file, else the directory, else a 404, and that is the only try_files it takes; see docs/directives.md"
+        } else if c.names[i] == "location" && c.kinds[i] == "b" {
+            let m = loc_parts(c, i).0
+            if m == "~" || m == "~*" {
+                why = "a \"location\" with a regular expression is not implemented in lobo (it would never be chosen, and another location would serve the request; see docs/directives.md)"
+            } else if !m.is_empty() && m != "=" && m != "^~" {
+                why = "invalid location modifier \"{m}\""
+            } else if c.ctx[i] == "location" {
+                why = "a \"location\" inside another location is not implemented in lobo (it would never be chosen, and the outer one would serve the request; see docs/directives.md)"
+            }
+        }
+        if !why.is_empty() {
+            (mut c.delta_at).push(i)
+            (mut c.delta_note).push(why)
+        }
+        i = i + 1
+    }
+}
+
+/// Whether the ignored setting `name` with the argument `a` asks for what
+/// lobo does anyway. Pure and total.
+fn as_lobo_does(name: str, a: str) -> bool {
+    if a == "off" {
+        return !(name == "server_tokens" || name == "etag" || name == "proxy_buffering")
+    }
+    if a == "on" {
+        return name == "server_tokens" || name == "etag" || name == "proxy_buffering"
+    }
+    name == "ssl_session_cache" && a == "none" ||
+        name == "proxy_http_version" && a == "1.1" ||
+        name == "keepalive_timeout" && (a == "75s" || a == "75") ||
+        name == "keepalive_requests" && a == "1000"
+}
+
+/// One line for each setting the configuration holds that lobo reads and
+/// does not carry out, "" when there is none: its name, where it stands
+/// first and how often. A setting that asks for what lobo does anyway is
+/// not named. Read by `-t`, at a start and at a reload. Total.
+pub fn inert_notes(c: Conf) -> str {
+    let t = table()
+    var names = List[str]()
+    var firsts = List[int]()
+    var counts = List[int]()
+    var i: int = 0
+    while i < c.names.len {
+        let nm = c.names[i]
+        let a = if c.args_n[i] >= 1 { c.argp[c.args_at[i]] } else { "" }
+        if c.kinds[i] != "e" && nm != "try_files" && !as_lobo_does(nm, a) {
+            let at = find(t, nm, c.ctx[i])
+            if at >= 0 && spec_at(t, at).status.starts_with("planned") {
+                var k: int = 0
+                while k < names.len && names[k] != nm {
+                    k = k + 1
+                }
+                if k == names.len {
+                    (mut names).push(nm)
+                    (mut firsts).push(i)
+                    (mut counts).push(0)
+                }
+                counts[k] = counts[k] + 1
+            }
+        }
+        i = i + 1
+    }
+    var out = ""
+    var j: int = 0
+    while j < names.len {
+        let r = firsts[j]
+        let more = if counts[j] > 1 { " (the first of {counts[j]})" } else { "" }
+        out = "{out}\"{names[j]}\" in {c.files[r]}:{c.lines[r]}{more} has no effect: lobo does not implement it (docs/directives.md)\n"
+        j = j + 1
+    }
+    out
+}

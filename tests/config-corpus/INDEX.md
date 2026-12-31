@@ -69,18 +69,18 @@ licensed public repositories.
 | class | configs | gate |
 |---|---|---|
 | **identical load**: pinned `-t` 0 and lobo `-t` 0 | **4** (distro-default, reverse-proxy; flask-docs and nginx-pkg-oss since `user` loads) | `IDENTICAL_LOADS=4`, `tools/lobo-confcheck` |
-| loads on lobo and on stock nginx; the pinned build lacks rewrite, gzip, PCRE or HTTP/2 | 10 (crossplane-messy, netbox and synapse-docs joined when `user` loaded) | the per-config annotation, `oracle-build` |
+| loads on lobo and on stock nginx; the pinned build lacks gzip | **1** (static-site; it was 10 until 0.1.9, which refuses the settings that decide what a client may get and that lobo does not carry out) | the per-config annotation, `oracle-build` |
 | **lobo-lenient**: lobo loads, and every nginx build refuses | **0** (lobo#38 fixed: certbot-vhost and crossplane-empty-value-map now refuse as nginx does) | `LOBO_LENIENT=0`, `tools/lobo-confcheck` |
-| lobo refuses, stock nginx loads | 16 | per-config annotation + the blocked table below |
+| lobo refuses, stock nginx loads | 25 (16 until 0.1.9) | per-config annotation + the blocked table below |
 | both refuse | 10 (certbot-vhost and crossplane-empty-value-map joined with lobo#38) | per-config annotation |
-| **total** | **40** | `tests/config/corpus_ratchet.lu`: 15 parse-clean / 6 named-delta / 19 refused-by-name / **0 silent** (`user` gated, then 13 `named_error` rows; crossplane-empty-value-map refuses at load) |
+| **total** | **40** | `tests/config/corpus_ratchet.lu`: 5 parse-clean / 16 named-delta / 19 refused-by-name / **0 silent** (ten moved in 0.1.9: `return`, `if`, `fastcgi_pass` or a regular-expression location; `user` gated, then 13 `named_error` rows; crossplane-empty-value-map refuses at load) |
 
 Every config's exits are pinned in its own `# lobo-corpus: oracle-exit=N
 lobo-exit=M delta=…` line. `tools/lobo-confcheck` runs both binaries on
 every entry and reds on any exit that differs from its annotation. So a
 lobo change that flips one config reds by name, and a hand edit that
 lowers the count reds on the constant. Against the stock build, lobo
-loads 14 of 40 (11 before `user` loaded, 16 before lobo#38 refused the two lobo-lenient configs) and nginx loads 30 of 40.
+loads 5 of 40 (14 before 0.1.9 refused what it does not carry out, 11 before `user` loaded, 16 before lobo#38 refused the two lobo-lenient configs) and nginx loads 30 of 40.
 
 **Identical routing.** Every entry carries a `lobo -t --request`
 dry-run probe under `tests/dryrun/probes/` (41 probes, gated by
@@ -103,20 +103,20 @@ a named gap for the lane that implements `return` and `server_name`.
 | `certbot-vhost` | synthetic | n/a-synthetic | 1 | 1 | 1 | both refuse (lobo-lenient until lobo#38) | `ssl_dhparam` (an absent file; lobo#38) |
 | `distro-default` | nginx-1.30.4 | BSD-2-Clause | 0 | 0 | 0 | **identical load** | — |
 | `lua-openresty` | synthetic | n/a-synthetic | 1 | 1 | 1 | both refuse | `lua_shared_dict`, `content_by_lua_block` |
-| `map-and-if` | synthetic | n/a-synthetic | 1 | 0 | 0 | loads on both (pinned build lacks a module) | — |
-| `php-fpm` | synthetic | n/a-synthetic | 1 | 0 | 0 | loads on both (pinned build lacks a module) | — |
-| `redirect-farm` | synthetic | n/a-synthetic | 1 | 0 | 0 | loads on both (pinned build lacks a module) | — |
+| `map-and-if` | synthetic | n/a-synthetic | 1 | 0 | 1 | lobo refuses since 0.1.9, nginx loads (pinned build lacks a module) | `if` |
+| `php-fpm` | synthetic | n/a-synthetic | 1 | 0 | 1 | lobo refuses since 0.1.9, nginx loads (pinned build lacks a module) | `fastcgi_pass` |
+| `redirect-farm` | synthetic | n/a-synthetic | 1 | 0 | 1 | lobo refuses since 0.1.9, nginx loads (pinned build lacks a module) | `return` |
 | `reverse-proxy` | synthetic | n/a-synthetic | 0 | 0 | 0 | **identical load** | — |
 | `static-site` | synthetic | n/a-synthetic | 1 | 0 | 0 | loads on both (pinned build lacks a module) | — |
 | `certbot-nginx-fixture` | [certbot/certbot](https://github.com/certbot/certbot/blob/485649333422392901e7ef891630f0129985df8e/certbot/src/certbot/_internal/tests/plugins/nginx/testdata/etc_nginx/nginx.conf) | Apache-2.0 | 1 | 1 | 1 | both refuse | `empty`, `ssl`, `deny`, `user`, `listen*`, `ssl_certificate*` |
 | `crossplane-empty-value-map` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/empty-value-map/nginx.conf) | Apache-2.0 | 1 | 1 | 1 | both refuse (lobo-lenient until lobo#38) | `$arg` (unknown variable; lobo#38) |
-| `crossplane-includes-globbed` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/includes-globbed/nginx.conf) | Apache-2.0 | 1 | 0 | 0 | loads on both (pinned build lacks a module) | — |
+| `crossplane-includes-globbed` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/includes-globbed/nginx.conf) | Apache-2.0 | 1 | 0 | 1 | lobo refuses since 0.1.9, nginx loads (pinned build lacks a module) | `return` |
 | `crossplane-includes-regular` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/includes-regular/nginx.conf) | Apache-2.0 | 1 | 1 | 1 | both refuse | `include*` |
-| `crossplane-messy` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/messy/nginx.conf) | Apache-2.0 | 1 | 0 | 0 | loads on both (pinned build lacks a module; `user` resolved since) | — |
+| `crossplane-messy` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/messy/nginx.conf) | Apache-2.0 | 1 | 0 | 1 | lobo refuses since 0.1.9, nginx loads (pinned build lacks a module; `user` resolved since) | `return` |
 | `crossplane-quote-behavior` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/quote-behavior/nginx.conf) | Apache-2.0 | 1 | 1 | 1 | both refuse | `outer-quote*`, `*` |
 | `crossplane-russian-text` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/russian-text/nginx.conf) | Apache-2.0 | 0 | 0 | 1 | lobo refuses, nginx loads | `env` |
-| `crossplane-simple` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/simple/nginx.conf) | Apache-2.0 | 1 | 0 | 0 | loads on both (pinned build lacks a module) | — |
-| `crossplane-with-comments` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/with-comments/nginx.conf) | Apache-2.0 | 1 | 0 | 0 | loads on both (pinned build lacks a module) | — |
+| `crossplane-simple` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/simple/nginx.conf) | Apache-2.0 | 1 | 0 | 1 | lobo refuses since 0.1.9, nginx loads (pinned build lacks a module) | `return` |
+| `crossplane-with-comments` | [nginxinc/crossplane](https://github.com/nginxinc/crossplane/blob/16de93a158661719f002c5f53711926176cedbc7/tests/configs/with-comments/nginx.conf) | Apache-2.0 | 1 | 0 | 1 | lobo refuses since 0.1.9, nginx loads (pinned build lacks a module) | `return` |
 | `flask-docs` | [pallets/flask](https://github.com/pallets/flask/blob/d73fa1cdcbd8b1465c151db8924ba58b1dd14e35/docs/deploying/nginx.rst) | BSD-3-Clause | 0 | 0 | 0 | **identical load** (since `user` loads) | — |
 | `gunicorn-asgi-compliance` | [benoitc/gunicorn](https://github.com/benoitc/gunicorn/blob/afc7d2fd5dd9f1de455b1be6c10044030c0adf8e/tests/docker/asgi_compliance/nginx.conf) | MIT | 1 | 0 | 1 | lobo refuses, nginx loads | `chunked_transfer_encoding`, `proxy_next_upstream`, `proxy_next_upstream_tries`, `proxy_buffer_size`, `proxy_buffers`, `http2`, `http2_max_concurrent_streams` |
 | `gunicorn-asgi-uwsgi` | [benoitc/gunicorn](https://github.com/benoitc/gunicorn/blob/afc7d2fd5dd9f1de455b1be6c10044030c0adf8e/tests/docker/test_asgi_uwsgi/nginx.conf) | MIT | 1 | 0 | 1 | lobo refuses, nginx loads | `uwsgi_pass`, `uwsgi_param`, `user` |
@@ -129,7 +129,7 @@ a named gap for the lane that implements `return` and `server_name`.
 | `h5bp-test-vhosts` | [h5bp/server-configs-nginx](https://github.com/h5bp/server-configs-nginx/blob/d2f2c3e2fac76f429adb738894499b8fb756d2f3/nginx.conf) | MIT | 1 | 0 | 1 | lobo refuses, nginx loads | `charset_types`, `ssl_session_tickets`, `ssl_ecdh_curve`, `deny`, `gzip_static`, `user`, `worker_rlimit_nofile`, `ssl_protocols*` |
 | `jupyterhub-docs` | [jupyterhub/jupyterhub](https://github.com/jupyterhub/jupyterhub/blob/9abe5fb83f4c21754ed12adac2f834c33ee9ea39/docs/source/howto/configuration/config-proxy.md) | BSD-3-Clause | 1 | 1 | 1 | both refuse | `ssl`, `allow`, `user` |
 | `laravel-docs` | [laravel/docs](https://github.com/laravel/docs/blob/eff8739e9090c2a0216fefac8e33dacdd689f8f6/deployment.md) | MIT | 1 | 0 | 1 | lobo refuses, nginx loads | `log_not_found`, `fastcgi_buffer_size`, `fastcgi_buffers`, `fastcgi_busy_buffers_size`, `fastcgi_hide_header`, `deny`, `user` |
-| `netbox` | [netbox-community/netbox](https://github.com/netbox-community/netbox/blob/b56c866d4c23e8a9a4ecd4c0d85a04b4e83c286c/contrib/nginx.conf) | Apache-2.0 | 1 | 0 | 0 | loads on both (pinned build lacks a module; `user` resolved since) | — |
+| `netbox` | [netbox-community/netbox](https://github.com/netbox-community/netbox/blob/b56c866d4c23e8a9a4ecd4c0d85a04b4e83c286c/contrib/nginx.conf) | Apache-2.0 | 1 | 0 | 1 | lobo refuses since 0.1.9, nginx loads (pinned build lacks a module; `user` resolved since) | `return` |
 | `nginx-pkg-oss` | [nginx/pkg-oss](https://github.com/nginx/pkg-oss/blob/d16a981d5921b9d27985a24998d3438fb73bb1d7/debian/debian/nginx.conf) | BSD-2-Clause | 0 | 0 | 0 | **identical load** (since `user` loads) | — |
 | `nginx-proxy-manager` | [NginxProxyManager/nginx-proxy-manager](https://github.com/NginxProxyManager/nginx-proxy-manager/blob/2cfd3395cf979b901cecb390dd3d78810c46b596/docker/rootfs/etc/nginx/nginx.conf) | MIT | 1 | 0 | 1 | lobo refuses, nginx loads | `pcre_jit`, `client_body_temp_path`, `proxy_ignore_client_abort`, `server_names_hash_bucket_size`, `proxy_cache_path`, `set_real_ip_from`, `real_ip_header`, `real_ip_recursive`, `if_modified_since`, `proxy_cache_key`, `proxy_ignore_headers`, `proxy_hide_header`, `proxy_cache_bypass`, `proxy_no_cache`, `proxy_cache_use_stale`, `if*`, `auth_basic`, `auth_request`, `allow`, `ssl_reject_handshake`, `stream`, `daemon`, `user`, `listen*`, (stop: unknown "upstream_cache_status" variable) |
 | `njs-complex-redirects` | [nginx/njs-examples](https://github.com/nginx/njs-examples/blob/d5de982e5f720f8aaaad9996080209195fee01b2/conf/http/complex_redirects.conf) | BSD-2-Clause | 1 | 1 | 1 | both refuse | `load_module`, `js_path`, `js_import`, `js_content`, `auth_request`, `auth_request_set`, `internal` |
@@ -137,7 +137,7 @@ a named gap for the lane that implements `return` and `server_name`.
 | `njs-hello` | [nginx/njs-examples](https://github.com/nginx/njs-examples/blob/d5de982e5f720f8aaaad9996080209195fee01b2/conf/http/hello.conf) | BSD-2-Clause | 1 | 1 | 1 | both refuse | `load_module`, `js_path`, `js_import`, `js_content` |
 | `puma-docs` | [puma/puma](https://github.com/puma/puma/blob/306daddfd07fdf0ca902eb7ea89ceb7dd6139050/docs/nginx.md) | BSD-3-Clause | 1 | 0 | 1 | lobo refuses, nginx loads | `break`, `user` |
 | `superset` | [apache/superset](https://github.com/apache/superset/blob/599026a0e5a82f9728a333aea0e07b6a7bf8f771/docker/nginx/nginx.conf) | Apache-2.0 | 1 | 0 | 1 | lobo refuses, nginx loads | `output_buffers`, `port_in_redirect`, `user`, (stop: log format variable "$connection_requests" is not implemente) |
-| `synapse-docs` | [matrix-org/synapse](https://github.com/matrix-org/synapse/blob/be65a8ec0195955c15fdb179c9158b187638e39a/docs/reverse_proxy.md) | Apache-2.0 | 1 | 0 | 0 | loads on both (pinned build lacks HTTP/2; `user` resolved since) | — |
+| `synapse-docs` | [matrix-org/synapse](https://github.com/matrix-org/synapse/blob/be65a8ec0195955c15fdb179c9158b187638e39a/docs/reverse_proxy.md) | Apache-2.0 | 1 | 0 | 1 | lobo refuses since 0.1.9, nginx loads (pinned build lacks HTTP/2; `user` resolved since) | a regular-expression location |
 | `ubuntu-trusty-default` | [certbot/certbot](https://github.com/certbot/certbot/blob/485649333422392901e7ef891630f0129985df8e/certbot/src/certbot/_internal/tests/plugins/nginx/testdata/etc_nginx/ubuntu_nginx_1_4_6/default_vhost/nginx/nginx.conf) | Apache-2.0 | 1 | 0 | 1 | lobo refuses, nginx loads | `types_hash_max_size`, `user` |
 | `uwsgi-django-docs` | [unbit/uwsgi-docs](https://github.com/unbit/uwsgi-docs/blob/5784c30866a94942a5200db4d5f6c2850afb1caa/tutorials/Django_and_nginx.rst) | MIT | 0 | 0 | 1 | lobo refuses, nginx loads | `uwsgi_pass`, `uwsgi_param`, `user` |
 
