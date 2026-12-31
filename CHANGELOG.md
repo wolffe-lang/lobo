@@ -1,10 +1,17 @@
 # Changelog
 
-## 0.1.10 — 2026-12-31 — built with wolf 0.2.49
+## 0.1.10 — 2026-12-31 — on Linux, a client that disconnects early no longer ends the server; built with wolf 0.2.49
 
-The eleventh release. **The binary is built with wolf 0.2.49**, where 0.1.9
-was built with 0.2.47. lobo's own code is 0.1.9's: no setting, message,
-default or answer of its own changes.
+The eleventh release, with one repair. **On Linux, a client that closed its
+connection before it had read the answer could end the process that served
+it.** With one worker, the default, that process is the whole server and
+nothing restarts it. Every release from 0.1.1 to 0.1.9 has this fault on
+Linux; macOS is not affected. **Upgrade every lobo on Linux.**
+
+The fault was in the runtime library of wolf (wolf-lang#1530), and wolf
+0.2.49 repairs it. The binary is built with that version, where 0.1.9 was
+built with 0.2.47. lobo's own code is 0.1.9's: no setting, message, default
+or answer of its own changes.
 
 ### Upgrading from 0.1.9
 
@@ -52,8 +59,15 @@ The pins: wolf 0.2.49 (`3ef6edd`; 0.1.9: 0.2.47, `14ed91f`), lupin 0.1.63
 
 ### What changed
 
+**A write to a client that has gone fails, and only that connection ends.**
+lobo writes a head and a body in one call. On Linux that call raised a
+signal, SIGPIPE, when the other side had already closed, and the signal
+ended the process. Since 0.1.6 the same held for a request that lobo passed
+to an application that had closed its connection.
+`tests/serve/hung_up_e2e.lu` holds both cases, with one worker and with two.
+
 **The compiler and the runtime library in the binary are wolf 0.2.49's.**
-What wolf changed between the two is in the
+What else wolf changed between the two is in the
 [0.2.48](https://github.com/wolffe-lang/wolf-lang/releases/tag/v0.2.48) and
 [0.2.49](https://github.com/wolffe-lang/wolf-lang/releases/tag/v0.2.49)
 release notes.
