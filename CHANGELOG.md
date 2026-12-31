@@ -105,6 +105,16 @@ its listener's default server.
 
 ## 0.1.8 — 2026-12-29 — every number lobo receives is bounded before it is used; a header value that holds a carriage return is refused; a line of a chunked body ends in CRLF only; the archives carry their third-party notices; built with wolf 0.2.47
 
+**Upgrade from any earlier release.** 0.1.8 fixes three faults in 0.1.0
+to 0.1.7. One request could end a worker, malformed or by the memory it
+took, and one unfinished request body could stall a worker for a minute
+or longer; these meet every lobo that untrusted clients can reach. In
+0.1.6 and 0.1.7 a malformed upload could hide a second request; this
+meets a lobo behind a proxy that accepts such a request and passes it on
+unchanged, and not one that clients reach directly or that stands behind
+nginx 1.30.4. There is no configuration workaround. lobo#208 has the
+details.
+
 The ninth release. **Every number lobo reads from a client, an upstream,
 the ACME directory or its configuration is now checked before it is
 used**, and one that does not fit has a defined answer. **A request with
