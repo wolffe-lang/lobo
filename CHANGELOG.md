@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.1.10 — 2026-12-31 — built with wolf 0.2.49
+
+The eleventh release. **The binary is built with wolf 0.2.49**, where 0.1.9
+was built with 0.2.47. lobo's own code is 0.1.9's: no setting, message,
+default or answer of its own changes.
+
+### Upgrading from 0.1.9
+
+1. Install 0.1.10 (below) or unpack the archive over a copy of your
+   prefix. `lobo -v` must print `lobo/0.1.10`.
+2. Test your configuration with the new binary:
+   `lobo -t -c conf/lobo.conf`. It gives the answer that 0.1.9 gave.
+3. Stop the old server and start the new one:
+   `lobo -s stop -c conf/lobo.conf`, then `lobo -c conf/lobo.conf
+   serve`. A reload keeps the running binary.
+
+From 0.1.8 or earlier, read "Upgrading from 0.1.8" under 0.1.9 first: some
+settings that those releases ignored now stop the start.
+
+### Install
+
+```sh
+brew trust wolffe-lang/wolf            # macOS arm64; once, before the tap
+brew tap   wolffe-lang/wolf
+brew install lobo
+yay -S lobo-bin                        # Arch x86-64
+```
+
+or download the archive for your host, unpack it, and run it in place:
+
+```sh
+tar -xzf lobo-0.1.10-x86_64-unknown-linux-gnu.tar.gz   # macOS: lobo-0.1.10-aarch64-apple-darwin
+cd lobo-0.1.10-x86_64-unknown-linux-gnu
+./lobo -v
+./lobo -t -c conf/lobo.conf
+./lobo -c conf/lobo.conf serve      # then: curl -i http://127.0.0.1:8080/
+```
+
+The Linux archive needs glibc 2.34 or newer. `GETTING-STARTED.md` in the
+archive is the learner path.
+
+### `lobo -v`
+
+```
+lobo version: lobo/0.1.10 (built with wolf 0.2.49, pin 3ef6edd)
+```
+
+The pins: wolf 0.2.49 (`3ef6edd`; 0.1.9: 0.2.47, `14ed91f`), lupin 0.1.63
+(`2becebc`) and wolf-std `20e8dab`, both unchanged.
+
+### What changed
+
+**The compiler and the runtime library in the binary are wolf 0.2.49's.**
+What wolf changed between the two is in the
+[0.2.48](https://github.com/wolffe-lang/wolf-lang/releases/tag/v0.2.48) and
+[0.2.49](https://github.com/wolffe-lang/wolf-lang/releases/tag/v0.2.49)
+release notes.
+
+### Still known wrong or limited
+
+Everything listed under 0.1.9 below still holds.
+
 ## 0.1.9 — 2026-12-31 — a setting that decides what a client may get and that lobo does not carry out stops the start; every other one without effect is named in a warning; built with wolf 0.2.47
 
 **If you run 0.1.8 or earlier with your own configuration, read lobo#209
