@@ -38,7 +38,8 @@ lobo version: lobo/0.1.10 (built with wolf 0.2.49, pin 3ef6edd)
 > production traffic. Please file what breaks.
 >
 > **On Linux, upgrade from every earlier version:** from 0.1.1 to 0.1.9, a
-> client that disconnected early could end the server.
+> client that sent several requests on one connection and left without
+> reading could end the server (#214).
 >
 > **From 0.1.8 or earlier, run `lobo -t` before you
 > restart: a setting that decides what a client may get and that lobo
