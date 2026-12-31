@@ -344,6 +344,11 @@ serve linux aarch64.
 - A range starting at byte N reads and drops N bytes first. Under
   `memory_budget` a `Range` is ignored. An `If-Range` date in RFC 850
   or asctime form is not parsed.
+- **Upstream response head.** A proxied upstream response head is
+  limited to 65,536 bytes including its terminating blank line
+  (`\r\n\r\n`, matching nginx `proxy_buffer_size 64k`) to bound what a
+  hostile upstream can make the server hold; responses over that limit
+  answer 502. This limit is fixed for now.
 - **A proxied request is an exchange beside the loop.** Since lobo#98
   (lobo#81; through 0.1.4 `proxy_pass` asked the upstream inside the
   serving loop, so one silent upstream held every other client of
