@@ -205,8 +205,7 @@ fn main() -> int {
     let n_none = proxy.resolve_need(ct, 0, "/v4p", rs, 1000)
     assert(n_none.host.is_empty(), "no-resolver config needs no resolve")
 
-    // 5. Out-of-range timeouts and ports in proxy_pass fall back to defaults (60000 ms, port 80),
-    // matching trunk's bounds rules.
+    // 5. Out-of-range timeouts and ports in proxy_pass fall back to defaults (60000 ms, port 80).
     let long = "9".repeat(40)
     let big = "9223372036854775807"
     let ov_src = "http {{\n  server {{\n    listen 127.0.0.1:8080;\n    proxy_read_timeout {long};\n    proxy_connect_timeout {big}h;\n    location /ov {{ proxy_pass http://127.0.0.1:{long}; }}\n  }}\n}}\n"
@@ -220,7 +219,7 @@ fn main() -> int {
         "overflowing timeouts and port fall back to defaults",
     )
 
-    // 6. Trunk's load-time refusals and inert-setting notes stay active beside prepared routes.
+    // 6. Load-time refusals and inert-setting notes stay active beside prepared routes.
     let ref_conf = config.parse_str(
         "http {{\n  server {{\n    listen 8080;\n    location ~ [.]php$ {{ proxy_pass http://127.0.0.1:9000; }}\n  }}\n}}\n",
         "ref.conf",
@@ -237,6 +236,73 @@ fn main() -> int {
         config.delta_refusal(inert_conf).is_empty() &&
             config.inert_notes(inert_conf).contains("\"gzip\""),
         "inert settings still named alongside prepared proxy route",
+    )
+
+    // 7. Upstream blocks whose name holds a colon match proxy.parse_pass and prepare.
+    let colon_src = "http {{\n  upstream app.test:8080 {{\n    server 127.0.0.1:9000;\n  }}\n  upstream 127.0.0.1:9001 {{\n    server 127.0.0.1:9002;\n  }}\n  server {{\n    listen 127.0.0.1:8080;\n    location /a {{ proxy_pass http://app.test:8080; }}\n    location /b {{ proxy_pass http://127.0.0.1:9001; }}\n  }}\n}}\n"
+    let cc = config.parse_str(colon_src, "colon.conf")
+    assert(config.ok(cc), "colon upstream conf parses")
+    let rc0 = config.route_first(cc, 0)
+    assert(
+        config.route_px_is_pool(cc, rc0) &&
+            proxy.parse_pass(cc, config.route_pass(cc, rc0)).is_pool,
+        "colon hostname upstream resolved as pool",
+    )
+    assert(
+        config.route_px_is_pool(cc, rc0 + 1) &&
+            proxy.parse_pass(cc, config.route_pass(cc, rc0 + 1)).is_pool,
+        "colon literal upstream resolved as pool",
+    )
+    let p_ca = proxy.plan_at(cc, 0, "/a")
+    let p_cb = proxy.plan_at(cc, 0, "/b")
+    assert(p_ca.pt.is_pool && p_cb.pt.is_pool, "plan_at resolves colon upstream pools")
+    let job_ca = proxy.prepare(
+        cc,
+        req,
+        "",
+        p_ca,
+        "127.0.0.1",
+        "lobo",
+        "Thu, 01 Jan 2026 00:00:00 GMT",
+        true,
+        mut rs,
+    )
+    assert(
+        job_ca.fail == 0 &&
+            job_ca.hosts.len == 1 &&
+            job_ca.hosts[0] == "127.0.0.1" &&
+            job_ca.ports[0] == 9000,
+        "colon upstream routes to declared backend server",
+    )
+
+    // 8. Server-only proxy_set_header, timeouts in hours, and location-only resolver.
+    let edge_src = "http {{\n  server {{\n    listen 127.0.0.1:8080;\n    proxy_set_header X-Srv only-server;\n    proxy_connect_timeout 1h;\n    proxy_read_timeout 2h;\n    location /srv {{ proxy_pass http://127.0.0.1:9010; }}\n    location /locres {{\n      resolver 127.0.0.1:5309 valid=5s;\n      resolver_timeout 2s;\n      proxy_pass http://loconly.test:9011;\n    }}\n  }}\n}}\n"
+    let ce = config.parse_str(edge_src, "edge.conf")
+    assert(config.ok(ce) && config.has_resolver(ce), "location-only resolver sets has_resolver")
+    let p_srv = proxy.plan_at(ce, 0, "/srv")
+    assert(
+        p_srv.has_psh &&
+            p_srv.connect_ms == 3600000 &&
+            p_srv.read_ms == 7200000 &&
+            p_srv.resolver.is_empty(),
+        "server-only psh, hour timeouts, and no sibling resolver",
+    )
+    let sh_srv = proxy.set_headers(ce, p_srv.loc, p_srv.srv, p_srv.http_blk)
+    assert(
+        sh_srv.0.len == 1 && sh_srv.0[0] == "X-Srv" && sh_srv.1[0] == "only-server",
+        "server-only proxy_set_header inherited",
+    )
+    let p_lr = proxy.plan_at(ce, 0, "/locres")
+    assert(
+        p_lr.resolver == "127.0.0.1:5309" &&
+            p_lr.resolver_valid_ms == 5000 &&
+            p_lr.resolver_timeout_ms == 2000,
+        "location-only resolver resolved on matching route",
+    )
+    let n_lr = proxy.resolve_need(ce, 0, "/locres", rs, 1000)
+    assert(
+        n_lr.host == "loconly.test" && n_lr.addr == "127.0.0.1:5309" && n_lr.timeout_ms == 2000,
+        "location-only resolver produces resolve_need",
     )
 
     print("route prep equiv ok")
