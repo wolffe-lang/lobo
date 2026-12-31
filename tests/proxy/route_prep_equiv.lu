@@ -1,0 +1,244 @@
+//! check: run(exit=0, stdout="route prep equiv ok\n")
+//! phase: run
+//! lanes: native checked lupin
+//! conforms: err.union
+//! stage-src: proxy http config obs resolver
+//!
+//! Load-time prepared proxy route tables agree with per-request parsing, inheritance, resolver lookup, and load-time setting refusals.
+
+use config
+use http
+use proxy
+use resolver
+
+fn main() -> int {
+    // 1. Pre-parsed proxy_pass targets at config load match proxy.parse_pass
+    // across IPv4, IPv6, default ports, URI prefixes, upstream pools, and $var.
+    let targets_src = "http {{\n  upstream be_pool {{\n    server 127.0.0.1:9201;\n  }}\n  server {{\n    listen 127.0.0.1:8080;\n    location /v4p {{ proxy_pass http://127.0.0.1:9001; }}\n    location /v4d {{ proxy_pass http://127.0.0.1; }}\n    location /tlsd {{ proxy_pass https://127.0.0.1; }}\n    location /v6p {{ proxy_pass http://[::1]:8088; }}\n    location /v6d {{ proxy_pass http://[::1]; }}\n    location /slash/ {{ proxy_pass http://127.0.0.1:9002/; }}\n    location /uri/ {{ proxy_pass http://127.0.0.1:9003/v1/api; }}\n    location /pool {{ proxy_pass http://be_pool; }}\n    location /var {{ proxy_pass http://$host/x; }}\n  }}\n}}\n"
+    let ct = config.parse_str(targets_src, "targets.conf")
+    assert(config.ok(ct), "targets conf parses")
+    assert(!config.has_resolver(ct), "has_resolver false when absent")
+
+    let r0 = config.route_first(ct, 0)
+    let rn = config.route_count_at(ct, 0)
+    assert(rn == 10, "9 proxy locations + 1 trailing route row")
+    var k: int = 0
+    while k < rn - 1 {
+        let t = r0 + k
+        let raw_pass = config.route_pass(ct, t)
+        let ref_pt = proxy.parse_pass(ct, raw_pass)
+        assert(
+            config.route_px_scheme(ct, t) == ref_pt.scheme &&
+                config.route_px_auth(ct, t) == ref_pt.authority &&
+                config.route_px_has_uri(ct, t) == ref_pt.has_uri &&
+                config.route_px_uri(ct, t) == ref_pt.uri &&
+                config.route_px_is_pool(ct, t) == ref_pt.is_pool &&
+                config.route_px_err(ct, t) == ref_pt.err,
+            "route_px_* == parse_pass for route {k} ({raw_pass})",
+        )
+        k = k + 1
+    }
+    assert(
+        config.route_px_host(ct, r0) == "127.0.0.1" &&
+            config.route_px_port(ct, r0) == 9001 &&
+            config.route_px_addr(ct, r0) == "127.0.0.1:9001",
+        "v4 explicit port",
+    )
+    assert(config.route_px_port(ct, r0 + 1) == 80, "http default port 80")
+    assert(config.route_px_port(ct, r0 + 2) == 443, "https default port 443")
+    assert(
+        config.route_px_host(ct, r0 + 3) == "[::1]" && config.route_px_port(ct, r0 + 3) == 8088,
+        "v6 explicit port",
+    )
+    assert(
+        config.route_px_host(ct, r0 + 4) == "[::1]" && config.route_px_port(ct, r0 + 4) == 80,
+        "v6 default port",
+    )
+    assert(
+        config.route_px_has_uri(ct, r0 + 5) && config.route_px_uri(ct, r0 + 5) == "/",
+        "trailing slash uri",
+    )
+    assert(
+        config.route_px_has_uri(ct, r0 + 6) && config.route_px_uri(ct, r0 + 6) == "/v1/api",
+        "explicit uri prefix",
+    )
+    assert(config.route_px_is_pool(ct, r0 + 7), "named pool detected")
+    assert(!config.route_px_err(ct, r0 + 8).is_empty(), "$var proxy_pass carries error")
+
+    // 2. Timeout, proxy_set_header, TLS, and pool inheritance across http/server/location.
+    let plan_src = "http {{\n  proxy_connect_timeout 7s;\n  proxy_read_timeout 11s;\n  proxy_set_header X-From http;\n  proxy_set_header X-Http keep;\n  upstream pool_be {{\n    server 127.0.0.1:9101;\n    server 127.0.0.1:9102;\n  }}\n  server {{\n    listen 127.0.0.1:8080;\n    root www;\n    proxy_read_timeout 9s;\n    location /static {{ root www; }}\n    location /api {{ proxy_pass http://127.0.0.1:9001; }}\n    location /strip/ {{\n      proxy_connect_timeout 1500ms;\n      proxy_read_timeout 2500ms;\n      proxy_pass http://127.0.0.1:9002/v2/;\n    }}\n    location /hdr {{\n      proxy_set_header Host $host;\n      proxy_set_header X-Real-IP $remote_addr;\n      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n      proxy_set_header X-Drop \"\";\n      proxy_pass http://127.0.0.1:9003;\n    }}\n  }}\n  server {{\n    listen 127.0.0.1:8081;\n    location /pool {{ proxy_pass http://pool_be; }}\n    location /tls {{\n      proxy_ssl_trusted_certificate ca.pem;\n      proxy_ssl_name up.local;\n      proxy_pass https://127.0.0.1:9443;\n    }}\n  }}\n}}\n"
+    let cp = config.parse_str(plan_src, "plan.conf")
+    assert(config.ok(cp), "plan conf parses")
+
+    let p_st = proxy.plan_at(cp, 0, "/static/index.html")
+    assert(!p_st.is_proxy, "static route not proxied")
+
+    let p_api0 = proxy.plan(cp, "/api/v1")
+    let p_api = proxy.plan_at(cp, 0, "/api/v1")
+    assert(
+        p_api.is_proxy &&
+            p_api0.loc == p_api.loc &&
+            p_api.host == "127.0.0.1" &&
+            p_api.port == 9001 &&
+            p_api.addr == "127.0.0.1:9001" &&
+            p_api.connect_ms == 7000 &&
+            p_api.read_ms == 9000 &&
+            p_api.has_psh,
+        "api inherits http connect, server read, http psh",
+    )
+    let sh_api = proxy.set_headers(cp, p_api.loc, p_api.srv, p_api.http_blk)
+    assert(
+        sh_api.0.len == 2 &&
+            sh_api.0[0] == "X-From" &&
+            sh_api.1[0] == "http" &&
+            sh_api.0[1] == "X-Http" &&
+            sh_api.1[1] == "keep",
+        "api inherits http proxy_set_header list",
+    )
+
+    let p_strip = proxy.plan_at(cp, 0, "/strip/item")
+    assert(
+        p_strip.connect_ms == 1500 &&
+            p_strip.read_ms == 2500 &&
+            p_strip.pt.has_uri &&
+            p_strip.pt.uri == "/v2/",
+        "strip overrides both timeouts and carries uri prefix",
+    )
+
+    let p_hdr = proxy.plan_at(cp, 0, "/hdr/check")
+    let sh_hdr = proxy.set_headers(cp, p_hdr.loc, p_hdr.srv, p_hdr.http_blk)
+    assert(
+        sh_hdr.0.len == 4 &&
+            sh_hdr.0[0] == "Host" &&
+            sh_hdr.1[0] == "$host" &&
+            sh_hdr.0[3] == "X-Drop" &&
+            sh_hdr.1[3].is_empty(),
+        "hdr overrides http proxy_set_header list completely",
+    )
+
+    let p_pool = proxy.plan_at(cp, 1, "/pool/x")
+    assert(p_pool.is_proxy && p_pool.pt.is_pool && p_pool.pt.authority == "pool_be", "pool route")
+    let p_tls = proxy.plan_at(cp, 1, "/tls/x")
+    assert(
+        p_tls.is_proxy &&
+            p_tls.pt.scheme == "https" &&
+            p_tls.trust_path == "ca.pem" &&
+            p_tls.ssl_name == "up.local" &&
+            p_tls.host == "127.0.0.1" &&
+            p_tls.port == 9443,
+        "tls route preserves trust_path and ssl_name",
+    )
+
+    // 3. Upstream request building with and without proxy_set_header produces
+    // identical framing, Host header, and client header forwarding.
+    let no_psh_conf = config.parse_str(
+        "http {{\n  server {{\n    listen 127.0.0.1:8080;\n    location /p/ {{ proxy_pass http://127.0.0.1:9005/; }}\n  }}\n}}\n",
+        "nopsh.conf",
+    )
+    let p_np = proxy.plan_at(no_psh_conf, 0, "/p/hello")
+    assert(p_np.is_proxy && !p_np.has_psh, "no proxy_set_header route sets has_psh=false")
+    let lim = http.default_limits()
+    let req = http.parse_request(
+        "POST /p/hello?k=v HTTP/1.1\r\nHost: front.test\r\nX-A: 1\r\nConnection: keep-alive\r\nX-B: 2",
+        lim,
+    ) else |_| {
+        assert(false, "req parses")
+        return 1
+    }
+    var rs = resolver.new()
+    let job = proxy.prepare(
+        no_psh_conf,
+        req,
+        "body",
+        p_np,
+        "127.0.0.1",
+        "lobo",
+        "Thu, 01 Jan 2026 00:00:00 GMT",
+        true,
+        mut rs,
+    )
+    let direct_req = proxy.build_upstream(
+        no_psh_conf,
+        req,
+        p_np,
+        p_np.host,
+        p_np.port,
+        "127.0.0.1",
+        "body",
+    )
+    assert(
+        job.fail == 0 &&
+            job.hosts.len == 1 &&
+            job.hosts[0] == "127.0.0.1" &&
+            job.ports[0] == 9005 &&
+            job.reqs[0] == direct_req &&
+            direct_req ==
+                "POST /hello?k=v HTTP/1.1\r\nHost: 127.0.0.1:9005\r\nx-a: 1\r\nx-b: 2\r\nContent-Length: 4\r\n\r\nbody",
+        "no-psh upstream request matches exact wire bytes",
+    )
+
+    // 4. Resolver child-index inheritance across http/server/location and resolve_need.
+    let res_src = "http {{\n  resolver 127.0.0.1:5301 valid=15s;\n  resolver_timeout 4s;\n  server {{\n    listen 127.0.0.1:8080;\n    location /inh {{ proxy_pass http://app.test:9000; }}\n    location /lit {{ proxy_pass http://127.0.0.1:9000; }}\n    location /own {{\n      resolver 127.0.0.1:5302 valid=3s;\n      resolver_timeout 900ms;\n      proxy_pass http://loc.test:9000;\n    }}\n  }}\n}}\n"
+    let cr = config.parse_str(res_src, "res.conf")
+    assert(config.ok(cr) && config.has_resolver(cr), "has_resolver true")
+    let p_inh = proxy.plan_at(cr, 0, "/inh")
+    let p_own = proxy.plan_at(cr, 0, "/own")
+    assert(
+        p_inh.resolver == "127.0.0.1:5301" &&
+            p_inh.resolver_valid_ms == 15000 &&
+            p_inh.resolver_timeout_ms == 4000,
+        "inh inherits http resolver",
+    )
+    assert(
+        p_own.resolver == "127.0.0.1:5302" &&
+            p_own.resolver_valid_ms == 3000 &&
+            p_own.resolver_timeout_ms == 900,
+        "own overrides resolver and timeout",
+    )
+    let n_inh = proxy.resolve_need(cr, 0, "/inh", rs, 1000)
+    assert(
+        n_inh.host == "app.test" && n_inh.addr == "127.0.0.1:5301" && n_inh.timeout_ms == 4000,
+        "need inh",
+    )
+    let n_lit = proxy.resolve_need(cr, 0, "/lit", rs, 1000)
+    assert(n_lit.host.is_empty(), "literal needs no resolve")
+    let n_none = proxy.resolve_need(ct, 0, "/v4p", rs, 1000)
+    assert(n_none.host.is_empty(), "no-resolver config needs no resolve")
+
+    // 5. Out-of-range timeouts and ports in proxy_pass fall back to defaults (60000 ms, port 80),
+    // matching trunk's bounds rules.
+    let long = "9".repeat(40)
+    let big = "9223372036854775807"
+    let ov_src = "http {{\n  server {{\n    listen 127.0.0.1:8080;\n    proxy_read_timeout {long};\n    proxy_connect_timeout {big}h;\n    location /ov {{ proxy_pass http://127.0.0.1:{long}; }}\n  }}\n}}\n"
+    let cov = config.parse_str(ov_src, "ov.conf")
+    let p_ov = proxy.plan_at(cov, 0, "/ov")
+    assert(
+        p_ov.read_ms == 60000 &&
+            p_ov.connect_ms == 60000 &&
+            p_ov.host == "127.0.0.1" &&
+            p_ov.port == 80,
+        "overflowing timeouts and port fall back to defaults",
+    )
+
+    // 6. Trunk's load-time refusals and inert-setting notes stay active beside prepared routes.
+    let ref_conf = config.parse_str(
+        "http {{\n  server {{\n    listen 8080;\n    location ~ [.]php$ {{ proxy_pass http://127.0.0.1:9000; }}\n  }}\n}}\n",
+        "ref.conf",
+    )
+    assert(
+        config.delta_refusal(ref_conf).contains("regular expression"),
+        "regex location still refused at load",
+    )
+    let inert_conf = config.parse_str(
+        "http {{\n  server {{\n    listen 8080;\n    gzip on;\n    location /p/ {{ proxy_pass http://127.0.0.1:9000; }}\n  }}\n}}\n",
+        "inert.conf",
+    )
+    assert(
+        config.delta_refusal(inert_conf).is_empty() &&
+            config.inert_notes(inert_conf).contains("\"gzip\""),
+        "inert settings still named alongside prepared proxy route",
+    )
+
+    print("route prep equiv ok")
+    0
+}
