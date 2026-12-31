@@ -618,6 +618,208 @@ pub struct UpResponse {
     content_length: int,
 }
 
+/// Append the base-10 ASCII spelling of `n` into `out` in place without
+/// allocating a formatted string. Total.
+fn push_int(mut out: List[byte], n: int) {
+    var v: int = n
+    if v < 0 {
+        (mut out).push(45 as byte)
+        v = 0 - v
+    }
+    if v < 10 {
+        (mut out).push((48 + v) as byte)
+        return
+    }
+    let start = out.len
+    while v > 0 {
+        (mut out).push((48 + v % 10) as byte)
+        v = v / 10
+    }
+    var lo: int = start
+    var hi: int = out.len - 1
+    while lo < hi {
+        let tmp = out[lo]
+        out[lo] = out[hi]
+        out[hi] = tmp
+        lo = lo + 1
+        hi = hi - 1
+    }
+}
+
+/// ASCII case-insensitive equality against an already-lowercase literal. Total.
+fn eq_fold(s: str, lower: str) -> bool {
+    if s.len != lower.len {
+        return false
+    }
+    var i: int = 0
+    for b_raw in s.bytes() {
+        let b = b_raw as int
+        let f = if b >= 65 && b <= 90 { b + 32 } else { b }
+        if f != lower.bytes()[i] as int {
+            return false
+        }
+        i = i + 1
+    }
+    true
+}
+
+/// Lowercase an ASCII header name without allocating for common
+/// upstream response headers (rodata views). Total.
+fn lower_up_known(name: str) -> str {
+    let n = name.len
+    if n == 4 {
+        if eq_fold(name, "date") {
+            return "date"
+        }
+        if eq_fold(name, "etag") {
+            return "etag"
+        }
+    } else if n == 5 {
+        if eq_fold(name, "x-app") {
+            return "x-app"
+        }
+    } else if n == 6 {
+        if eq_fold(name, "server") {
+            return "server"
+        }
+        if eq_fold(name, "x-drop") {
+            return "x-drop"
+        }
+    } else if n == 8 {
+        if eq_fold(name, "location") {
+            return "location"
+        }
+    } else if n == 9 {
+        if eq_fold(name, "x-backend") {
+            return "x-backend"
+        }
+    } else if n == 10 {
+        if eq_fold(name, "connection") {
+            return "connection"
+        }
+        if eq_fold(name, "keep-alive") {
+            return "keep-alive"
+        }
+    } else if n == 12 {
+        if eq_fold(name, "content-type") {
+            return "content-type"
+        }
+    } else if n == 13 {
+        if eq_fold(name, "last-modified") {
+            return "last-modified"
+        }
+        if eq_fold(name, "accept-ranges") {
+            return "accept-ranges"
+        }
+        if eq_fold(name, "cache-control") {
+            return "cache-control"
+        }
+    } else if n == 14 {
+        if eq_fold(name, "content-length") {
+            return "content-length"
+        }
+    } else if n == 17 {
+        if eq_fold(name, "transfer-encoding") {
+            return "transfer-encoding"
+        }
+    }
+    name.lower()
+}
+
+/// True when `value` contains "chunked" under ASCII case folding. Total.
+fn has_chunked_ci(value: str) -> bool {
+    if value.len < 7 {
+        return false
+    }
+    if value.len == 7 {
+        return eq_fold(value, "chunked")
+    }
+    var ascii = true
+    for b_raw in value.bytes() {
+        if b_raw as int >= 128 {
+            ascii = false
+        }
+    }
+    if !ascii {
+        return value.lower().contains("chunked")
+    }
+    var at: int = 0
+    let last = value.len - 7
+    while at <= last {
+        let win = value.get(at..at + 7) else ""
+        if eq_fold(win, "chunked") {
+            return true
+        }
+        at = at + 1
+    }
+    false
+}
+
+/// Parse an upstream Content-Length value: non-empty ASCII decimal digits
+/// bounded at i64::MAX (`9223372036854775807`) before any multiply.
+/// Returns -1 when empty, non-digit, or past i64::MAX. Pure and total.
+fn parse_up_cl(v: str) -> int {
+    if v.is_empty() {
+        return -1
+    }
+    var n: int = 0
+    for b_raw in v.bytes() {
+        let b = b_raw as int
+        if b < 48 || b > 57 {
+            return -1
+        }
+        let d = b - 48
+        if n > 922337203685477580 || n == 922337203685477580 && d > 7 {
+            return -1
+        }
+        n = n * 10 + d
+    }
+    n
+}
+
+/// Finish one parsed upstream header line `head[ls..le]`. Total.
+fn finish_up_line(
+    mut r: UpResponse,
+    head: str,
+    ls: int,
+    le: int,
+    colon: int,
+    up: bool,
+    n_non_ascii: bool,
+    vlo: int,
+    vhi: int,
+    v_non_ascii: bool,
+) -> (bool, bool, int) {
+    if le <= ls || colon <= ls {
+        return (false, false, 0)
+    }
+    let raw_name = head[ls..colon]
+    let name = if !up && !n_non_ascii {
+        raw_name
+    } else if !n_non_ascii {
+        lower_up_known(raw_name)
+    } else {
+        raw_name.lower()
+    }
+    let value = if v_non_ascii {
+        head[colon + 1..le].trim()
+    } else if vlo < 0 {
+        ""
+    } else {
+        head[vlo..vhi]
+    }
+    (mut r.hnames).push(name)
+    (mut r.hvals).push(value)
+    if name.len == 17 && name == "transfer-encoding" {
+        if has_chunked_ci(value) {
+            return (true, false, 0)
+        }
+    } else if name.len == 14 && name == "content-length" {
+        return (false, true, parse_up_cl(value))
+    }
+    (false, false, 0)
+}
+
 /// `n` with the decimal digit `d` written after it, or -1 when no `int`
 /// holds that. Asked before the arithmetic; `n` of -1 stays -1. Total.
 fn with_digit(n: int, d: int) -> int {
@@ -630,14 +832,9 @@ fn with_digit(n: int, d: int) -> int {
 /// Parse an upstream response head (the bytes before CRLFCRLF) into an
 /// `UpResponse`. Framing: a `Transfer-Encoding: chunked` is "chunked",
 /// else a `Content-Length` is "length", else "close" (read to EOF —
-/// the 1.0-style body). PURE; total — a malformed head yields a
-/// best-effort split, never a trap (the relay treats an empty status
-/// line as a broken upstream → 502 at the caller). A Content-Length or a
-/// status code whose value no `int` holds is such a head: the length
-/// cannot be read to, nor the code logged. So is a 101: lobo asks no
-/// upstream to switch protocols. (A length has no bound in the
-/// protocol, RFC 9110 §8.6, which asks a recipient to expect large
-/// ones.)
+/// the 1.0-style body). PURE; total — a malformed head (invalid or 101
+/// status code, or invalid/overflowing/conflicting Content-Length) yields
+/// an empty `status_line` so callers refuse the upstream with 502.
 pub fn parse_response(head: str) -> UpResponse {
     var r = UpResponse {
         status_line: "",
@@ -646,51 +843,132 @@ pub fn parse_response(head: str) -> UpResponse {
         body_mode: "close",
         content_length: 0,
     }
+    if head.is_empty() {
+        return r
+    }
     var first = true
     var te_chunked = false
     var have_cl = false
     var cl: int = 0
-    for line in head.lines() {
-        if first {
-            let code = status_code_of(line)
-            if code < 0 || code == 101 {
-                return r
-            }
-            r.status_line = line
-            first = false
-            continue
-        }
-        if line.is_empty() {
-            continue
-        }
-        let colon = line.find(":") else -1
-        if colon <= 0 {
-            continue
-        }
-        let name = line[0..colon].lower()
-        let raw = line[colon + 1..line.len]
-        let value = raw.trim()
-        (mut r.hnames).push(name)
-        (mut r.hvals).push(value)
-        if name == "transfer-encoding" {
-            if value.lower().contains("chunked") {
-                te_chunked = true
-            }
-        } else if name == "content-length" {
-            have_cl = true
-            var n: int = 0
-            for b_raw in value.bytes() {
-                let b = b_raw as int
-                if b >= 48 && b <= 57 {
-                    n = with_digit(n, b - 48)
+    var bad_cl = false
+    var ls: int = 0
+    var i: int = 0
+    var prev_cr = false
+    var colon: int = -1
+    var up = false
+    var n_non_ascii = false
+    var vlo: int = -1
+    var vhi: int = -1
+    var v_non_ascii = false
+    for b_raw in head.bytes() {
+        let b = b_raw as int
+        if b > 13 {
+            prev_cr = false
+            if !first {
+                if colon < 0 {
+                    if b == 58 {
+                        colon = i
+                    } else if b >= 65 && b <= 90 {
+                        up = true
+                    } else if b >= 128 {
+                        n_non_ascii = true
+                    }
+                } else if b != 32 {
+                    if b >= 128 {
+                        v_non_ascii = true
+                    } else {
+                        if vlo < 0 {
+                            vlo = i
+                        }
+                        vhi = i + 1
+                    }
                 }
             }
-            if n < 0 {
-                r.status_line = ""
-                return r
+        } else if b == 10 {
+            let le = if prev_cr && i > ls { i - 1 } else { i }
+            if first {
+                r.status_line = head[ls..le]
+                first = false
+            } else {
+                let res = finish_up_line(
+                    mut r,
+                    head,
+                    ls,
+                    le,
+                    colon,
+                    up,
+                    n_non_ascii,
+                    vlo,
+                    vhi,
+                    v_non_ascii,
+                )
+                if res.0 {
+                    te_chunked = true
+                }
+                if res.1 {
+                    if res.2 < 0 || have_cl && cl != res.2 {
+                        bad_cl = true
+                    } else {
+                        have_cl = true
+                        cl = res.2
+                    }
+                }
             }
-            cl = n
+            ls = i + 1
+            prev_cr = false
+            colon = -1
+            up = false
+            n_non_ascii = false
+            vlo = -1
+            vhi = -1
+            v_non_ascii = false
+        } else if b == 13 {
+            prev_cr = true
+        } else {
+            prev_cr = false
+            if !first && colon >= 0 && b != 9 && b != 11 && b != 12 {
+                if vlo < 0 {
+                    vlo = i
+                }
+                vhi = i + 1
+            }
         }
+        i = i + 1
+    }
+    if ls < head.len {
+        let le = head.len
+        if first {
+            r.status_line = head[ls..le]
+        } else {
+            let res = finish_up_line(
+                mut r,
+                head,
+                ls,
+                le,
+                colon,
+                up,
+                n_non_ascii,
+                vlo,
+                vhi,
+                v_non_ascii,
+            )
+            if res.0 {
+                te_chunked = true
+            }
+            if res.1 {
+                if res.2 < 0 || have_cl && cl != res.2 {
+                    bad_cl = true
+                } else {
+                    have_cl = true
+                    cl = res.2
+                }
+            }
+        }
+    }
+    let sc = status_code_of(r.status_line)
+    if bad_cl || sc <= 0 || sc == 101 {
+        r.status_line = ""
+        return r
     }
     if te_chunked {
         r.body_mode = "chunked"
@@ -1210,14 +1488,6 @@ fn finish_length(head: str, n: int) -> str {
 // io as the `003f3cc` str path does.
 // ==================================================================
 
-/// The Connection token for the client-facing relay. Total.
-fn keep_token(keep: bool) -> str {
-    if keep {
-        return "keep-alive"
-    }
-    "close"
-}
-
 /// The value of the first upstream response header named `lname`
 /// (already lowercase), or "". Total.
 fn up_header(up: UpResponse, lname: str) -> str {
@@ -1231,6 +1501,80 @@ fn up_header(up: UpResponse, lname: str) -> str {
     ""
 }
 
+/// Build ONLY the client-facing HTTP response head (through `\r\n\r\n`)
+/// in a single linear byte buffer for streaming a multi-read upstream
+/// response without buffering its body. `bmode`: 0 = bodyless (no
+/// Content-Length / no Transfer-Encoding, keeps connection per `keep`),
+/// 1 = Content-Length (`want`), 2 = Transfer-Encoding: chunked, 3 =
+/// Connection: close (raw EOF-delimited stream). Header order and
+/// hop-by-hop stripping match `relay_response`. Pure and total.
+pub fn relay_head_bytes(
+    up: UpResponse,
+    bmode: int,
+    want: int,
+    token: str,
+    date: str,
+    keep: bool,
+) -> List[byte] {
+    var out = List[byte]()
+    add(mut out, up.status_line)
+    add(mut out, "\r\nServer: ")
+    add(mut out, token)
+    add(mut out, "\r\nDate: ")
+    add(mut out, date)
+    add(mut out, "\r\n")
+    let ct = up_header(up, "content-type")
+    if !ct.is_empty() {
+        add(mut out, "Content-Type: ")
+        add(mut out, ct)
+        add(mut out, "\r\n")
+    }
+    if bmode == 1 {
+        add(mut out, "Content-Length: ")
+        push_int(mut out, want)
+        add(mut out, "\r\n")
+    } else if bmode == 2 {
+        add(mut out, "Transfer-Encoding: chunked\r\n")
+    }
+    add(mut out, "Connection: ")
+    if bmode != 3 && keep {
+        add(mut out, "keep-alive\r\n")
+    } else {
+        add(mut out, "close\r\n")
+    }
+    var i: int = 0
+    for n in up.hnames {
+        let len = n.len
+        let skip = len == 4 && n == "date" ||
+            len == 6 && n == "server" ||
+            len == 12 && n == "content-type" ||
+            len == 14 && n == "content-length" ||
+            is_hop_by_hop(n)
+        if !skip {
+            add(mut out, relay_name(n))
+            add(mut out, ": ")
+            add(mut out, up.hvals[i])
+            add(mut out, "\r\n")
+        }
+        i = i + 1
+    }
+    (mut out).push(13 as byte)
+    (mut out).push(10 as byte)
+    out
+}
+
+/// Build the client-facing response bytes from a parsed upstream
+/// response and its (already-read) body as a `List[byte]`. PURE.
+pub fn relay_response_bytes(
+    up: UpResponse,
+    body: str,
+    token: str,
+    date: str,
+    keep: bool,
+) -> List[byte] {
+    relay_response(up, body, token, date, keep).bytes()
+}
+
 /// Build the client-facing response bytes from a parsed upstream
 /// response and its (already-read) body. Header order matches the
 /// pinned oracle: the upstream status line, then Server and Date (lobo
@@ -1240,46 +1584,14 @@ fn up_header(up: UpResponse, lname: str) -> str {
 /// hop-by-hop, minus the ones already emitted. `token`/`date` are the
 /// Server/Date values; `keep` the client keepalive decision. PURE.
 pub fn relay_response(up: UpResponse, body: str, token: str, date: str, keep: bool) -> str {
-    var head = "{up.status_line}\r\n"
-    head = "{head}Server: {token}\r\n"
-    head = "{head}Date: {date}\r\n"
-    let ct = up_header(up, "content-type")
-    if !ct.is_empty() {
-        head = "{head}Content-Type: {ct}\r\n"
-    }
-    // framing: a chunked upstream body is RE-FRAMED chunked (the oracle
-    // coalesces to a single chunk — probed); everything else relays with
-    // an exact Content-Length off the buffer (the one source of truth).
     let chunked = up.body_mode == "chunked"
+    var out = relay_head_bytes(up, if chunked { 2 } else { 1 }, body.len, token, date, keep)
     if chunked {
-        head = "{head}Transfer-Encoding: chunked\r\n"
+        add(mut out, chunk_frame(body))
     } else {
-        head = "{head}Content-Length: {body.len}\r\n"
+        add(mut out, body)
     }
-    head = "{head}Connection: {keep_token(keep)}\r\n"
-    // remaining upstream headers, in order, minus the special/hop-by-hop,
-    // collected once: a head has room for thousands
-    var out = List[byte]()
-    add(mut out, head)
-    var i: int = 0
-    for n in up.hnames {
-        if n != "server" &&
-            n != "date" &&
-            n != "content-type" &&
-            n != "content-length" &&
-            !is_hop_by_hop(n) {
-            add(mut out, relay_name(n))
-            add(mut out, ": ")
-            add(mut out, up.hvals[i])
-            add(mut out, "\r\n")
-        }
-        i = i + 1
-    }
-    let fields = text(out)
-    if chunked {
-        return "{fields}\r\n{chunk_frame(body)}"
-    }
-    "{fields}\r\n{body}"
+    text(out)
 }
 
 /// Frame `body` as a single chunked chunk plus the terminating zero
@@ -1493,103 +1805,1087 @@ fn final_head(buf: List[byte], at: int, seen: int) -> (int, int) {
     }
 }
 
-/// Read the head of the upstream's final response (bytes up to and
-/// excluding the CRLFCRLF) plus the leftover bytes after it, watching the client
-/// (`up_wait`). The read deadline must be armed on `conn` before
-/// calling. Rows: `timeout` (deadline fired before a full head — 504 at
-/// the caller), `closed` (peer closed before a head — a broken
-/// upstream, 502), `gone` (the client closed — 499, lobo#103), `stopped`
-/// (the loop's stop — 497, lobo#107), `io`.
-fn read_up_head(conn: int, mut w: Watch) -> (str, str) ! {timeout, closed, gone, stopped, io} {
+/// Incremental `\r\n\r\n` scanner over a raw byte slice `b`.
+/// Returns `(index_of_final_lf_in_b, new_run)` where index is -1 if not found.
+/// Pure and total.
+pub fn scan_crlfcrlf_step(run0: int, b: List[byte]) -> (int, int) {
+    var run = run0
+    var i: int = 0
+    let n = b.len
+    while i < n {
+        let c = b[i] as int
+        if c == 13 {
+            run = if run == 2 { 3 } else { 1 }
+        } else if c == 10 {
+            if run == 3 {
+                return (i, 4)
+            }
+            run = if run == 1 { 2 } else { 0 }
+        } else {
+            run = 0
+        }
+        i = i + 1
+    }
+    (-1, run)
+}
+
+/// Slice `b[from..to]` into a fresh `List[byte]`. Pure and total.
+pub fn bytes_slice(b: List[byte], from: int, to: int) -> List[byte] {
+    var out = List[byte]()
+    if to <= from || from < 0 || from >= b.len {
+        return out
+    }
+    let hi = if to <= b.len { to } else { b.len }
+    (mut out).reserve(hi - from)
+    var i = from
+    while i < hi {
+        (mut out).push(b[i])
+        i = i + 1
+    }
+    out
+}
+
+/// Incremental HTTP/1.1 chunked decoder step scanning ONLY `b[from..b.len]`.
+/// Strictly bounded at 15 hex digits and `n <= 576460752303423487` before
+/// multiplying by 16 so malformed chunk sizes never overflow. Returns
+/// `(new_st, new_n, decoded_bytes, done, bad)`. O(b.len - from). Pure/total.
+pub fn chunk_stream_step(st0: int, n0: int, b: List[byte], from: int) -> (
+    int,
+    int,
+    List[byte],
+    bool,
+    bool,
+) {
+    var st = st0
+    var n = n0
+    var i = from
+    let len = b.len
+    var dec = List[byte]()
+    if len > from && from >= 0 {
+        (mut dec).reserve(len - from)
+    }
+    var done = false
+    var bad = false
+    while i < len && !done && !bad {
+        if st == 5 {
+            let avail = len - i
+            let take_n = if avail < n { avail } else { n }
+            var j: int = 0
+            while j < take_n {
+                (mut dec).push(b[i + j])
+                j = j + 1
+            }
+            i = i + take_n
+            n = n - take_n
+            if n == 0 {
+                st = 6
+            }
+            continue
+        }
+        let c = b[i] as int
+        i = i + 1
+        if st >= 100 {
+            let k = st - 100
+            var v: int = -1
+            if c >= 48 && c <= 57 {
+                v = c - 48
+            } else if c >= 97 && c <= 102 {
+                v = c - 87
+            } else if c >= 65 && c <= 70 {
+                v = c - 55
+            }
+            if v >= 0 {
+                if k >= 15 || n > 576460752303423487 {
+                    bad = true
+                } else {
+                    n = n * 16 + v
+                    st = st + 1
+                }
+            } else if k == 0 {
+                bad = true
+            } else if c == 59 {
+                st = 3
+            } else if c == 13 {
+                st = 4
+            } else {
+                bad = true
+            }
+        } else if st == 3 {
+            if c == 13 {
+                st = 4
+            } else if c == 10 {
+                bad = true
+            }
+        } else if st == 4 {
+            if c != 10 {
+                bad = true
+            } else if n == 0 {
+                st = 8
+            } else {
+                st = 5
+            }
+        } else if st == 6 {
+            if c != 13 {
+                bad = true
+            } else {
+                st = 7
+            }
+        } else if st == 7 {
+            if c != 10 {
+                bad = true
+            } else {
+                st = 100
+                n = 0
+            }
+        } else if st == 8 {
+            if c == 13 {
+                st = 10
+            } else if c == 10 {
+                bad = true
+            } else {
+                st = 9
+            }
+        } else if st == 9 {
+            if c == 13 {
+                st = 11
+            } else if c == 10 {
+                bad = true
+            }
+        } else if st == 10 {
+            if c != 10 {
+                bad = true
+            } else {
+                st = 0
+                done = true
+            }
+        } else if st == 11 {
+            if c != 10 {
+                bad = true
+            } else {
+                st = 8
+            }
+        } else {
+            bad = true
+        }
+    }
+    (st, n, dec, done, bad)
+}
+
+/// Frame `dec` as an HTTP/1.1 chunk `<hex>\r\n<dec>\r\n`, appending
+/// `0\r\n\r\n` when `done` is true. Pure and total.
+pub fn chunk_frame_bytes(dec: List[byte], done: bool) -> List[byte] {
+    var out = List[byte]()
+    let extra = if done { 24 } else { 16 }
+    (mut out).reserve(dec.len + extra)
+    if dec.len > 0 {
+        let hx = hex_lower(dec.len)
+        for xb in hx.bytes() {
+            (mut out).push(xb)
+        }
+        (mut out).push(13 as byte)
+        (mut out).push(10 as byte)
+        for db in dec {
+            (mut out).push(db)
+        }
+        (mut out).push(13 as byte)
+        (mut out).push(10 as byte)
+    }
+    if done {
+        (mut out).push(48 as byte)
+        (mut out).push(13 as byte)
+        (mut out).push(10 as byte)
+        (mut out).push(13 as byte)
+        (mut out).push(10 as byte)
+    }
+    out
+}
+
+/// Single-iteration readiness probe executed in its own region so streaming
+/// loops retain zero bytes per wait iteration. Returns 0 up_ready, 1 cl_ready,
+/// 2 timeout, 3 stopped, 4 io. net tier. Total.
+fn up_wait_once(conn: int, client: int, stop: int, ms: int) -> int {
+    var res: int = 0
+    region wstep {
+        var set = [conn]
+        if client >= 0 {
+            (mut set).push(client)
+        }
+        if stop >= 0 {
+            (mut set).push(stop)
+        }
+        var ok = true
+        let ready = net_wait(set, ms) else |_| {
+            ok = false
+            List[int]()
+        }
+        if !ok {
+            res = 4
+        } else if ready.is_empty() {
+            res = 2
+        } else {
+            var up_r = false
+            var cl_r = false
+            var st_r = false
+            for f in ready {
+                if stop >= 0 && f == stop {
+                    st_r = true
+                } else if f == conn {
+                    up_r = true
+                } else if f == client {
+                    cl_r = true
+                }
+            }
+            if st_r {
+                res = 3
+            } else if up_r {
+                res = 0
+            } else if cl_r {
+                res = 1
+            } else {
+                res = 2
+            }
+        }
+    }
+    res
+}
+
+/// Streaming variant of `up_wait` retaining zero bytes per wait iteration.
+/// Returns 0 up_ready, 504 timeout, 499 client gone, 497 stopped, 502 io.
+/// net tier. Total.
+fn up_wait_stream(conn: int, mut w: Watch) -> int {
+    let until = time_unix_ms() + w.ms
+    while w.client >= 0 || w.stop >= 0 {
+        var left = until - time_unix_ms()
+        if left < 0 {
+            left = 0
+        }
+        let r = up_wait_once(conn, w.client, w.stop, left)
+        if r == 0 {
+            return 0
+        }
+        if r == 2 {
+            return 504
+        }
+        if r == 3 {
+            return 497
+        }
+        if r == 4 {
+            return 502
+        }
+        var spurious = false
+        var gone = false
+        let piece = net_read(w.client, 4096) else |e| match e {
+            closed => {
+                gone = true
+                ""
+            },
+            timeout => {
+                spurious = true
+                ""
+            },
+            utf8 => { "?" },
+            io => {
+                gone = true
+                ""
+            },
+        }
+        if gone {
+            return 499
+        }
+        if !spurious && !piece.is_empty() {
+            w.piped = true
+            w.carry = "{w.carry}{piece}"
+            w.client = -1
+        }
+    }
+    0
+}
+
+/// Write `data` to `client`. Returns 0 ok, 1 closed, 2 io. net tier. Total.
+fn write_bytes_client(client: int, data: List[byte]) -> int {
+    var err: int = 0
+    net_write_bytes(client, data) else |e| match e {
+        closed => { err = 1 },
+        invalid => { err = 2 },
+        io => { err = 2 },
+    }
+    err
+}
+
+/// Flush `relay_head_bytes` + optional chunk framing of `a ++ b` to `client`
+/// inside a single ephemeral region so zero formatting or concat scratch
+/// survives into the outer exchange region. Returns 0 ok, 1 closed, 2 io.
+fn flush_head_pair(
+    client: int,
+    parsed: UpResponse,
+    bmode: int,
+    want: int,
+    token: str,
+    date: str,
+    keep: bool,
+    a: List[byte],
+    b: List[byte],
+    frame_chunk: bool,
+    chunk_done: bool,
+) -> int {
+    var err: int = 0
+    region flush {
+        let hd = relay_head_bytes(parsed, bmode, want, token, date, keep)
+        var out = List[byte]()
+        if frame_chunk {
+            var body = List[byte]()
+            (mut body).reserve(a.len + b.len)
+            for x in a {
+                (mut body).push(x)
+            }
+            for x in b {
+                (mut body).push(x)
+            }
+            let wire_b = chunk_frame_bytes(body, chunk_done)
+            (mut out).reserve(hd.len + wire_b.len)
+            for x in hd {
+                (mut out).push(x)
+            }
+            for x in wire_b {
+                (mut out).push(x)
+            }
+        } else {
+            (mut out).reserve(hd.len + a.len + b.len)
+            for x in hd {
+                (mut out).push(x)
+            }
+            for x in a {
+                (mut out).push(x)
+            }
+            for x in b {
+                (mut out).push(x)
+            }
+        }
+        err = write_bytes_client(client, out)
+    }
+    err
+}
+
+/// Read one plaintext upstream piece and advance chunk decoding inside an
+/// ephemeral region so the raw wire read dies immediately.
+fn plain_read_chunk_dec(up: int, cst0: int, cn0: int) -> (int, int, List[byte], bool, bool) {
+    copy region pc {
+        var r_bad = false
+        let piece = net_read_bytes(up, 65536) else |_| {
+            r_bad = true
+            List[byte]()
+        }
+        if r_bad || piece.is_empty() {
+            (cst0, cn0, List[byte](), false, true)
+        } else {
+            chunk_stream_step(cst0, cn0, piece, 0)
+        }
+    }
+}
+
+/// Read one plaintext upstream piece for close-delimited streaming inside an
+/// ephemeral region. Status: 0 bytes, 1 eof, 2 io error.
+fn plain_read_close_piece(up: int) -> (List[byte], int) {
+    copy region pr {
+        var st: int = 0
+        let piece = net_read_bytes(up, 65536) else |e| match e {
+            closed => {
+                st = 1
+                List[byte]()
+            },
+            timeout => {
+                st = 1
+                List[byte]()
+            },
+            io => {
+                st = 2
+                List[byte]()
+            },
+        }
+        if st == 0 && piece.is_empty() {
+            (List[byte](), 1)
+        } else {
+            (piece, st)
+        }
+    }
+}
+
+/// Scan raw bytes `buf[at0..buf.len]` for the final response head,
+/// passing over interim 1xx (`100..199`, excluding `101`) heads and
+/// enforcing the fixed 65,536-byte limit including `\r\n\r\n` (matching
+/// nginx `proxy_buffer_size 64k`) to bound hostile upstreams. Validates
+/// UTF-8 only on head bytes, never on body bytes after `\r\n\r\n`.
+/// Returns `(state, new_at, head_s, end_m)` where `state` is 0 = need
+/// more bytes, 1 = final head found at `[new_at..end_m]`, 2 = invalid or
+/// over-limit head (`io` -> 502). Pure and total.
+fn find_final_head_raw(buf: List[byte], at0: int, seen0: int) -> (int, int, str, int) {
+    var at = at0
+    var from = if seen0 - 3 > at { seen0 - 3 } else { at }
+    loop {
+        let m = head_end(buf, from)
+        if m < 0 {
+            if buf.len - at >= 65536 {
+                return (2, at, "", -1)
+            }
+            return (0, at, "", -1)
+        }
+        // Fixed 65,536-byte upstream response head limit including `\r\n\r\n`
+        // (matching nginx `proxy_buffer_size 64k`) to bound hostile upstreams.
+        if m <= at || m + 4 - at > 65536 {
+            return (2, at, "", -1)
+        }
+        var ok = true
+        let hs = str_from_utf8(bytes_slice(buf, at, m)) else |_| {
+            ok = false
+            ""
+        }
+        if !ok {
+            return (2, at, "", -1)
+        }
+        if !interim(hs) {
+            return (1, at, hs, m)
+        }
+        at = m + 4
+        from = at
+    }
+}
+
+/// Read the upstream response head as UTF-8 plus raw leftover body bytes,
+/// skipping interim 1xx responses and watching the client (`up_wait`).
+/// Keeps body bytes raw so non-UTF-8 body bytes piggybacking on the head
+/// read never fail head decoding.
+/// Rows: `timeout` (504), `closed` (502), `gone` (499), `stopped` (497), `io` (502).
+fn read_up_head_raw(conn: int, mut w: Watch) -> (str, List[byte]) ! {
+    timeout,
+    closed,
+    gone,
+    stopped,
+    io,
+} {
     var buf = List[byte]()
     var at: int = 0
     var seen: int = 0
     loop {
-        let h = final_head(buf, at, seen)
-        at = h.0
-        if h.1 >= 0 {
-            return (text(buf[at..h.1]), text(buf[h.1 + 4..buf.len]))
-        }
-        seen = buf.len
-        if buf.len > 65536 {
-            return io
-        }
         up_wait(conn, mut w) else |e| match e {
             timeout => { return timeout },
             gone => { return gone },
             stopped => { return stopped },
             io => { return io },
         }
-        let piece = net_read(conn, 4096) else |e| match e {
+        let piece = net_read_bytes(conn, 8192) else |e| match e {
             timeout => { return timeout },
             closed => { return closed },
-            utf8 => { return io },
             io => { return io },
         }
-        add(mut buf, piece)
+        if piece.is_empty() {
+            return closed
+        }
+        for x in piece {
+            (mut buf).push(x)
+        }
+        let fh = find_final_head_raw(buf, at, seen)
+        if fh.0 == 1 {
+            let rest = bytes_slice(buf, fh.3 + 4, buf.len)
+            return (fh.2, rest)
+        }
+        if fh.0 == 2 {
+            return io
+        }
+        if fh.1 > 0 {
+            buf = bytes_slice(buf, fh.1, buf.len)
+            at = 0
+            seen = buf.len
+        } else {
+            seen = buf.len
+        }
     }
 }
 
-/// Read exactly `want` bytes of body beyond `carry` from `conn`,
-/// watching the client (`up_wait`). Rows: net `io`/`timeout` folded to
-/// `io` (a broken read mid-body is a truncation the caller must close
-/// on); `gone` (the client closed, lobo#103); `stopped`. str-only
-/// (D8).
-fn read_up_length(conn: int, mut w: Watch, carry: str, want: int) -> str ! {gone, stopped, io} {
-    var buf = List[byte]()
-    add(mut buf, carry)
-    while buf.len < want {
-        up_wait(conn, mut w) else |e| match e {
-            gone => { return gone },
-            stopped => { return stopped },
-            timeout => { return io },
-            io => { return io },
+/// Stream a plaintext Content-Length upstream body in bounded memory.
+fn stream_plain_cl(
+    client: int,
+    up: int,
+    parsed: UpResponse,
+    sc: int,
+    rest: List[byte],
+    mut w: Watch,
+    token: str,
+    date: str,
+    keep: bool,
+    mut pacc: RunAcc,
+) -> int ! {closed, io} {
+    let want = parsed.content_length
+    let empty = List[byte]()
+    if want == 0 {
+        let we0 = flush_head_pair(
+            client,
+            parsed,
+            1,
+            0,
+            token,
+            date,
+            keep,
+            empty,
+            empty,
+            false,
+            false,
+        )
+        if we0 == 1 {
+            return closed
         }
-        let piece = net_read(conn, 4096) else |_| {
+        if we0 == 2 {
             return io
         }
-        add(mut buf, piece)
+        pacc.status = sc
+        pacc.body_bytes = 0
+        return 0
     }
-    // Same split-scalar class as serve's body reader — a
-    // Content-Length from the upstream that falls mid-scalar would
-    // make `[0..want]` fault `bounds` (`[mem.str.get]`). `.get`
-    // closes the exchange cleanly (`io` → 502 at the caller) instead
-    // of killing the worker; str-only (D8) upstream bodies on code-
-    // point boundaries are unaffected.
-    text(buf).get(0..want) else {
+    if rest.len >= want {
+        let b0 = bytes_slice(rest, 0, want)
+        let we = flush_head_pair(
+            client,
+            parsed,
+            1,
+            want,
+            token,
+            date,
+            keep,
+            b0,
+            empty,
+            false,
+            false,
+        )
+        if we == 1 {
+            return closed
+        }
+        if we == 2 {
+            return io
+        }
+        pacc.status = sc
+        pacc.body_bytes = want
+        return 0
+    }
+    if want < 16384 {
+        var pre = bytes_slice(rest, 0, rest.len)
+        while pre.len < want {
+            let wr = up_wait_stream(up, mut w)
+            if wr == 499 || wr == 497 {
+                return wr
+            }
+            if wr != 0 {
+                return 599
+            }
+            let piece = net_read_bytes(up, want - pre.len) else |_| {
+                return 599
+            }
+            if piece.is_empty() {
+                return 599
+            }
+            let need = want - pre.len
+            let tn = if piece.len <= need { piece.len } else { need }
+            var j: int = 0
+            while j < tn {
+                (mut pre).push(piece[j])
+                j = j + 1
+            }
+        }
+        let we = flush_head_pair(
+            client,
+            parsed,
+            1,
+            want,
+            token,
+            date,
+            keep,
+            pre,
+            empty,
+            false,
+            false,
+        )
+        if we == 1 {
+            return closed
+        }
+        if we == 2 {
+            return io
+        }
+        pacc.status = sc
+        pacc.body_bytes = want
+        return 0
+    }
+    let we0 = flush_head_pair(client, parsed, 1, want, token, date, keep, rest, empty, false, false)
+    if we0 == 1 {
+        return closed
+    }
+    if we0 == 2 {
         return io
     }
-}
-
-/// Read an upstream body to EOF (the 1.0-style close-delimited body),
-/// bounded so a peer dribbling forever cannot pin memory, watching the
-/// client (`up_wait`). Rows: io; `gone` (the client closed, lobo#103);
-/// `stopped`.
-fn read_up_close(conn: int, mut w: Watch, carry: str, cap: int) -> str ! {gone, stopped, io} {
-    var buf = List[byte]()
-    add(mut buf, carry)
-    loop {
-        if buf.len > cap {
+    var sent: int = rest.len
+    while sent < want {
+        let wr = up_wait_stream(up, mut w)
+        if wr != 0 {
+            pacc.status = sc
+            pacc.body_bytes = sent
+            if wr == 499 {
+                return closed
+            }
+            if wr == 497 {
+                return 497
+            }
+            return 598
+        }
+        var broke = false
+        var cl_err: int = 0
+        region chunk {
+            let rem = want - sent
+            let ask = if rem < 65536 { rem } else { 65536 }
+            let piece = net_read_bytes(up, ask) else |_| {
+                broke = true
+                List[byte]()
+            }
+            if piece.is_empty() {
+                broke = true
+            } else {
+                let tn = if piece.len <= rem { piece.len } else { rem }
+                let to_send = if tn == piece.len {
+                    piece
+                } else {
+                    bytes_slice(piece, 0, tn)
+                }
+                cl_err = write_bytes_client(client, to_send)
+                if cl_err == 0 {
+                    sent = sent + tn
+                }
+            }
+        }
+        if cl_err == 1 {
+            pacc.status = sc
+            pacc.body_bytes = sent
+            return closed
+        }
+        if cl_err == 2 {
+            pacc.status = sc
+            pacc.body_bytes = sent
             return io
         }
-        var waited = true
-        up_wait(conn, mut w) else |e| match e {
-            gone => { return gone },
-            stopped => { return stopped },
-            timeout => { waited = false },
-            io => { return io },
+        if broke {
+            pacc.status = sc
+            pacc.body_bytes = sent
+            return 598
         }
-        if !waited {
-            return text(buf)
-        }
-        let piece = net_read(conn, 4096) else |e| match e {
-            closed => { return text(buf) },
-            timeout => { return text(buf) },
-            utf8 => { return io },
-            io => { return io },
-        }
-        add(mut buf, piece)
     }
+    pacc.status = sc
+    pacc.body_bytes = sent
+    0
+}
+
+/// Stream a plaintext chunked upstream body in bounded memory.
+fn stream_plain_chunked(
+    client: int,
+    up: int,
+    parsed: UpResponse,
+    sc: int,
+    rest: List[byte],
+    mut w: Watch,
+    token: str,
+    date: str,
+    keep: bool,
+    mut pacc: RunAcc,
+) -> int ! {closed, io} {
+    let empty = List[byte]()
+    let cs0 = chunk_stream_step(100, 0, rest, 0)
+    if cs0.4 {
+        return 599
+    }
+    var cst = cs0.0
+    var cn = cs0.1
+    var cdone = cs0.3
+    var pre = cs0.2
+    if cdone {
+        let we = flush_head_pair(client, parsed, 2, 0, token, date, keep, pre, empty, true, true)
+        if we == 1 {
+            return closed
+        }
+        if we == 2 {
+            return io
+        }
+        pacc.status = sc
+        pacc.body_bytes = pre.len
+        return 0
+    }
+    var streamed = false
+    var sent: int = 0
+    if pre.len >= 16384 {
+        let we = flush_head_pair(client, parsed, 2, 0, token, date, keep, pre, empty, true, false)
+        if we == 1 {
+            return closed
+        }
+        if we == 2 {
+            return io
+        }
+        sent = pre.len
+        streamed = true
+        (mut pre).clear()
+    }
+    while !cdone {
+        let wr = up_wait_stream(up, mut w)
+        if wr != 0 {
+            if !streamed {
+                return if wr == 499 || wr == 497 || wr == 504 { wr } else { 599 }
+            }
+            pacc.status = sc
+            pacc.body_bytes = sent
+            if wr == 499 {
+                return closed
+            }
+            if wr == 497 {
+                return 497
+            }
+            return 598
+        }
+        if !streamed {
+            let cs = plain_read_chunk_dec(up, cst, cn)
+            if cs.4 {
+                return 599
+            }
+            cst = cs.0
+            cn = cs.1
+            cdone = cs.3
+            let dec_p = cs.2
+            if pre.len + dec_p.len >= 16384 || cdone {
+                let we = flush_head_pair(
+                    client,
+                    parsed,
+                    2,
+                    0,
+                    token,
+                    date,
+                    keep,
+                    pre,
+                    dec_p,
+                    true,
+                    cdone,
+                )
+                if we == 1 {
+                    return closed
+                }
+                if we == 2 {
+                    return io
+                }
+                sent = pre.len + dec_p.len
+                streamed = true
+                (mut pre).clear()
+            } else {
+                for db in dec_p {
+                    (mut pre).push(db)
+                }
+            }
+        } else {
+            var broke = false
+            var cl_err: int = 0
+            region chunk {
+                let piece = net_read_bytes(up, 65536) else |_| {
+                    broke = true
+                    List[byte]()
+                }
+                if piece.is_empty() {
+                    broke = true
+                } else {
+                    let cs = chunk_stream_step(cst, cn, piece, 0)
+                    if cs.4 {
+                        broke = true
+                    } else {
+                        cst = cs.0
+                        cn = cs.1
+                        cdone = cs.3
+                        if cs.2.len > 0 || cdone {
+                            let fr = chunk_frame_bytes(cs.2, cdone)
+                            cl_err = write_bytes_client(client, fr)
+                            if cl_err == 0 {
+                                sent = sent + cs.2.len
+                            }
+                        }
+                    }
+                }
+            }
+            if cl_err == 1 {
+                pacc.status = sc
+                pacc.body_bytes = sent
+                return closed
+            }
+            if cl_err == 2 {
+                pacc.status = sc
+                pacc.body_bytes = sent
+                return io
+            }
+            if broke {
+                pacc.status = sc
+                pacc.body_bytes = sent
+                return 598
+            }
+        }
+    }
+    pacc.status = sc
+    pacc.body_bytes = sent
+    0
+}
+
+/// Stream a plaintext close-delimited upstream body in bounded memory.
+fn stream_plain_close(
+    client: int,
+    up: int,
+    parsed: UpResponse,
+    sc: int,
+    rest: List[byte],
+    mut w: Watch,
+    token: str,
+    date: str,
+    keep: bool,
+    http11: bool,
+    mut pacc: RunAcc,
+) -> int ! {closed, io} {
+    let empty = List[byte]()
+    let s_bm = if http11 { 2 } else { 3 }
+    var pre = bytes_slice(rest, 0, rest.len)
+    var streamed = false
+    var sent: int = 0
+    if pre.len >= 16384 {
+        let we = flush_head_pair(
+            client,
+            parsed,
+            s_bm,
+            0,
+            token,
+            date,
+            keep,
+            pre,
+            empty,
+            http11,
+            false,
+        )
+        if we == 1 {
+            return closed
+        }
+        if we == 2 {
+            return io
+        }
+        sent = pre.len
+        streamed = true
+        (mut pre).clear()
+    }
+    var eof = false
+    while !eof {
+        let wr = up_wait_stream(up, mut w)
+        if wr == 504 {
+            if streamed && http11 {
+                pacc.status = sc
+                pacc.body_bytes = sent
+                return 598
+            }
+            eof = true
+            break
+        }
+        if wr != 0 {
+            if !streamed {
+                return if wr == 499 || wr == 497 { wr } else { 599 }
+            }
+            pacc.status = sc
+            pacc.body_bytes = sent
+            if wr == 499 {
+                return closed
+            }
+            if wr == 497 {
+                return 497
+            }
+            return 598
+        }
+        if !streamed {
+            let pr = plain_read_close_piece(up)
+            if pr.1 == 2 {
+                return 599
+            }
+            if pr.1 == 1 {
+                eof = true
+            } else if pre.len + pr.0.len >= 16384 {
+                let we = flush_head_pair(
+                    client,
+                    parsed,
+                    s_bm,
+                    0,
+                    token,
+                    date,
+                    keep,
+                    pre,
+                    pr.0,
+                    http11,
+                    false,
+                )
+                if we == 1 {
+                    return closed
+                }
+                if we == 2 {
+                    return io
+                }
+                sent = pre.len + pr.0.len
+                streamed = true
+                (mut pre).clear()
+            } else {
+                for b in pr.0 {
+                    (mut pre).push(b)
+                }
+            }
+        } else {
+            var read_err = false
+            var cl_err: int = 0
+            region chunk {
+                var r_end = false
+                let piece = net_read_bytes(up, 65536) else |e| match e {
+                    closed => {
+                        r_end = true
+                        List[byte]()
+                    },
+                    timeout => {
+                        r_end = true
+                        List[byte]()
+                    },
+                    io => {
+                        read_err = true
+                        List[byte]()
+                    },
+                }
+                if !read_err {
+                    if r_end || piece.is_empty() {
+                        eof = true
+                        if http11 {
+                            cl_err = write_bytes_client(client, chunk_frame_bytes(empty, true))
+                        }
+                    } else if http11 {
+                        cl_err = write_bytes_client(client, chunk_frame_bytes(piece, false))
+                        if cl_err == 0 {
+                            sent = sent + piece.len
+                        }
+                    } else {
+                        cl_err = write_bytes_client(client, piece)
+                        if cl_err == 0 {
+                            sent = sent + piece.len
+                        }
+                    }
+                }
+            }
+            if cl_err == 1 {
+                pacc.status = sc
+                pacc.body_bytes = sent
+                return closed
+            }
+            if cl_err == 2 {
+                pacc.status = sc
+                pacc.body_bytes = sent
+                return io
+            }
+            if read_err {
+                pacc.status = sc
+                pacc.body_bytes = sent
+                return 598
+            }
+        }
+    }
+    if !streamed {
+        let we = flush_head_pair(
+            client,
+            parsed,
+            1,
+            pre.len,
+            token,
+            date,
+            keep,
+            pre,
+            empty,
+            false,
+            false,
+        )
+        if we == 1 {
+            return closed
+        }
+        if we == 2 {
+            return io
+        }
+        pacc.status = sc
+        pacc.body_bytes = pre.len
+        return 0
+    }
+    pacc.status = sc
+    pacc.body_bytes = sent
+    if http11 { 0 } else { 1 }
+}
+
+/// Stream a plaintext upstream response body in bounded memory (`region chunk`
+/// per read). Pre-buffers up to 16,384 bytes before writing headers so small
+/// truncated or malformed replies answer 502 cleanly, and drops any body that
+/// `HEAD`, `204`, or `304` must not have. Returns: 0 relayed (keep allowed),
+/// 1 relayed (close client), 497/499/502/504/599 pre-header failure, 598
+/// post-header upstream truncation (close client without 502), or raises
+/// `{closed, io}` on client write error.
+fn stream_plain_body(
+    client: int,
+    up: int,
+    parsed: UpResponse,
+    rest: List[byte],
+    mut w: Watch,
+    token: str,
+    date: str,
+    keep: bool,
+    http11: bool,
+    is_head: bool,
+    mut pacc: RunAcc,
+) -> int ! {closed, io} {
+    let sc = status_code_of(parsed.status_line)
+    if sc <= 0 {
+        return 502
+    }
+    if is_head || sc == 204 || sc == 304 {
+        let empty = List[byte]()
+        let bm0 = if parsed.body_mode == "length" { 1 } else { 0 }
+        let want0 = if bm0 == 1 { parsed.content_length } else { 0 }
+        let we = flush_head_pair(
+            client,
+            parsed,
+            bm0,
+            want0,
+            token,
+            date,
+            keep,
+            empty,
+            empty,
+            false,
+            false,
+        )
+        if we == 1 {
+            return closed
+        }
+        if we == 2 {
+            return io
+        }
+        pacc.status = sc
+        pacc.body_bytes = 0
+        return 0
+    }
+    if parsed.body_mode == "length" {
+        return stream_plain_cl(client, up, parsed, sc, rest, mut w, token, date, keep, mut pacc)
+    }
+    if parsed.body_mode == "chunked" {
+        return stream_plain_chunked(
+            client,
+            up,
+            parsed,
+            sc,
+            rest,
+            mut w,
+            token,
+            date,
+            keep,
+            mut pacc,
+        )
+    }
+    stream_plain_close(client, up, parsed, sc, rest, mut w, token, date, keep, http11, mut pacc)
 }
 
 // ------------------------------------------------------------------
@@ -2057,9 +3353,9 @@ fn attempt_tls(
 }
 
 /// Send an error response to the client and swallow the write outcome
-/// (the connection is closing). Reuses the serve writer's exact error
-/// shape by building the same bytes here. Total.
-fn send_gateway_error(conn: int, code: int, date: str, token: str) {
+/// (the connection is closing). Omits the error body when `is_head` is true
+/// while preserving `Content-Length`. Total.
+fn send_gateway_error_ex(conn: int, code: int, date: str, token: str, is_head: bool) {
     let phrase = gw_phrase(code)
     let body = gw_body(code, token)
     var head = "HTTP/1.1 {code} {phrase}\r\n"
@@ -2067,7 +3363,11 @@ fn send_gateway_error(conn: int, code: int, date: str, token: str) {
     head = "{head}Date: {date}\r\n"
     head = "{head}Content-Type: text/html\r\n"
     head = "{head}Content-Length: {body.len}\r\n"
-    head = "{head}Connection: close\r\n\r\n{body}"
+    head = if is_head {
+        "{head}Connection: close\r\n\r\n"
+    } else {
+        "{head}Connection: close\r\n\r\n{body}"
+    }
     net_write(conn, head) else |_| {}
 }
 
@@ -2196,6 +3496,8 @@ fn attempt(
     token: str,
     date: str,
     keep: bool,
+    http11: bool,
+    is_head: bool,
     notes: int,
     mut w: Watch,
     mut pacc: RunAcc,
@@ -2227,9 +3529,7 @@ fn attempt(
         up_close(notes, up)
         return 502
     }
-    // lobo#103 (lobo#99): the waits that follow watch the client too, and
-    // the loop's stop on the job socket the notes go to
-    let hr = read_up_head(up, mut w) else |e| match e {
+    let hr = read_up_head_raw(up, mut w) else |e| match e {
         timeout => {
             up_close(notes, up)
             return 504
@@ -2258,84 +3558,42 @@ fn attempt(
         up_close(notes, up)
         return 502
     }
-    var body = ""
-    var gone_mid = false
-    var stop_mid = false
-    if parsed.body_mode == "length" {
-        body = read_up_length(up, mut w, rest, parsed.content_length) else |e| match e {
-            gone => {
-                gone_mid = true
-                ""
-            },
-            stopped => {
-                stop_mid = true
-                ""
-            },
-            io => {
-                up_close(notes, up)
-                return 599
-            },
-        }
-    } else if parsed.body_mode == "chunked" {
-        // decode the chunked body to its content, then relay with an
-        // exact Content-Length (buffered v0; re-chunking is a table
-        // row). http.decode_chunked validates the framing.
-        let whole = read_up_close(up, mut w, rest, 8388608) else |e| match e {
-            gone => {
-                gone_mid = true
-                ""
-            },
-            stopped => {
-                stop_mid = true
-                ""
-            },
-            io => {
-                up_close(notes, up)
-                return 599
-            },
-        }
-        if !gone_mid && !stop_mid {
-            body = http.decode_chunked(whole, http.default_limits()) else |_| {
-                up_close(notes, up)
-                return 599
-            }
-        }
-    } else {
-        body = read_up_close(up, mut w, rest, 8388608) else |e| match e {
-            gone => {
-                gone_mid = true
-                ""
-            },
-            stopped => {
-                stop_mid = true
-                ""
-            },
-            io => {
-                up_close(notes, up)
-                return 599
-            },
-        }
+    var cl_err: int = 0
+    let bgw = stream_plain_body(
+        client,
+        up,
+        parsed,
+        rest,
+        mut w,
+        token,
+        date,
+        keep,
+        http11,
+        is_head,
+        mut pacc,
+    ) else |e| match e {
+        closed => {
+            cl_err = 1
+            0
+        },
+        io => {
+            cl_err = 2
+            0
+        },
     }
     up_close(notes, up)
-    if stop_mid {
-        // The loop stopped the exchange (its generation passed
-        // worker_shutdown_timeout): nothing is written to the client
-        pacc.status = 497
-        pacc.body_bytes = 0
-        return 497
+    if cl_err == 1 {
+        return closed
     }
-    if gone_mid {
-        // lobo#103 (lobo#99): the client closed while the body came: nothing
-        // was written to it, and the upstream status is the upstream's
-        pacc.status = 499
-        pacc.body_bytes = 0
-        return 499
+    if cl_err == 2 {
+        return io
     }
-    pacc.status = status_code_of(parsed.status_line)
-    pacc.body_bytes = body.len
-    let out = relay_response(parsed, body, token, date, keep)
-    net_write(client, out)?
-    0
+    if bgw == 497 || bgw == 499 {
+        pacc.status = bgw
+        pacc.body_bytes = 0
+        return bgw
+    }
+    bgw
 }
 
 /// The list of peers to try, in selection order: the SWRR pick first,
@@ -2474,6 +3732,8 @@ pub struct Job {
     date: str,
     keep: bool,
     ahead: bool,
+    http11: bool,
+    is_head: bool,
     anchors: List[byte],
     hosts: List[str],
     ports: List[int],
@@ -2526,7 +3786,7 @@ pub fn owed_none() -> Owed {
     }
 }
 
-fn job_failed(code: int, addr: str, token: str, date: str) -> Job {
+fn job_failed(code: int, addr: str, token: str, date: str, is_head: bool) -> Job {
     Job {
         fail: code,
         addr: addr,
@@ -2537,6 +3797,8 @@ fn job_failed(code: int, addr: str, token: str, date: str) -> Job {
         date: date,
         keep: false,
         ahead: false,
+        http11: true,
+        is_head: is_head,
         anchors: List[byte](),
         hosts: List[str](),
         ports: List[int](),
@@ -2562,8 +3824,9 @@ pub fn prepare(
     keep: bool,
     mut rs: resolver.Resolver,
 ) -> Job {
+    let is_head = req.method == "HEAD"
     if !pl.pt.err.is_empty() {
-        return job_failed(502, "", token, date)
+        return job_failed(502, "", token, date, is_head)
     }
     // the https leg's trust anchors: the generation's own, read when it was
     // loaded (`config.trust_load`); refused loudly when it has none
@@ -2573,14 +3836,14 @@ pub fn prepare(
             eprint(
                 "lobo: [error] proxy_pass https:// with no proxy_ssl_trusted_certificate — the std client verifies always; answering 502",
             )
-            return job_failed(502, "", token, date)
+            return job_failed(502, "", token, date, is_head)
         }
         anchors = config.trust_for(c, pl.trust_path)
         if anchors.len == 0 {
             eprint(
                 "lobo: [error] proxy_ssl_trusted_certificate \"{pl.trust_path}\" did not load as PEM CERTIFICATE blocks; answering 502",
             )
-            return job_failed(502, "", token, date)
+            return job_failed(502, "", token, date, is_head)
         }
     }
     // resolve the peer set
@@ -2589,7 +3852,7 @@ pub fn prepare(
     if pl.pt.is_pool {
         let pool = pool_named(c, pl.pt.authority)
         if peer_count(pool) == 0 {
-            return job_failed(502, "", token, date)
+            return job_failed(502, "", token, date, is_head)
         }
         var rot = swrr_new(peer_count(pool))
         let ord = selection_order(pool, mut rot)
@@ -2618,7 +3881,7 @@ pub fn prepare(
             oi = oi + 1
         }
         if hosts.len == 0 {
-            return job_failed(502, copy pl.pt.authority, token, date)
+            return job_failed(502, copy pl.pt.authority, token, date, is_head)
         }
     } else {
         let dhost = pl.host
@@ -2634,7 +3897,7 @@ pub fn prepare(
             pl.resolver_valid_ms,
         )
         if ex.len == 0 {
-            return job_failed(502, copy pl.addr, token, date)
+            return job_failed(502, copy pl.addr, token, date, is_head)
         }
         var ei: int = 0
         while ei < ex.len {
@@ -2659,6 +3922,8 @@ pub fn prepare(
         date: date,
         keep: keep,
         ahead: false,
+        http11: req.version == "HTTP/1.1",
+        is_head: is_head,
         anchors: anchors,
         hosts: hosts,
         ports: ports,
@@ -2724,8 +3989,8 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
             acc.addr = copy j.addr
         }
         acc.status = j.fail
-        acc.body_bytes = gw_body(j.fail, j.token).len
-        send_gateway_error(client, j.fail, j.date, j.token)
+        acc.body_bytes = if j.is_head { 0 } else { gw_body(j.fail, j.token).len }
+        send_gateway_error_ex(client, j.fail, j.date, j.token, j.is_head)
         return true
     }
     // a client whose sent-ahead bytes wait already is not read further
@@ -2786,19 +4051,27 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
                 j.token,
                 j.date,
                 j.keep,
+                j.http11,
+                j.is_head,
                 notes,
                 mut w,
                 mut acc,
             )?
         }
         acc.up_ms = acc.up_ms + (time_unix_ms() - t0)
-        if st == 0 {
+        if st == 0 || st == 1 {
             // lobo#142: what followed an owed body in its reads is the
             // next request's start, in front of what came while the
             // exchange waited (lobo#107, lobo#104), whichever attempt
             // read it: the connection is kept, as nginx's
             acc.carry = if after.is_empty() { w.carry } else { "{after}{w.carry}" }
-            return !j.keep
+            return st == 1 || !j.keep
+        }
+        if st == 598 {
+            // Post-header upstream truncation during streaming: headers
+            // were already written to the client, so close without writing
+            // a gateway error response.
+            return true
         }
         if st == 497 {
             // Stopped by the loop (its generation passed
@@ -2834,8 +4107,8 @@ pub fn exchange(client: int, j: Job, notes: int, mut acc: RunAcc) -> bool ! {clo
         idx = idx + 1
     }
     acc.status = last_status
-    acc.body_bytes = gw_body(last_status, j.token).len
-    send_gateway_error(client, last_status, j.date, j.token)
+    acc.body_bytes = if j.is_head { 0 } else { gw_body(last_status, j.token).len }
+    send_gateway_error_ex(client, last_status, j.date, j.token, j.is_head)
     true
 }
 
@@ -3244,7 +4517,10 @@ fn r_str(mut c: JobCur) -> str {
 
 /// The job as text, for the job socket. Total.
 pub fn job_text(j: Job) -> str {
-    let k = (if j.keep { 1 } else { 0 }) + (if j.ahead { 2 } else { 0 })
+    let k = (if j.keep { 1 } else { 0 }) +
+        (if j.ahead { 2 } else { 0 }) +
+        (if j.is_head { 4 } else { 0 }) +
+        (if !j.http11 { 8 } else { 0 })
     // collected once: each peer has a request's head of its own
     var out = List[byte]()
     add(
@@ -3279,9 +4555,15 @@ pub fn job_parse(s: str) -> Job ! {bad} {
     let read_ms = r_int(mut c)
     let token = r_str(mut c)
     let date = r_str(mut c)
-    // 1: keep; 2: ahead
+    // bit 1: keep; bit 2: ahead; bit 4: is_head; bit 8: !http11
     let k0 = r_int(mut c)
-    let keep = k0 == 1 || k0 == 3
+    if k0 < 0 || k0 > 15 {
+        return bad
+    }
+    let keep = k0 % 2 == 1
+    let ahead = k0 / 2 % 2 == 1
+    let is_head = k0 / 4 % 2 == 1
+    let http11 = k0 / 8 % 2 == 0
     let ahex = r_str(mut c)
     let n = r_int(mut c)
     if c.bad || n < 0 || ahex.len % 2 != 0 {
@@ -3338,7 +4620,9 @@ pub fn job_parse(s: str) -> Job ! {bad} {
         token: token,
         date: date,
         keep: keep,
-        ahead: k0 >= 2,
+        ahead: ahead,
+        http11: http11,
+        is_head: is_head,
         anchors: anchors,
         hosts: hosts,
         ports: ports,
@@ -3548,10 +4832,11 @@ pub fn job_loop(jr: int, out: int) -> int {
 /// Total.
 pub fn job_refused(client: int, job_s: str, tail: str, code: int) -> (str, int) {
     let j = job_parse(job_s) else |_| {
-        job_failed(code, "", "", "")
+        job_failed(code, "", "", "", false)
     }
-    send_gateway_error(client, code, j.date, j.token)
-    let det = "{code} {gw_body(code, j.token).len} 0 1 {time_unix_ms()} 0:0:o0;1;0;0;0:"
+    send_gateway_error_ex(client, code, j.date, j.token, j.is_head)
+    let bbytes = if j.is_head { 0 } else { gw_body(code, j.token).len }
+    let det = "{code} {bbytes} 0 1 {time_unix_ms()} 0:0:o0;1;0;0;0:"
     ("r {det.len} {tail.len}\n{det}{tail}", 0)
 }
 
@@ -3568,11 +4853,15 @@ pub fn job_serve(client: int, job_s: str, tail: str, notes: int) -> (str, int) {
     var parsed = true
     let j = job_parse(job_s) else |_| {
         parsed = false
-        job_failed(502, "", "", "")
+        job_failed(502, "", "", "", false)
     }
     if !parsed {
         wcode = 2
     } else {
+        // Bound client send writes to 60 s (matching nginx default
+        // send_timeout) so a client that stops reading cannot hold a
+        // worker proc open indefinitely; clear on keep-alive return.
+        net_deadline(client, 60000) else |_| {}
         close = exchange(client, j, notes, mut acc) else |e| match e {
             closed => {
                 wcode = 1
@@ -3582,6 +4871,9 @@ pub fn job_serve(client: int, job_s: str, tail: str, notes: int) -> (str, int) {
                 wcode = 2
                 true
             },
+        }
+        if !close {
+            net_deadline(client, 0) else |_| {}
         }
     }
     // lobo#107 (lobo#105): the clock is read where the exchange ended — the
