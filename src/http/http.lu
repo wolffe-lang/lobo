@@ -445,7 +445,11 @@ fn parse_length(s: str, max: int) -> int ! {malformed, too_large} {
         if !is_digit(b) {
             return malformed
         }
-        n = n * 10 + b - 48
+        let d = b - 48
+        if n > 922337203685477580 || n == 922337203685477580 && d > 7 {
+            return too_large
+        }
+        n = n * 10 + d
         if n > max {
             return too_large
         }
@@ -1148,8 +1152,8 @@ fn parse_chunk_size(line: str, max_digits: int) -> int ! {malformed} {
             return malformed
         }
         digits = digits + 1
-        if digits > max_digits {
-            // over the digit bound: a malformed chunk size (→ 400),
+        if digits > max_digits || digits > 15 || n > 576460752303423487 {
+            // over the digit or signed-64 bound: a malformed chunk size (→ 400),
             // caught before the multiply that would overflow
             return malformed
         }
@@ -1209,7 +1213,7 @@ pub fn chunked_end(b: List[byte], max_digits: int) -> int {
                 } else if c >= 65 && c <= 70 {
                     v = c - 55
                 }
-                if v < 0 || digits >= max_digits {
+                if v < 0 || digits >= max_digits || digits >= 15 || size > 576460752303423487 {
                     return -2
                 }
                 size = size * 16 + v
@@ -1245,8 +1249,8 @@ pub fn chunked_end(b: List[byte], max_digits: int) -> int {
                 i = i + 2
             }
         }
-        // the data, then its CRLF
-        if i + size + 2 > n {
+        // the data, then its CRLF (checked without overflowing i + size + 2)
+        if n - i < 2 || size > n - i - 2 {
             return -1
         }
         if b[i + size] as int != 13 || b[i + size + 1] as int != 10 {
@@ -1355,11 +1359,11 @@ pub fn decode_chunked(body: str, limits: Limits) -> str ! {malformed, too_large}
                 return malformed
             }
         }
-        if out.len + size > limits.max_body {
+        if out.len > limits.max_body || size > limits.max_body - out.len {
             return too_large
         }
         // the data plus its trailing CRLF must be present
-        if pos + size + 2 > n {
+        if n - pos < 2 || size > n - pos - 2 {
             return malformed
         }
         let chunk = body.get(pos..pos + size) else {
