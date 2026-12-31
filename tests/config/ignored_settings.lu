@@ -1,0 +1,184 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked lupin
+//! stage-src: config
+//!
+//! NO SETTING IS ACCEPTED AND SILENTLY IGNORED. A setting that decides
+//! what a client may get, and that lobo does not carry out, is carried as
+//! a refusal (`delta_at`), with its file and line: a start, `-t` and a
+//! reload refuse on it. Every other one is named once by `inert_notes`.
+//! Pure: all three lanes.
+
+use config
+
+fn srv(body: str) -> str {
+    "http {{\n  server {{\n    listen 8080;\n{body}\n  }}\n}}\n"
+}
+
+/// `body` in a server block is refused, and the refusal holds `says`.
+fn refused(body: str, says: str) {
+    let c = config.parse_str(srv(body), "t.conf")
+    assert(config.ok(c), "parses: {body}: {c.err}")
+    let r = config.delta_refusal(c)
+    assert(r.contains(says) && r.ends_with(" in t.conf:4"), "refused by name: {body}: `{r}`")
+}
+
+/// `body` in a server block loads, and nothing is said about it.
+fn quiet(body: str) {
+    let c = config.parse_str(srv(body), "t.conf")
+    assert(config.ok(c), "parses: {body}: {c.err}")
+    assert(config.delta_refusal(c).is_empty(), "loads: {body}: `{config.delta_refusal(c)}`")
+    assert(config.inert_notes(c).is_empty(), "nothing to say: {body}: `{config.inert_notes(c)}`")
+}
+
+/// `body` in a server block loads and is named once, as `name`.
+fn named(name: str, body: str) {
+    let c = config.parse_str(srv(body), "t.conf")
+    assert(config.ok(c), "parses: {body}: {c.err}")
+    assert(config.delta_refusal(c).is_empty(), "loads: {body}: `{config.delta_refusal(c)}`")
+    let n = config.inert_notes(c)
+    var lines: int = 0
+    for l in n.lines() {
+        if !l.is_empty() {
+            lines = lines + 1
+        }
+    }
+    assert(lines == 1 && n.starts_with("\"{name}\" in t.conf:4 "), "named once: {body}: `{n}`")
+}
+
+fn main() -> !int {
+    refused("    location /x/ {{ return 403; }}", "\"return\"")
+    refused("    return 301 https://a$request_uri;", "\"return\"")
+    refused("    if ($request_method = POST) {{ return 405; }}", "\"if\"")
+    refused("    rewrite ^/x/ /y/ break;", "\"rewrite\"")
+    refused("    location /x/ {{ fastcgi_pass 127.0.0.1:9000; }}", "\"fastcgi_pass\"")
+    refused("    location /x/ {{ try_files $uri =404; }}", "\"try_files\"")
+    refused("    location / {{ try_files $uri $uri/ /index.php; }}", "\"try_files\"")
+    refused("    try_files $uri @app;", "\"try_files\"")
+    // before a proxy the same words keep files that are absent from it
+    refused(
+        "    location / {{ try_files $uri $uri/ =404; proxy_pass http://127.0.0.1:9; }}",
+        "\"try_files\"",
+    )
+    for l in ["~ [.]php$", "~* [.]PHP$", "~[.]php$", "~*[.]PHP$"] {
+        refused("    location {l} {{ root /w; }}", "regular expression")
+    }
+    refused("    location ~ /[.] {{ deny all; }}", "deny")
+    refused("    location / {{ location /a/ {{ root /w; }} }}", "another location")
+    refused("    location foo /a/ {{ root /w; }}", "\"foo\"")
+
+    // what lobo does without being asked is no news
+    quiet("    location / {{ try_files $uri $uri/ =404; }}")
+    quiet("    location = /a {{ root /w; }}")
+    quiet("    location =/a {{ root /w; }}")
+    quiet("    location ^~/a/ {{ root /w; }}")
+    quiet("    default_type text/plain;")
+    for l in ["gzip off;", "autoindex off;", "etag on;", "server_tokens on;", "expires off;"] {
+        quiet("    {l}")
+    }
+
+    named("keepalive_timeout", "    keepalive_timeout 3s;")
+    named("keepalive_requests", "    keepalive_requests 10;")
+    named(
+        "add_header",
+        "    add_header X-A b; add_header X-B c;\n    location /a/ {{ add_header X-C d; }}",
+    )
+    named("server_tokens", "    server_tokens off;")
+    named("error_page", "    error_page 404 /b.html;")
+    named("autoindex", "    autoindex on;")
+    named("expires", "    expires 1h;")
+    named("set", "    set $q 1;")
+    named("proxy_connect_timeout", "    proxy_connect_timeout 3s;")
+
+    // every row of the table that lobo does not carry out, one by one: it
+    // loads and is named once. "@" puts it beside the server block.
+    let all = [
+        ("error_page", "error_page 404 /a.html;"),
+        ("tcp_nopush", "tcp_nopush on;"),
+        ("keepalive_timeout", "keepalive_timeout 3s;"),
+        ("keepalive_requests", "keepalive_requests 2;"),
+        ("client_header_buffer_size", "client_header_buffer_size 2k;"),
+        ("server_tokens", "server_tokens off;"),
+        ("etag", "etag off;"),
+        ("expires", "expires 1h;"),
+        ("add_header", "add_header X-Frame-Options DENY;"),
+        ("autoindex", "autoindex on;"),
+        ("charset", "charset utf-8;"),
+        ("open_file_cache", "open_file_cache max=10;"),
+        ("gzip", "gzip on;"),
+        ("gzip_types", "gzip_types text/css;"),
+        ("gzip_comp_level", "gzip_comp_level 3;"),
+        ("gzip_min_length", "gzip_min_length 10;"),
+        ("gzip_vary", "gzip_vary on;"),
+        ("gzip_proxied", "gzip_proxied any;"),
+        ("gzip_disable", "gzip_disable msie6;"),
+        ("proxy_http_version", "proxy_http_version 1.0;"),
+        ("proxy_connect_timeout", "proxy_connect_timeout 3s;"),
+        ("proxy_send_timeout", "proxy_send_timeout 3s;"),
+        ("proxy_buffering", "proxy_buffering off;"),
+        (
+            "proxy_redirect",
+            "location /x/ {{ proxy_pass http://127.0.0.1:9; proxy_redirect default; }}",
+        ),
+        ("proxy_cache", "proxy_cache z;"),
+        ("proxy_cache_valid", "proxy_cache_valid 200 1h;"),
+        ("keepalive", "@upstream u {{ server 127.0.0.1:9; keepalive 4; }}"),
+        ("least_conn", "@upstream u {{ least_conn; server 127.0.0.1:9; }}"),
+        ("ip_hash", "@upstream u {{ ip_hash; server 127.0.0.1:9; }}"),
+        ("fastcgi_param", "fastcgi_param A b;"),
+        ("fastcgi_index", "fastcgi_index i.php;"),
+        ("fastcgi_split_path_info", "location /x/ {{ fastcgi_split_path_info ^(.+)(/.+)$; }}"),
+        (
+            "upstream_keepalive_timeout",
+            "@upstream u {{ server 127.0.0.1:9; upstream_keepalive_timeout 3s; }}",
+        ),
+        ("set", "set $q 1;"),
+        ("ssl_prefer_server_ciphers", "ssl_prefer_server_ciphers on;"),
+        ("ssl_session_cache", "ssl_session_cache shared:a:1m;"),
+        ("ssl_session_timeout", "ssl_session_timeout 5m;"),
+        ("ssl_dhparam", "ssl_dhparam d.pem;"),
+        ("ssl_stapling", "ssl_stapling on;"),
+        ("ssl_stapling_verify", "ssl_stapling_verify on;"),
+        ("sendfile", "sendfile on;"),
+    ]
+    for a in all {
+        let up = a.1.starts_with("@")
+        let src = if up {
+            "http {{\n\n\n  {a.1[1..a.1.len]}\n  server {{ listen 8080; }}\n}}\n"
+        } else {
+            srv("    {a.1}")
+        }
+        let c = config.parse_str(src, "t.conf")
+        assert(config.ok(c), "parses: {a.1}: {c.err}")
+        let n = config.inert_notes(c)
+        assert(
+            n.starts_with("\"{a.0}\" in t.conf:4 has no effect") && n.lines().len == 1,
+            "named once: {a.1}: `{n}`",
+        )
+    }
+    // and the list above is the table's: a new row has to be added here
+    let t = config.table()
+    var i: int = 0
+    while i < config.spec_count(t) {
+        let s = config.spec_at(t, i)
+        if s.status != "implemented" && s.status != "named_error" && s.name != "try_files" {
+            var here = false
+            for a in all {
+                if a.0 == s.name {
+                    here = true
+                }
+            }
+            assert(here, "{s.name} is in the list of this test")
+        }
+        i = i + 1
+    }
+
+    // the spelling without a space is the location with one
+    let g = config.parse_str(
+        srv("    location =/a {{ root /w; }}\n    location ^~/b/ {{ root /v; }}"),
+        "t.conf",
+    )
+    assert(g.loc_mod[0] == "=" && g.loc_prefix[0] == "/a", "=/a is an exact location")
+    assert(g.loc_mod[1] == "^~" && g.loc_prefix[1] == "/b/", "^~/b/ is a prefix")
+    0
+}

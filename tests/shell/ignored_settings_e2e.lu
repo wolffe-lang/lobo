@@ -1,0 +1,244 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! A SETTING LOBO DOES NOT CARRY OUT IS NEVER SILENT. The real binary,
+//! with one worker and with two. A setting that decides what a client may
+//! get, such as `return 403` on a path, or a location with a regular
+//! expression:
+//!   * `-t` names it, its file and its line, and exits 1 (`ignored-test`);
+//!   * the start says the same and exits 1 (`ignored-start`);
+//!   * a reload to it is rejected with its name, an error line says so,
+//!     and the old configuration serves on (`ignored-reload`).
+//! Any other one, such as `keepalive_timeout`:
+//!   * is named once by `-t`, which passes, by the start and by a reload,
+//!     however often it stands in the file and however many requests are
+//!     served (`ignored-named`).
+//! And `try_files $uri $uri/ =404`, which asks for what lobo does, loads
+//! and changes no answer (`ignored-same`). Each failure prints an
+//! `ignored_settings: FAILED — [row]` line as it happens; the last line
+//! names the last of them. Loopback only, OS-chosen ports; the scratch
+//! tree is cleared at the start and at the end.
+
+/// Two free ports, asked for together. Total.
+fn two_ports() -> (int, int) {
+    let a = net_listen("127.0.0.1:0") else |_| { -1 }
+    let b = net_listen("127.0.0.1:0") else |_| { -1 }
+    let p = net_port(a) else |_| { 0 }
+    let q = net_port(b) else |_| { 0 }
+    net_close(a) else |_| {}
+    net_close(b) else |_| {}
+    (p, q)
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("ignored_settings: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// The first line of the answer to a GET of `path`, "" for none. Total.
+fn got(port: int, path: str) -> str {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return ""
+    }
+    net_deadline(c, 3000) else |_| {}
+    net_write(c, "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+    let r = net_read(c, 4096) else |_| { "" }
+    net_close(c) else |_| {}
+    let e = r.find("\r\n") else r.len
+    r[0..e]
+}
+
+/// The configuration, `extra` in its server block from line 7. Total.
+fn conf(d: str, hp: int, cp: int, workers: int, extra: str) -> str {
+    "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nworker_processes {workers};\nhttp {{ types {{ text/html html; }}\nserver {{ listen 127.0.0.1:{hp};\nroot {d}/w;\n{extra}\n}}\n}}\n"
+}
+
+/// Run lobo with `args` until it ends, or 10 s have passed: its exit
+/// status, 137 after them, and what it said. Total.
+fn ran(d: str, args: str) -> (int, str) {
+    let root = os_cwd() else |_| "."
+    let run = "{root}/target/lobo-debug {args} -p . -c {d}/lobo.conf > {d}/said 2>&1"
+    let h = os_spawn(
+        [
+            "/bin/sh",
+            "-c",
+            "{run} & p=$!; (sleep 10; kill -9 $p) 2> /dev/null & w=$!; wait $p; r=$?; kill $w 2> /dev/null; exit $r",
+        ],
+    ) else |_| {
+        return (-1, "")
+    }
+    let w = os_wait(h) else |_| { -1 }
+    let s = fs_read_text("{d}/said") else |_| { "" }
+    (w, s)
+}
+
+/// How often `what` stands in `s`. Total.
+fn times(s: str, what: str) -> int {
+    s.split(what).len - 1
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/ignored_settings_e2e"
+    let refusals = [
+        ("location /x/ {{ return 403; }}", "\"return\""),
+        ("location ~ [.]secret$ {{ root /none; }}", "regular expression"),
+        ("location /x/ {{ try_files /none =404; }}", "\"try_files\""),
+        ("if ($request_method != POST) {{ return 403; }}", "\"if\""),
+        ("rewrite ^/x/ /r.html break;", "\"rewrite\""),
+        ("location /x/ {{ fastcgi_pass 127.0.0.1:9; }}", "\"fastcgi_pass\""),
+        ("location / {{ location /x/ {{ root /none; }} }}", "another location"),
+        // the everyday ones: scripts, hidden files, an application
+        (
+            "location ~ [.]php$ {{ fastcgi_pass 127.0.0.1:9; }}",
+            "\"fastcgi_pass\"",
+        ),
+        ("location ~ /[.] {{ return 404; }}", "\"return\""),
+        ("location ~ ^/x/ {{ proxy_pass http://127.0.0.1:9; }}", "regular expression"),
+    ]
+    let where = "lobo.conf:7"
+    for workers in [1, 2] {
+        fs_remove_dir_all(d) else |_| {}
+        fs_create_dir_all("{d}/w/x") else |_| {}
+        fs_create_dir_all("{d}/w/dir") else |_| {}
+        fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+        fs_write_text("{d}/w/x/s.html", "SECRET\n") else |_| {}
+        let ports = two_ports()
+        let hp = ports.0
+        let cp = ports.1
+        for r in refusals {
+            fs_write_text("{d}/lobo.conf", conf(d, hp, cp, workers, r.0)) else |_| {}
+            let t = ran(d, "-t")
+            if t.0 != 1 || !t.1.contains("[emerg]") || !t.1.contains(r.1) || !t.1.contains(where) {
+                note(mut fails, "ignored-test", "-t of `{r.0}`: exit {t.0}, `{t.1}`")
+            } else {
+                let s = ran(d, "serve")
+                if s.0 != 1 || !s.1.contains(r.1) || !s.1.contains(where) {
+                    note(mut fails, "ignored-start", "the start with `{r.0}`: exit {s.0}, `{s.1}`")
+                }
+            }
+        }
+
+        // the settings that are only named: twice in the file, once said
+        let mild = "keepalive_timeout 3s; add_header X-A b;\nlocation /x/ {{ keepalive_timeout 4s; add_header X-B c; }}"
+        let same = "location / {{ try_files $uri $uri/ =404; }}"
+        fs_write_text("{d}/lobo.conf", conf(d, hp, cp, workers, mild)) else |_| {}
+        let t = ran(d, "-t")
+        for n in ["keepalive_timeout", "add_header"] {
+            if t.0 != 0 ||
+                times(t.1, "\"{n}\"") != 1 ||
+                !t.1.contains("[warn] \"{n}\" in ") ||
+                !t.1.contains("{where} (the first of 2)") {
+                note(mut fails, "ignored-named", "-t of `{n}`: exit {t.0}, `{t.1}`")
+            }
+        }
+        let root = os_cwd() else |_| "."
+        let child = os_spawn(
+            [
+                "/bin/sh",
+                "-c",
+                "exec {root}/target/lobo-debug serve -p . -c {d}/lobo.conf > {d}/log 2>&1",
+            ],
+        ) else |_| { -1 }
+        var up = false
+        let until = time_unix_ms() + 10000
+        while child >= 0 && !up && time_unix_ms() < until {
+            up = got(hp, "/r.html").contains(" 200 ")
+            if !up {
+                time_sleep_ms(50)
+            }
+        }
+        if !up {
+            note(mut fails, "ignored-ready", "with {workers}: lobo never served its file")
+        } else {
+            var asked: int = 0
+            while asked < 20 {
+                let _g = got(hp, "/r.html")
+                asked = asked + 1
+            }
+            let l = fs_read_text("{d}/log") else |_| { "" }
+            for n in ["keepalive_timeout", "add_header"] {
+                if times(l, "\"{n}\"") != 1 {
+                    note(mut fails, "ignored-named", "the start with {workers}, `{n}`: `{l}`")
+                }
+            }
+            for r in refusals {
+                fs_write_text("{d}/lobo.conf", conf(d, hp, cp, workers, r.0)) else |_| {}
+                let before = fs_read_text("{d}/log") else |_| { "" }
+                let a = ran(d, "-s reload")
+                time_sleep_ms(200)
+                let after = fs_read_text("{d}/log") else |_| { "" }
+                let new = after[before.len..after.len]
+                let sv = got(hp, "/r.html")
+                if !a.1.contains("reload rejected") ||
+                    !a.1.contains(r.1) ||
+                    !a.1.contains(where) ||
+                    !new.contains("[error] reload rejected") ||
+                    !new.contains(r.1) ||
+                    !sv.contains(" 200 ") {
+                    note(
+                        mut fails,
+                        "ignored-reload",
+                        "with {workers} to `{r.0}`: said `{a.1}`, logged `{new}`, then `{sv}`",
+                    )
+                }
+            }
+            // a reload that passes names what it takes
+            fs_write_text(
+                "{d}/lobo.conf",
+                conf(d, hp, cp, workers, "server_tokens off;"),
+            ) else |_| {}
+            let b0 = fs_read_text("{d}/log") else |_| { "" }
+            let a = ran(d, "-s reload")
+            time_sleep_ms(500)
+            let b1 = fs_read_text("{d}/log") else |_| { "" }
+            let new = b1[b0.len..b1.len]
+            if !a.1.contains("reload complete") || times(new, "[warn] \"server_tokens\"") != 1 {
+                note(
+                    mut fails,
+                    "ignored-named",
+                    "a reload with {workers}: said `{a.1}`, logged `{new}`",
+                )
+            }
+            // the words that ask for what lobo does change no answer
+            let paths = ["/r.html", "/none", "/x/s.html", "/dir/", "/dir", "/"]
+            var plain = List[str]()
+            for p in paths {
+                (mut plain).push(got(hp, p))
+            }
+            fs_write_text("{d}/lobo.conf", conf(d, hp, cp, workers, same)) else |_| {}
+            let q = ran(d, "-s reload")
+            time_sleep_ms(500)
+            var k: int = 0
+            while k < paths.len {
+                let g = got(hp, paths[k])
+                if !q.1.contains("reload complete") || g != plain[k] {
+                    note(
+                        mut fails,
+                        "ignored-same",
+                        "{paths[k]}: `{g}`, without it `{plain[k]}`; {q.1}",
+                    )
+                }
+                k = k + 1
+            }
+        }
+        if child >= 0 {
+            fs_write_text("{d}/lobo.conf", conf(d, hp, cp, workers, "")) else |_| {}
+            let e = ran(d, "-s stop")
+            if e.0 != 0 {
+                os_kill(child) else |_| {}
+            }
+            let _w = os_wait(child) else |_| { -1 }
+        }
+    }
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("ignored_settings: refused by name, or named once")
+        return 0
+    }
+    print("ignored_settings: FAILED — {fails.len} failure(s), the last [{fails[fails.len - 1]}]")
+    1
+}
