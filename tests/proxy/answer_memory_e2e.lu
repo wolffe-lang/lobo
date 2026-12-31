@@ -15,7 +15,9 @@
 //!   * 32 MiB with a Content-Length: whole, under 256 MiB, eight times
 //!     the body. Asked only when all of the above held, since a server
 //!     that fails them could take the host's memory for it.
-//! Each reading is printed as a `measured` line. Each failure prints an
+//! Each reading is printed as a `measured` line. The client reads in
+//! steps while the upstream writes so a streaming proxy does not stall
+//! on the loopback buffer. Each failure prints an
 //! `answer_memory: FAILED — [row]` line as it happens; the last line
 //! names the last of them. Loopback only, OS-chosen ports; the scratch
 //! tree is cleared at the start and at the end.
@@ -142,35 +144,185 @@ fn answer(c: int) -> (int, int) {
     (status, n)
 }
 
-/// Take one request at `up` and answer it with `head` in pieces of
-/// `each` bytes and then `n` times `piece`. Total.
-fn upstream(up: int, head: str, each: int, piece: str, n: int, end: str) -> bool {
-    net_deadline(up, 10000) else |_| {}
-    let c = net_accept(up) else |_| {
-        return false
-    }
-    net_deadline(c, 20000) else |_| {}
-    let _r = net_read(c, 4096) else |_| { "" }
-    var at: int = 0
-    while at < head.len {
-        let to = if at + each < head.len { at + each } else { head.len }
-        net_write(c, head[at..to]) else |_| {}
-        if each < head.len {
-            // so that the pieces do not arrive as one
-            time_sleep_ms(1)
+/// Incremental client-side reader drained between upstream writes so a
+/// streaming proxy never stalls on a full loopback buffer.
+struct ClientRead {
+    fd: int,
+    status: int,
+    head: str,
+    body: int,
+    done: bool,
+}
+
+/// Drain every piece currently ready on `cr.fd`, waiting up to
+/// `wait_ms` for the first piece. Answers whether any bytes or EOF
+/// arrived. Total.
+fn drain_client(mut cr: ClientRead, wait_ms: int) -> bool {
+    var progressed = false
+    var ms = wait_ms
+    while !cr.done {
+        let ready = net_wait([cr.fd], ms) else |_| { List[int]() }
+        if ready.is_empty() {
+            break
         }
-        at = to
+        ms = 0
+        if cr.body >= 0 {
+            var ended = false
+            let piece = net_read_bytes(cr.fd, 65536) else |_| {
+                ended = true
+                List[byte]()
+            }
+            if ended || piece.is_empty() {
+                cr.done = true
+            } else {
+                cr.body = cr.body + piece.len
+            }
+            progressed = true
+        } else {
+            var ended = false
+            let piece = net_read(cr.fd, 65536) else |_| {
+                ended = true
+                ""
+            }
+            if ended || piece.is_empty() {
+                cr.done = true
+            } else {
+                cr.head = "{cr.head}{piece}"
+                let cut = cr.head.find("\r\n\r\n") else -1
+                if cut >= 0 {
+                    cr.body = cr.head.len - cut - 4
+                    cr.status = digits(cr.head.get(9..12) else { "" })
+                    cr.head = ""
+                }
+            }
+            progressed = true
+        }
     }
-    var i: int = 0
-    while i < n {
-        net_write(c, piece) else |_| {}
-        i = i + 1
+    progressed
+}
+
+/// Write `data` to `uc` without blocking forever on a full loopback
+/// buffer, stepping `drain_client` whenever `uc` is `busy` and once
+/// non-blocking after each write. Total.
+fn write_all_stepping(uc: int, data: List[byte], mut cr: ClientRead) -> bool {
+    var off: int = 0
+    var last_ok = time_unix_ms()
+    while off < data.len {
+        var busy = false
+        var fail = false
+        let w = if off == 0 {
+            net_write_some(uc, data) else |e| match e {
+                busy => {
+                    busy = true
+                    0
+                },
+                closed => {
+                    fail = true
+                    0
+                },
+                invalid => {
+                    fail = true
+                    0
+                },
+                io => {
+                    fail = true
+                    0
+                },
+            }
+        } else {
+            net_write_some(uc, data[off..data.len]) else |e| match e {
+                busy => {
+                    busy = true
+                    0
+                },
+                closed => {
+                    fail = true
+                    0
+                },
+                invalid => {
+                    fail = true
+                    0
+                },
+                io => {
+                    fail = true
+                    0
+                },
+            }
+        }
+        if fail {
+            return false
+        }
+        if busy {
+            let got = drain_client(mut cr, 20)
+            let now = time_unix_ms()
+            if got {
+                last_ok = now
+            } else if now - last_ok > 20000 {
+                return false
+            }
+        } else {
+            last_ok = time_unix_ms()
+            off = off + w
+            let _ = drain_client(mut cr, 0)
+        }
     }
-    if !end.is_empty() {
-        net_write(c, end) else |_| {}
-    }
-    net_close(c) else |_| {}
     true
+}
+
+/// Take one request at `up` and answer it with `head` in pieces of
+/// `each` bytes and then `n` times `piece` plus `end`, draining the
+/// client `c` as bytes arrive. Closes `c` and the upstream socket.
+/// Answers `(asked, status, body_bytes)`. Total.
+fn exchange_case(up: int, c: int, head: str, each: int, piece: str, n: int, end: str) -> (
+    bool,
+    int,
+    int,
+) {
+    var cr = ClientRead { fd: c, status: 0, head: "", body: -1, done: c < 0 }
+    net_deadline(up, 10000) else |_| {}
+    let uc = net_accept(up) else |_| { -1 }
+    var asked = false
+    if uc >= 0 {
+        asked = true
+        net_deadline(uc, 20000) else |_| {}
+        let _r = net_read(uc, 4096) else |_| { "" }
+        var ok = true
+        var at: int = 0
+        while ok && at < head.len {
+            let to = if at + each < head.len { at + each } else { head.len }
+            ok = write_all_stepping(uc, head[at..to].bytes(), mut cr)
+            if ok && each < head.len {
+                // so that the pieces do not arrive as one
+                time_sleep_ms(1)
+            }
+            at = to
+        }
+        let pb = piece.bytes()
+        var i: int = 0
+        while ok && i < n {
+            ok = write_all_stepping(uc, pb, mut cr)
+            i = i + 1
+        }
+        if ok && !end.is_empty() {
+            ok = write_all_stepping(uc, end.bytes(), mut cr)
+        }
+        net_close(uc) else |_| {}
+        asked = ok
+    }
+    var wait_ok = time_unix_ms()
+    while !cr.done {
+        let got = drain_client(mut cr, 500)
+        let now = time_unix_ms()
+        if got {
+            wait_ok = now
+        } else if now - wait_ok > 20000 {
+            break
+        }
+    }
+    if cr.fd >= 0 {
+        net_close(cr.fd) else |_| {}
+    }
+    (asked, cr.status, cr.body)
 }
 
 fn main() -> int {
@@ -262,13 +414,15 @@ fn main() -> int {
             note(mut fails, "answer-ready", "{k.0}: lobo never served its file")
         } else {
             let c = send(hp, "/p/x", "")
-            let asked = upstream(up, k.1, k.2, k.3, k.4, k.5)
-            let a = answer(c)
-            if !asked || a.0 != 200 || a.1 < k.6 {
+            let ex = exchange_case(up, c, k.1, k.2, k.3, k.4, k.5)
+            let asked = ex.0
+            let status = ex.1
+            let body_n = ex.2
+            if !asked || status != 200 || body_n < k.6 {
                 note(
                     mut fails,
                     "answer-body",
-                    "{k.0}: asked {asked}, {a.0} with {a.1} bytes (wanted 200 with {k.6})",
+                    "{k.0}: asked {asked}, {status} with {body_n} bytes (wanted 200 with {k.6})",
                 )
             }
             let pid = os_proc_pid(child) else |_| { -1 }
