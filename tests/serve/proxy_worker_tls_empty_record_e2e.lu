@@ -3,7 +3,7 @@
 //! lanes: native
 //! stage-src: tls config
 //!
-//! TLS 1.3 worker proxying skips zero-length application-data records (RFC 8446 section 5.1) inside heads, Content-Length bodies, chunked bodies, and 48,000-byte close-delimited bodies without treating them as EOF.
+//! TLS 1.3 worker proxying skips zero-length application-data records (RFC 8446 section 5.1) in bounded memory across heads, Content-Length, chunked, and close-delimited bodies, resets the consecutive counter on payload bytes, and rejects runs over 64 consecutive empty records at every read site.
 
 use config
 use std.x.tls.record
@@ -35,10 +35,49 @@ fn wait_up(port: int) -> bool {
     false
 }
 
-fn send_empty_app_record(mut z: tls.Sess) {
-    let rec = record.seal(z.wkey, z.wiv, z.wseq, 23, List[byte](), 0)
-    z.wseq = z.wseq + 1
-    net_write_bytes(z.fd, rec) else |_| {}
+fn send_empty_app_record(mut z: tls.Sess) -> bool {
+    var ok = true
+    region sr {
+        let rec = record.seal(z.wkey, z.wiv, z.wseq, 23, List[byte](), 0)
+        z.wseq = z.wseq + 1
+        net_write_bytes(z.fd, rec) else |_| {
+            ok = false
+        }
+    }
+    ok
+}
+
+fn first_line(s: str) -> str {
+    let e = s.find("\r\n") else s.len
+    s[0..e]
+}
+
+fn live_bytes(cp: int) -> int {
+    let s = net_connect("127.0.0.1:{cp}") else |_| {
+        return -1
+    }
+    net_deadline(s, 2000) else |_| {}
+    net_write(s, "status\n") else |_| {
+        net_close(s) else |_| {}
+        return -1
+    }
+    var out = ""
+    loop {
+        let p = net_read(s, 4096) else |_| { "" }
+        if p.is_empty() {
+            break
+        }
+        out = "{out}{p}"
+    }
+    net_close(s) else |_| {}
+    for ln in out.lines() {
+        let t = ln.trim()
+        if t.starts_with("live-region-bytes:") {
+            let v = t[18..t.len].trim().to_int() else |_| { -1 }
+            return v
+        }
+    }
+    -1
 }
 
 fn make_pattern(n: int, tag: int) -> List[byte] {
@@ -60,7 +99,7 @@ fn push_bytes(mut out: List[byte], src: List[byte]) {
 }
 
 fn serve_tls_once(conn: int, sc: config.SslConf) {
-    var z = tls.accept(conn, sc, 10000) else |_| {
+    var z = tls.accept(conn, sc, 15000) else |_| {
         net_close(conn) else |_| {}
         return
     }
@@ -86,13 +125,13 @@ fn serve_tls_once(conn: int, sc: config.SslConf) {
     let path = if words.len >= 2 { words[1] } else { "/" }
 
     if path == "/empty_head" {
-        send_empty_app_record(mut z)
+        let _ = send_empty_app_record(mut z)
         tls.sess_write(mut z, "HTTP/1.1 200".bytes()) else |_| {}
-        send_empty_app_record(mut z)
+        let _ = send_empty_app_record(mut z)
         tls.sess_write(mut z, " OK\r\nContent-Length: 2\r\n\r\nok".bytes()) else |_| {}
     } else if path == "/empty_cl_small" {
         tls.sess_write(mut z, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel".bytes()) else |_| {}
-        send_empty_app_record(mut z)
+        let _ = send_empty_app_record(mut z)
         tls.sess_write(mut z, "lo".bytes()) else |_| {}
     } else if path == "/empty_cl_40k" {
         let body = make_pattern(40960, 1)
@@ -101,14 +140,14 @@ fn serve_tls_once(conn: int, sc: config.SslConf) {
             "HTTP/1.1 200 OK\r\nContent-Length: 40960\r\n\r\n".bytes(),
         ) else |_| {}
         tls.sess_write(mut z, body[0..20480]) else |_| {}
-        send_empty_app_record(mut z)
+        let _ = send_empty_app_record(mut z)
         tls.sess_write(mut z, body[20480..40960]) else |_| {}
     } else if path == "/empty_ch_small" {
         tls.sess_write(
             mut z,
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n".bytes(),
         ) else |_| {}
-        send_empty_app_record(mut z)
+        let _ = send_empty_app_record(mut z)
         tls.sess_write(mut z, "2\r\nlo\r\n0\r\n\r\n".bytes()) else |_| {}
     } else if path == "/empty_ch_40k" {
         let body = make_pattern(40960, 2)
@@ -120,7 +159,7 @@ fn serve_tls_once(conn: int, sc: config.SslConf) {
         push_bytes(mut c1, body[0..20480])
         push_bytes(mut c1, "\r\n".bytes())
         tls.sess_write(mut z, c1) else |_| {}
-        send_empty_app_record(mut z)
+        let _ = send_empty_app_record(mut z)
         var c2 = "5000\r\n".bytes()
         push_bytes(mut c2, body[20480..40960])
         push_bytes(mut c2, "\r\n0\r\n\r\n".bytes())
@@ -129,8 +168,148 @@ fn serve_tls_once(conn: int, sc: config.SslConf) {
         let body = make_pattern(48000, 3)
         tls.sess_write(mut z, "HTTP/1.1 200 OK\r\n\r\n".bytes()) else |_| {}
         tls.sess_write(mut z, body[0..32000]) else |_| {}
-        send_empty_app_record(mut z)
+        let _ = send_empty_app_record(mut z)
         tls.sess_write(mut z, body[32000..48000]) else |_| {}
+    } else if path == "/empty_few_run" {
+        var i: int = 0
+        while i < 5 {
+            let _ = send_empty_app_record(mut z)
+            i = i + 1
+        }
+        tls.sess_write(mut z, "HTTP/1.1 200 OK\r\n\r\nhel".bytes()) else |_| {}
+        i = 0
+        while i < 5 {
+            let _ = send_empty_app_record(mut z)
+            i = i + 1
+        }
+        tls.sess_write(mut z, "lo".bytes()) else |_| {}
+    } else if path == "/empty_interleaved_no_leak" {
+        tls.sess_write(mut z, "HTTP/1.1 200 OK\r\n\r\n".bytes()) else |_| {}
+        var r: int = 0
+        while r < 1000 {
+            var e: int = 0
+            while e < 50 {
+                if !send_empty_app_record(mut z) {
+                    r = 1000
+                    break
+                }
+                e = e + 1
+            }
+            if r < 1000 {
+                tls.sess_write(mut z, "X".bytes()) else |_| {
+                    break
+                }
+            }
+            r = r + 1
+        }
+        time_sleep_ms(300)
+    } else if path == "/empty_head_reset" {
+        var g: int = 0
+        while g < 4 {
+            var e: int = 0
+            while e < 20 {
+                let _ = send_empty_app_record(mut z)
+                e = e + 1
+            }
+            if g == 0 {
+                tls.sess_write(mut z, "HTTP/1.1 200".bytes()) else |_| {}
+            } else if g == 1 {
+                tls.sess_write(mut z, " OK\r\n".bytes()) else |_| {}
+            } else if g == 2 {
+                tls.sess_write(mut z, "Content-Length: 2\r\n".bytes()) else |_| {}
+            } else {
+                tls.sess_write(mut z, "\r\nok".bytes()) else |_| {}
+            }
+            g = g + 1
+        }
+    } else if path == "/empty_flood_head" {
+        var i: int = 0
+        while i < 1000 {
+            if !send_empty_app_record(mut z) {
+                break
+            }
+            i = i + 1
+        }
+        tls.sess_write(mut z, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".bytes()) else |_| {}
+    } else if path == "/empty_flood_cl_small" {
+        tls.sess_write(mut z, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel".bytes()) else |_| {}
+        var i: int = 0
+        while i < 65 {
+            if !send_empty_app_record(mut z) {
+                break
+            }
+            i = i + 1
+        }
+        tls.sess_write(mut z, "lo".bytes()) else |_| {}
+    } else if path == "/empty_flood_cl_large" {
+        let body = make_pattern(40960, 5)
+        tls.sess_write(
+            mut z,
+            "HTTP/1.1 200 OK\r\nContent-Length: 40960\r\n\r\n".bytes(),
+        ) else |_| {}
+        tls.sess_write(mut z, body[0..20480]) else |_| {}
+        var i: int = 0
+        while i < 65 {
+            if !send_empty_app_record(mut z) {
+                break
+            }
+            i = i + 1
+        }
+        tls.sess_write(mut z, body[20480..40960]) else |_| {}
+    } else if path == "/empty_flood_ch_small" {
+        tls.sess_write(
+            mut z,
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".bytes(),
+        ) else |_| {}
+        var i: int = 0
+        while i < 65 {
+            if !send_empty_app_record(mut z) {
+                break
+            }
+            i = i + 1
+        }
+        tls.sess_write(mut z, "5\r\nhello\r\n0\r\n\r\n".bytes()) else |_| {}
+    } else if path == "/empty_flood_ch_large" {
+        let body = make_pattern(40960, 6)
+        tls.sess_write(
+            mut z,
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".bytes(),
+        ) else |_| {}
+        var c1 = "5000\r\n".bytes()
+        push_bytes(mut c1, body[0..20480])
+        push_bytes(mut c1, "\r\n".bytes())
+        tls.sess_write(mut z, c1) else |_| {}
+        var i: int = 0
+        while i < 65 {
+            if !send_empty_app_record(mut z) {
+                break
+            }
+            i = i + 1
+        }
+        var c2 = "5000\r\n".bytes()
+        push_bytes(mut c2, body[20480..40960])
+        push_bytes(mut c2, "\r\n0\r\n\r\n".bytes())
+        tls.sess_write(mut z, c2) else |_| {}
+    } else if path == "/empty_flood_close_small" {
+        tls.sess_write(mut z, "HTTP/1.1 200 OK\r\n\r\nhello".bytes()) else |_| {}
+        var i: int = 0
+        while i < 1000 {
+            if !send_empty_app_record(mut z) {
+                break
+            }
+            i = i + 1
+        }
+    } else if path == "/empty_flood_close_past_16k" {
+        let body = make_pattern(24576, 4)
+        tls.sess_write(mut z, "HTTP/1.1 200 OK\r\n\r\n".bytes()) else |_| {}
+        tls.sess_write(mut z, body) else |_| {}
+        var i: int = 0
+        while i < 1000 {
+            if !send_empty_app_record(mut z) {
+                break
+            }
+            i = i + 1
+        }
     }
     tls.sess_close(mut z)
 }
@@ -268,9 +447,9 @@ fn run_tls_upstream(up_l: int) -> int {
         "empty_rec_up.conf",
     )
     let sc = config.ssl_resolve(sc_cfg, ".")
-    net_deadline(up_l, 15000) else |_| {}
+    net_deadline(up_l, 30000) else |_| {}
     var handled: int = 0
-    while handled < 6 {
+    while handled < 16 {
         let uc = net_accept(up_l) else |_| {
             break
         }
@@ -387,6 +566,137 @@ fn main() -> !int {
             !d4.0 ||
             !bytes_eq(d4.1, make_pattern(48000, 3)) {
             (mut fails).push("empty_close_48k(ch={has_ch},ok={d4.0},len={d4.1.len})")
+        }
+
+        // 5. A few consecutive empty TLS records (5 before head, 5 inside close body) still pass.
+        let r5 = fetch_raw(hp, "/empty_few_run")
+        let he5 = find_crlfcrlf(r5)
+        let h5 = if he5 > 0 { str_from_utf8(r5[0..he5]) else |_| { "" } } else { "" }
+        let b5 = if he5 > 0 { r5[he5 + 4..r5.len] } else { List[byte]() }
+        if !h5.starts_with("HTTP/1.1 200") || !bytes_eq(b5, "hello".bytes()) {
+            (mut fails).push("empty_few_run(len={b5.len})")
+        }
+
+        // 6. 50,000 interleaved empty TLS records (1,000 × 50) inside a close-delimited body under 16 KiB retain bounded memory well below an unfreed leak (~1.6+ MiB) and above any single transient region chunk (~267 KiB).
+        let base_live = live_bytes(cp)
+        var peak_live = base_live
+        let c6 = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+        var r6 = List[byte]()
+        if c6 >= 0 {
+            net_deadline(c6, 15000) else |_| {}
+            net_write(
+                c6,
+                "GET /empty_interleaved_no_leak HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n",
+            ) else |_| {}
+            var wait_fds = List[int]()
+            (mut wait_fds).push(c6)
+            var si: int = 0
+            while si < 250 {
+                let ready = net_wait(wait_fds, 40) else |_| { List[int]() }
+                let lv = live_bytes(cp)
+                if lv > peak_live {
+                    peak_live = lv
+                }
+                if !ready.is_empty() {
+                    break
+                }
+                si = si + 1
+            }
+            loop {
+                let p = net_read_bytes(c6, 65536) else |_| { List[byte]() }
+                if p.is_empty() {
+                    break
+                }
+                push_bytes(mut r6, p)
+            }
+            net_close(c6) else |_| {}
+        }
+        let he6 = find_crlfcrlf(r6)
+        let h6 = if he6 > 0 { str_from_utf8(r6[0..he6]) else |_| { "" } } else { "" }
+        let b6 = if he6 > 0 { r6[he6 + 4..r6.len] } else { List[byte]() }
+        let d6_live = peak_live - base_live
+        if !h6.starts_with("HTTP/1.1 200") || b6.len != 1000 || d6_live >= 786432 {
+            (mut fails).push("empty_interleaved_no_leak(len={b6.len},delta={d6_live})")
+        }
+
+        // 7. More than 64 empty TLS records in total (80 = 4 × 20), never 65 consecutive, still pass during the head (resets counter on payload).
+        let r7h = fetch_raw(hp, "/empty_head_reset")
+        let he7h = find_crlfcrlf(r7h)
+        let h7h = if he7h > 0 { str_from_utf8(r7h[0..he7h]) else |_| { "" } } else { "" }
+        let b7h = if he7h > 0 { r7h[he7h + 4..r7h.len] } else { List[byte]() }
+        if !h7h.starts_with("HTTP/1.1 200") || !bytes_eq(b7h, "ok".bytes()) {
+            (mut fails).push("empty_head_reset(len={b7h.len})")
+        }
+
+        // 8. Long consecutive run of empty TLS records before head -> 502 with bounded memory.
+        let base7 = live_bytes(cp)
+        let r7 = fetch_raw(hp, "/empty_flood_head")
+        let end7 = live_bytes(cp)
+        let he7 = find_crlfcrlf(r7)
+        let h7 = if he7 > 0 { str_from_utf8(r7[0..he7]) else |_| { "" } } else { "" }
+        if !h7.starts_with("HTTP/1.1 502") || end7 - base7 >= 262144 {
+            (mut fails).push("empty_flood_head(st={first_line(h7)},delta={end7 - base7})")
+        }
+
+        // 9. 65 consecutive empty TLS records inside Content-Length body under 16 KiB -> 502.
+        let r_cls = fetch_raw(hp, "/empty_flood_cl_small")
+        let he_cls = find_crlfcrlf(r_cls)
+        let h_cls = if he_cls > 0 { str_from_utf8(r_cls[0..he_cls]) else |_| { "" } } else { "" }
+        if !h_cls.starts_with("HTTP/1.1 502") {
+            (mut fails).push("empty_flood_cl_small(st={first_line(h_cls)})")
+        }
+
+        // 10. 65 consecutive empty TLS records inside streamed Content-Length body over 16 KiB -> cut off before completion.
+        let r_cll = fetch_raw(hp, "/empty_flood_cl_large")
+        let he_cll = find_crlfcrlf(r_cll)
+        let h_cll = if he_cll > 0 { str_from_utf8(r_cll[0..he_cll]) else |_| { "" } } else { "" }
+        let b_cll = if he_cll > 0 { r_cll[he_cll + 4..r_cll.len] } else { List[byte]() }
+        if !h_cll.starts_with("HTTP/1.1 200") || b_cll.len != 20480 {
+            (mut fails).push("empty_flood_cl_large(len={b_cll.len})")
+        }
+
+        // 11. 65 consecutive empty TLS records between chunked head and chunks -> 502.
+        let r_chs = fetch_raw(hp, "/empty_flood_ch_small")
+        let he_chs = find_crlfcrlf(r_chs)
+        let h_chs = if he_chs > 0 { str_from_utf8(r_chs[0..he_chs]) else |_| { "" } } else { "" }
+        if !h_chs.starts_with("HTTP/1.1 502") {
+            (mut fails).push("empty_flood_ch_small(st={first_line(h_chs)})")
+        }
+
+        // 12. 65 consecutive empty TLS records inside streamed chunked body over 16 KiB -> cut off without terminating 0 chunk.
+        let r_chl = fetch_raw(hp, "/empty_flood_ch_large")
+        let he_chl = find_crlfcrlf(r_chl)
+        let h_chl = if he_chl > 0 { str_from_utf8(r_chl[0..he_chl]) else |_| { "" } } else { "" }
+        let d_chl = if he_chl > 0 {
+            decode_chunked_strict(r_chl[he_chl + 4..r_chl.len])
+        } else {
+            (false, List[byte]())
+        }
+        if !h_chl.starts_with("HTTP/1.1 200") || d_chl.0 || d_chl.1.len != 20480 {
+            (mut fails).push("empty_flood_ch_large(ok={d_chl.0},len={d_chl.1.len})")
+        }
+
+        // 13. Long consecutive run of empty TLS records inside close-delimited body under 16 KiB -> 502 with bounded memory.
+        let base8 = live_bytes(cp)
+        let r8 = fetch_raw(hp, "/empty_flood_close_small")
+        let end8 = live_bytes(cp)
+        let he8 = find_crlfcrlf(r8)
+        let h8 = if he8 > 0 { str_from_utf8(r8[0..he8]) else |_| { "" } } else { "" }
+        if !h8.starts_with("HTTP/1.1 502") || end8 - base8 >= 262144 {
+            (mut fails).push("empty_flood_close_small(st={first_line(h8)},delta={end8 - base8})")
+        }
+
+        // 14. Long consecutive run of empty TLS records past 16 KiB -> abrupt close without terminating 0 chunk.
+        let r9 = fetch_raw(hp, "/empty_flood_close_past_16k")
+        let he9 = find_crlfcrlf(r9)
+        let h9 = if he9 > 0 { str_from_utf8(r9[0..he9]) else |_| { "" } } else { "" }
+        let d9 = if he9 > 0 {
+            decode_chunked_strict(r9[he9 + 4..r9.len])
+        } else {
+            (false, List[byte]())
+        }
+        if !h9.starts_with("HTTP/1.1 200") || d9.0 || d9.1.len < 16384 {
+            (mut fails).push("empty_flood_close_past_16k(ok={d9.0},len={d9.1.len})")
         }
     }
 
