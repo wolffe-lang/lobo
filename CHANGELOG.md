@@ -36,9 +36,12 @@ in 0.1.10; every release so far reads the file this way.
   stopped worker. These do not need an https upstream.
 
 **Plaintext proxied responses stream in bounded memory.** Large and binary
-answers pass through without holding the whole body in memory, a broken
-upstream answer is no longer shown as complete, and a client that stops
-reading is dropped after 60 s.
+answers pass through without holding the whole body in memory, an HTTP/1.1
+client is no longer shown a broken upstream answer as complete (an HTTP/1.0
+client already streaming an unframed answer of 16,384 bytes or more receives
+`Connection: close` with no length and sees a connection close on truncation,
+as HTTP/1.0 cannot frame an unknown length), and a client that stops reading
+is dropped after 60 s.
 
 - Plaintext upstream responses stream in 64 KiB chunks after a 16,384-byte
   pre-header buffer, with a 65,536-byte cumulative limit across interim and
@@ -46,14 +49,16 @@ reading is dropped after 60 s.
 - Proxied bodies pass raw bytes through without UTF-8 checks, so non-UTF-8
   and binary answers succeed regardless of size.
 - Upstream read timeouts and connection resets end close-delimited responses
-  as broken answers (`504`/`502` before headers, abrupt close without a final
-  chunk after headers).
+  as broken answers (`504`/`502` before headers; for HTTP/1.1 clients after
+  headers, an abrupt close without a final chunk; for HTTP/1.0 clients already
+  streaming a close-delimited or chunked answer of 16,384 bytes or more, the
+  connection closes after the bytes already sent, with no length header).
 - Close-delimited responses of 16,384 bytes or more stream chunked to HTTP/1.1
-  clients so keep-alive connections stay open; lobo emits its own `HTTP/1.1`
-  status line even for `HTTP/1.0` upstreams; chunked responses are decoded for
-  `HTTP/1.0` clients (honouring `Connection: keep-alive` when complete within
-  16,384 bytes); and responses to `HEAD`, `204`, and `304` drop any body an
-  upstream sends.
+  clients so keep-alive connections stay open, and lobo emits its own `HTTP/1.1`
+  status line even for `HTTP/1.0` upstreams.
+- Chunked upstream responses are decoded for `HTTP/1.0` clients (honouring
+  `Connection: keep-alive` when complete under 16,384 bytes), and responses to
+  `HEAD`, `204`, and `304` drop any body an upstream sends.
 
 ## 0.1.10 — 2026-12-31 — on Linux, a client that disconnects early no longer ends the server; built with wolf 0.2.49
 
