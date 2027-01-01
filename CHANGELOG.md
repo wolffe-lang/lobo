@@ -35,17 +35,17 @@ in 0.1.10; every release so far reads the file this way.
   repaired with it: the token of a certificate challenge and the state of a
   stopped worker. These do not need an https upstream.
 
-**Plaintext proxied responses stream in bounded memory.** Large and binary
-answers pass through without holding the whole body in memory, an HTTP/1.1
-client is no longer shown a broken upstream answer as complete (an HTTP/1.0
-client already streaming an unframed answer of 16,384 bytes or more receives
-`Connection: close` with no length and sees a connection close on truncation,
-as HTTP/1.0 cannot frame an unknown length), and a client that stops reading
-is dropped after 60 s.
+**Plaintext and HTTPS proxied responses stream in bounded memory.** Large and
+binary answers pass through without holding the whole body in memory, an
+HTTP/1.1 client is no longer shown a broken upstream answer as complete (an
+HTTP/1.0 client already streaming an unframed answer of 16,384 bytes or more
+receives `Connection: close` with no length and sees a connection close on
+truncation, as HTTP/1.0 cannot frame an unknown length), and a client that
+stops reading is dropped after 60 s.
 
-- Plaintext upstream responses stream in 64 KiB chunks after a 16,384-byte
-  pre-header buffer, with a 65,536-byte cumulative limit across interim and
-  final response heads.
+- Plaintext and HTTPS (`https://`) upstream responses stream in 64 KiB chunks
+  and TLS records after a 16,384-byte pre-header buffer, with a 65,536-byte
+  cumulative limit across interim and final response heads.
 - Proxied bodies pass raw bytes through without UTF-8 checks, so non-UTF-8
   and binary answers succeed regardless of size.
 - Upstream read timeouts and connection resets end close-delimited responses
@@ -59,6 +59,8 @@ is dropped after 60 s.
 - Chunked upstream responses are decoded for `HTTP/1.0` clients (honouring
   `Connection: keep-alive` when complete under 16,384 bytes), and responses to
   `HEAD`, `204`, and `304` drop any body an upstream sends.
+- HTTPS upstreams skip zero-length TLS 1.3 application-data records (RFC 8446
+  section 5.1) without treating them as end-of-stream.
 
 ## 0.1.10 — 2026-12-31 — on Linux, a client that disconnects early no longer ends the server; built with wolf 0.2.49
 
