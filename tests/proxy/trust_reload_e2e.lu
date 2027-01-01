@@ -1,0 +1,281 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! THE UPSTREAM TRUST FILE IS READ AT START AND AT RELOAD, and at no
+//! other time. One lobo serves HTTPS with the test certificates; a second
+//! one proxies to it, trusting a bundle this test rewrites:
+//!   * the bundle replaced by text that is no certificate, and then
+//!     removed, with no reload: still 200 (`trust-no-reload`);
+//!   * a reload while it is junk, and one while it is absent: refused,
+//!     the reply naming the file, the generation kept, still 200
+//!     (`trust-reload-bad`);
+//!   * a reload to another authority's certificate: 502; the right one
+//!     written back: still 502 until a reload, then 200
+//!     (`trust-reload-new`);
+//!   * a request whose upstream connection is held while a reload changes
+//!     the bundle to the other authority: 200, and the next one 502
+//!     (`trust-in-flight`);
+//!   * a start with the bundle absent: the server starts, says so in one
+//!     line naming the file, and answers 502 (`trust-start-bad`).
+//! Each failure prints a `trust_reload: FAILED — [row]` line as it
+//! happens. Loopback only, OS-chosen ports; the scratch tree is cleared
+//! at the start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("trust_reload: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// Everything `c` is answered until it closes, within 20 s. Closes `c`.
+/// Total.
+fn drain(c: int) -> str {
+    net_deadline(c, 20000) else |_| {}
+    var out = ""
+    var more = c >= 0
+    while more {
+        let piece = net_read(c, 4096) else |_| { "" }
+        out = "{out}{piece}"
+        more = !piece.is_empty()
+    }
+    if c >= 0 {
+        net_close(c) else |_| {}
+    }
+    out
+}
+
+/// A GET sent on a new connection, or -1. Total.
+fn send(port: int) -> int {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return -1
+    }
+    net_write(c, "GET /r.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+    c
+}
+
+/// The status line's number in `reply`, or "none". Total.
+fn status(reply: str) -> str {
+    if !reply.starts_with("HTTP/1.1 ") {
+        return "none"
+    }
+    reply.get(9..12) else { "none" }
+}
+
+fn ask(port: int) -> str {
+    status(drain(send(port)))
+}
+
+/// The control endpoint's answer to `verb`. Total.
+fn order(port: int, verb: str) -> str {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return "no control connection"
+    }
+    net_write(c, "{verb}\n") else |_| {}
+    drain(c).trim()
+}
+
+/// Start lobo on `{d}/{name}.conf` with its stderr in `{d}/{name}.err`
+/// and wait until `port` accepts: its handle, or -1. Total.
+fn start(root: str, d: str, name: str, port: int) -> int {
+    let cmd = "exec {root}/target/lobo-debug serve -p {root} -c {d}/{name}.conf 2> {d}/{name}.err"
+    let child = os_spawn(["/bin/sh", "-c", cmd]) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_close(c) else |_| {}
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    stop(child)
+    -1
+}
+
+/// Put a server down by its handle. Total.
+fn stop(child: int) {
+    if child >= 0 {
+        os_kill(child) else |_| {}
+        let _w = os_wait(child) else |_| { -1 }
+    }
+}
+
+/// Carry bytes between `a` and `b` until either closes or 20 s pass
+/// without one. Closes both. Total.
+fn relay(a: int, b: int) {
+    var going = a >= 0 && b >= 0
+    while going {
+        let ready = net_wait([a, b], 20000) else |_| { List[int]() }
+        going = ready.len > 0
+        for r in ready {
+            let piece = net_read_bytes(r, 65536) else |_| { List[byte]() }
+            if piece.len == 0 {
+                going = false
+            } else {
+                net_write_bytes(if r == a { b } else { a }, piece) else |_| {
+                    going = false
+                }
+            }
+        }
+    }
+    if a >= 0 {
+        net_close(a) else |_| {}
+    }
+    if b >= 0 {
+        net_close(b) else |_| {}
+    }
+}
+
+/// The front's configuration: port `hp`, control `cp`, the upstream at
+/// `up`, trusting `{d}/{name}.pem`. Total.
+fn front(d: str, name: str, hp: int, cp: int, up: int) -> str {
+    "pid {d}/{name}.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 32; }}\nhttp {{\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{\n      proxy_pass https://127.0.0.1:{up}/;\n      proxy_ssl_name localhost;\n      proxy_ssl_trusted_certificate {d}/{name}.pem;\n    }}\n  }}\n}}\n"
+}
+
+/// How many lines of `text` hold both `a` and `b`. Total.
+fn lines_with(text: str, a: str, b: str) -> int {
+    var n: int = 0
+    for line in text.lines() {
+        if line.contains(a) && line.contains(b) {
+            n = n + 1
+        }
+    }
+    n
+}
+
+fn main() -> !int {
+    var fails = List[str]()
+    let root = os_cwd() else |_| "."
+    let d = "{root}/target/trust_reload_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w")?
+    fs_write_text("{d}/w/r.html", "READY\n")?
+    let fx = "{root}/tests/tls/fixtures"
+    let right = fs_read_text("{fx}/ca.crt")?
+    // a certificate of another authority: well formed, and no root of the
+    // upstream's chain
+    let other = fs_read_text("{fx}/rsa.crt")?
+    let pem = "{d}/front.pem"
+    fs_write_text(pem, right)?
+    let up = free_port()?
+    let hp = free_port()?
+    let cp = free_port()?
+    let held = net_listen("127.0.0.1:0")?
+    let heldp = net_port(held)?
+    fs_write_text(
+        "{d}/up.conf",
+        "pid {d}/up.pid;\ncontrol 127.0.0.1:{free_port()?};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{up} ssl;\n    server_name localhost;\n    ssl_certificate {fx}/fullchain.pem;\n    ssl_certificate_key {fx}/leaf.key;\n    root {d}/w;\n  }}\n}}\n",
+    )?
+    fs_write_text("{d}/front.conf", front(d, "front", hp, cp, up))?
+    let u = start(root, d, "up", up)
+    let f = start(root, d, "front", hp)
+    let first = ask(hp)
+    if u < 0 || f < 0 || first != "200" {
+        note(mut fails, "trust-ready", "upstream {u}, front {f}, the first answer {first}")
+    } else {
+        fs_write_text(pem, "no certificate\n")?
+        let a = ask(hp)
+        let ra = order(cp, "reload")
+        let b = ask(hp)
+        fs_remove(pem)?
+        let c = ask(hp)
+        let rc = order(cp, "reload")
+        let e = ask(hp)
+        if a != "200" || c != "200" {
+            note(mut fails, "trust-no-reload", "junk {a}, absent {c} (wanted 200 and 200)")
+        }
+        for r in [("junk", ra, b), ("absent", rc, e)] {
+            if !r.1.starts_with("reload rejected") ||
+                !r.1.contains(pem) ||
+                !r.1.contains("keeping generation 1") ||
+                r.2 != "200" {
+                note(mut fails, "trust-reload-bad", "{r.0}: \"{r.1}\", then {r.2}")
+            }
+        }
+
+        fs_write_text(pem, other)?
+        let r1 = order(cp, "reload")
+        let s1 = ask(hp)
+        fs_write_text(pem, right)?
+        let s2 = ask(hp)
+        let r2 = order(cp, "reload")
+        let s3 = ask(hp)
+        if !r1.starts_with("reload complete") ||
+            s1 != "502" ||
+            s2 != "502" ||
+            !r2.starts_with("reload complete") ||
+            s3 != "200" {
+            note(
+                mut fails,
+                "trust-reload-new",
+                "\"{r1}\", {s1}, {s2}, \"{r2}\", {s3} (wanted 502, 502, 200)",
+            )
+        }
+
+        // the upstream is now this test's own listener, which carries the
+        // bytes to the real one only once the reload is over
+        fs_write_text("{d}/front.conf", front(d, "front", hp, cp, heldp))?
+        let r3 = order(cp, "reload")
+        let w = send(hp)
+        net_deadline(held, 10000) else |_| {}
+        let h = net_accept(held) else |_| { -1 }
+        fs_write_text(pem, other)?
+        let r4 = order(cp, "reload")
+        relay(h, net_connect("127.0.0.1:{up}") else |_| { -1 })
+        let s4 = status(drain(w))
+        let w2 = send(hp)
+        let h2 = net_accept(held) else |_| { -1 }
+        relay(h2, net_connect("127.0.0.1:{up}") else |_| { -1 })
+        let s5 = status(drain(w2))
+        if s4 != "200" || s5 != "502" {
+            note(
+                mut fails,
+                "trust-in-flight",
+                "\"{r3}\", \"{r4}\", the held request {s4}, the next {s5} (wanted 200 and 502)",
+            )
+        }
+    }
+    stop(f)
+
+    let hp2 = free_port()?
+    fs_write_text("{d}/late.conf", front(d, "late", hp2, free_port()?, up))?
+    let g = start(root, d, "late", hp2)
+    let before = fs_read_text("{d}/late.err") else |_| { "" }
+    let s6 = ask(hp2)
+    let said = lines_with(before, "[error]", "{d}/late.pem")
+    if g < 0 || said != 1 || s6 != "502" {
+        note(
+            mut fails,
+            "trust-start-bad",
+            "handle {g}, {said} line(s) at the start name the file (wanted 1), then {s6} (wanted 502)",
+        )
+    }
+    stop(g)
+    stop(u)
+    net_close(held) else |_| {}
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print("trust_reload: the trust file is read at start and at reload")
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("trust_reload: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}
