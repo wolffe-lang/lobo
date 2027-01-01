@@ -1,0 +1,87 @@
+//! check: run(exit=0, stdout="pem lengths ok\n")
+//! phase: run
+//! lanes: native checked lupin
+//! stage-src: config
+//!
+//! A CERTIFICATE COMES OUT OF ITS PEM BLOCK BYTE FOR BYTE, whatever its
+//! length. Base64 ends in no `=`, one or two, by the length's rest over
+//! 3; blocks of 1 to 48 bytes, written here by an encoder of the test's
+//! own, are read back with `config.pem_certs` and compared. Two of them
+//! in one text come back one behind the other.
+
+use config
+
+/// Base64 of `b` with its padding. Total.
+fn encode(b: List[byte]) -> str {
+    let set = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    var out = ""
+    var i: int = 0
+    while i < b.len {
+        let left = b.len - i
+        let x = b[i] as int
+        let y = if left > 1 { b[i + 1] as int } else { 0 }
+        let z = if left > 2 { b[i + 2] as int } else { 0 }
+        let n = x * 65536 + y * 256 + z
+        let c0 = n / 262144
+        let c1 = n / 4096 % 64
+        let c2 = n / 64 % 64
+        let c3 = n % 64
+        let t2 = if left > 1 { set[c2..c2 + 1] } else { "=" }
+        let t3 = if left > 2 { set[c3..c3 + 1] } else { "=" }
+        out = "{out}{set[c0..c0 + 1]}{set[c1..c1 + 1]}{t2}{t3}"
+        i = i + 3
+    }
+    out
+}
+
+fn block(b: List[byte]) -> str {
+    "-----BEGIN CERTIFICATE-----\n{encode(b)}\n-----END CERTIFICATE-----\n"
+}
+
+/// How many bytes of `a` and `b` differ, a length that differs too. Total.
+fn apart(a: List[byte], b: List[byte]) -> int {
+    var n = if a.len > b.len { a.len - b.len } else { b.len - a.len }
+    var i: int = 0
+    while i < a.len && i < b.len {
+        if a[i] != b[i] {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    n
+}
+
+fn main() -> int {
+    var wrong: int = 0
+    var both = List[byte]()
+    var text = ""
+    for n in 1..49 {
+        var b = List[byte]()
+        for i in 0..n {
+            (mut b).push(((i * 37 + n * 11 + 129) % 256) as byte)
+        }
+        let got = config.pem_certs(block(b)) else |_| { List[byte]() }
+        let d = apart(b, got)
+        if d != 0 {
+            print("pem lengths: FAILED — [pem-bytes] {n} bytes: {d} of them came back wrong")
+            wrong = wrong + 1
+        }
+        if n == 35 || n == 36 {
+            for x in b {
+                (mut both).push(x)
+            }
+            text = "{text}{block(b)}"
+        }
+    }
+    let two = config.pem_certs(text) else |_| { List[byte]() }
+    let e = apart(both, two)
+    if e != 0 {
+        print("pem lengths: FAILED — [pem-two] {e} bytes of two blocks came back wrong")
+        wrong = wrong + 1
+    }
+    if wrong != 0 {
+        return 1
+    }
+    print("pem lengths ok")
+    0
+}
