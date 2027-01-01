@@ -13,8 +13,16 @@ instructions; it says nothing about requests a second.
 - lobo works out a proxied route when the configuration loads, no longer for
   each request. Names are still looked up while the server runs (lobo#218).
 
-No answer and no setting changes. The functions that read a number now bound
-it themselves as well (lobo#216).
+**Some certificates were sent with two wrong bytes.** When the base64 of a
+certificate ends in a single `=`, which is so for about one in three, lobo
+read its last two bytes wrong. It served such a certificate with a signature
+that does not hold, so clients refused the connection, and `lobo -t` said
+nothing. Every release from 0.1.0 to 0.1.10 does this. To see whether a
+certificate is one of them, look at the line before each
+`-----END CERTIFICATE-----`.
+
+Otherwise no answer and no setting changes. The functions that read a number
+now bound it themselves as well (lobo#216).
 
 ## 0.1.10 — 2026-12-31 — on Linux, a client that disconnects early no longer ends the server; built with wolf 0.2.49
 
