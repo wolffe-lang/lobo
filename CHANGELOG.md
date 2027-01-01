@@ -13,14 +13,24 @@ instructions; it says nothing about requests a second.
 - lobo works out a proxied route when the configuration loads, no longer for
   each request. Names are still looked up while the server runs (lobo#218).
 
-**A new upstream trust file is taken up at a reload.** lobo reads the
-`proxy_ssl_trusted_certificate` file at start and at a reload, no longer for
-each request, so after replacing it run `lobo -s reload`. A reload whose file
-does not read or holds no certificate is refused with an error line that names
-the file, and the server goes on with what it had. A start with such a file
-says so once; the requests are answered 502, as before. Under a lobo started as
-root the workers' user must be able to read the file: a worker that cannot
-refuses the reload, and the answer is `reload incomplete`.
+**An https upstream no longer makes the server grow.** For each request it
+passed to an https upstream, lobo read the whole
+`proxy_ssl_trusted_certificate` file again and did not give that memory back,
+so the process grew by about the size of the file each time. This was measured
+in 0.1.10; every release so far reads the file this way.
+
+- lobo now reads the file at start and at a reload. **After replacing it, run
+  `lobo -s reload`**: until now a new file applied to the next request.
+- A reload whose file does not read or holds no certificate is refused with an
+  error line that names the file, and the server goes on with what it had. A
+  start with such a file says so once; the requests are answered 502, as
+  before.
+- Under a lobo started as root the workers' user must be able to read the
+  file: a worker that cannot refuses the reload, and the answer is
+  `reload incomplete`.
+- Two small reads, of a few hundred bytes at most, did the same and are
+  repaired with it: the token of a certificate challenge and the state of a
+  stopped worker. These do not need an https upstream.
 
 No other answer and no setting changes. The functions that read a number now
 bound it themselves as well (lobo#216).
