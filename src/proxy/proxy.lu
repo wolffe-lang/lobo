@@ -2392,11 +2392,11 @@ fn selection_order(p: UpPool, mut s: Swrr) -> (List[str], List[int]) {
 /// discipline), tries peers in selection order on a connect-time
 /// failure (the retry-safety rule: only while NO response byte has
 /// reached the client), and relays the reply. An https target
-/// dials through std.x.tls.client — the trust anchors load per
-/// exchange from `pl.trust_path` (read-what-exists: a rotated root
-/// applies on the next request), SNI/verification is proxy_ssl_name
-/// else the peer host, and a missing/unreadable anchor file is a NAMED
-/// [error] + 502 (it should already be a `-t` failure). A config error
+/// dials through std.x.tls.client — the trust anchors are the
+/// generation's (`config.trust_load`: a rotated root applies at the
+/// next reload), SNI/verification is proxy_ssl_name else the peer host,
+/// and an anchor file that gave no certificate is a NAMED [error] + 502
+/// (it should already be a `-t` failure). A config error
 /// in the proxy_pass (a variable) is a clean 502 at v0 (same posture).
 /// Returns should_close. Rows: the client-facing net `closed`/`io`.
 /// `remote_addr` is the client address (loopback: 127.0.0.1 until a
@@ -2457,7 +2457,7 @@ pub fn run(
 /// as the access log's `$upstream_addr` (empty: none); the peers, in
 /// selection order, each with the upstream request built for it; and
 /// what the relay needs. `anchors` are the https leg's trust anchors
-/// (DER), loaded once at `prepare`. `owed` is the request's body
+/// (DER), the generation's own copied at `prepare`. `owed` is the request's body
 /// when it had not all come at the hand-over (lobo#142, `owe`): the
 /// exchange reads it first, and each request in `reqs` is then a head
 /// left open for its framing (`finish`). `ahead`: the connection already
@@ -2565,8 +2565,8 @@ pub fn prepare(
     if !pl.pt.err.is_empty() {
         return job_failed(502, "", token, date)
     }
-    // the https leg's trust anchors: loaded per exchange,
-    // refused loudly when the -t contract was somehow skipped
+    // the https leg's trust anchors: the generation's own, read when it was
+    // loaded (`config.trust_load`); refused loudly when it has none
     var anchors = List[byte]()
     if pl.pt.scheme == "https" {
         if pl.trust_path.is_empty() {
@@ -2575,18 +2575,8 @@ pub fn prepare(
             )
             return job_failed(502, "", token, date)
         }
-        var aok = true
-        let pem = fs_read_text(pl.trust_path) else |_| {
-            aok = false
-            ""
-        }
-        if aok {
-            anchors = config.pem_certs(pem) else |_| {
-                aok = false
-                List[byte]()
-            }
-        }
-        if !aok || anchors.len == 0 {
+        anchors = config.trust_for(c, pl.trust_path)
+        if anchors.len == 0 {
             eprint(
                 "lobo: [error] proxy_ssl_trusted_certificate \"{pl.trust_path}\" did not load as PEM CERTIFICATE blocks; answering 502",
             )
