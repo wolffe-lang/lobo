@@ -1,0 +1,177 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native
+//!
+//! WHAT PROXIED HTTPS REQUESTS LEAVE RESIDENT. One lobo serves
+//! HTTPS with the test certificates; a second one proxies to it, trusting
+//! a bundle of about 197 KB (the test authority's certificate, 400 times
+//! over). After 200 requests the proxy is asked for 600 more, and what it
+//! has resident may grow by at most a tenth of the bundle a request,
+//! about 11 MiB in all.
+//! The judge is a rate over many requests because a host moves the
+//! reading by itself: on a Mac it went up by as much as 4.7 MiB, over 60
+//! requests and over 600 alike. A server that keeps the bundle grows ten
+//! times the limit, one that keeps a fifth of it twice the limit.
+//! One lane: the checked machine would only drive the same server, and
+//! 800 requests take about a minute in the debug build.
+//! Loopback only, OS-chosen ports; the scratch tree is cleared at the
+//! start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// The status `c` is answered, read until it closes or 20 s pass without
+/// a byte, keeping nothing else; "none" when there was none. Closes `c`.
+/// Total.
+fn status(c: int) -> str {
+    net_deadline(c, 20000) else |_| {}
+    var code = "none"
+    var more = c >= 0
+    while more {
+        let piece = net_read(c, 65536) else |_| { "" }
+        if code == "none" && piece.starts_with("HTTP/1.1 ") {
+            code = piece.get(9..12) else { "none" }
+        }
+        more = !piece.is_empty()
+    }
+    if c >= 0 {
+        net_close(c) else |_| {}
+    }
+    code
+}
+
+/// Start lobo on `{d}/{name}.conf` with its stderr in `{d}/{name}.err`
+/// and wait until `port` accepts: its handle, or -1. Total.
+fn start(root: str, d: str, name: str, port: int) -> int {
+    let cmd = "exec {root}/target/lobo-debug serve -p {root} -c {d}/{name}.conf 2> {d}/{name}.err"
+    let child = os_spawn(["/bin/sh", "-c", cmd]) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_close(c) else |_| {}
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    stop(child)
+    -1
+}
+
+/// Put a server down by its handle. Total.
+fn stop(child: int) {
+    if child >= 0 {
+        os_kill(child) else |_| {}
+        let _w = os_wait(child) else |_| { -1 }
+    }
+}
+
+/// What process `pid` has resident now, in KiB; -1 when it cannot be
+/// read. Total.
+fn resident_kb(d: str, pid: int) -> int {
+    let t = fs_read_text("/proc/{pid}/status") else |_| { "" }
+    for line in t.lines() {
+        if line.starts_with("VmRSS:") {
+            return digits(line)
+        }
+    }
+    let c = os_spawn(["/bin/sh", "-c", "ps -o rss= -p {pid} > {d}/rss"]) else |_| {
+        return -1
+    }
+    let _w = os_wait(c) else |_| { -1 }
+    let r = fs_read_text("{d}/rss") else |_| { "" }
+    if digits(r) > 0 { digits(r) } else { -1 }
+}
+
+/// The digits of `s` as a number. Total.
+fn digits(s: str) -> int {
+    var v: int = 0
+    for b in s.bytes() {
+        let d = b as int
+        if d >= 48 && d <= 57 {
+            v = v * 10 + (d - 48)
+        }
+    }
+    v
+}
+
+/// Ask for `path` `n` times in turn: how many answers were 200. Total.
+fn asks(port: int, path: str, n: int) -> int {
+    var good: int = 0
+    for _i in 0..n {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_write(c, "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+        }
+        if status(c) == "200" {
+            good = good + 1
+        }
+    }
+    good
+}
+
+/// The growth of `child` in KiB over `n` requests for `path` after `warm`
+/// others, or -1 with the reason printed. Total.
+fn growth(tag: str, d: str, child: int, port: int, path: str, warm: int, n: int) -> int {
+    let pid = os_proc_pid(child) else |_| { -1 }
+    let a = asks(port, path, warm)
+    let was = resident_kb(d, pid)
+    let b = asks(port, path, n)
+    let now = resident_kb(d, pid)
+    print("{tag}: measured {was} KiB after {warm} requests, {now} KiB after {warm + n}")
+    if a != warm || b != n || was <= 0 || now <= 0 {
+        print("{tag}: FAILED — [answers] {a} of {warm}, then {b} of {n} answers were 200")
+        return -1
+    }
+    if now > was { now - was } else { 0 }
+}
+
+fn main() -> !int {
+    let root = os_cwd() else |_| "."
+    let d = "{root}/target/trust_memory_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w")?
+    fs_write_text("{d}/w/r.html", "READY\n")?
+    let fx = "{root}/tests/tls/fixtures"
+    let many = fs_read_text("{fx}/ca.crt")?.repeat(400)
+    fs_write_text("{d}/many.pem", many)?
+    let up = free_port()?
+    let hp = free_port()?
+    fs_write_text(
+        "{d}/up.conf",
+        "pid {d}/up.pid;\ncontrol 127.0.0.1:{free_port()?};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{up} ssl;\n    server_name localhost;\n    ssl_certificate {fx}/fullchain.pem;\n    ssl_certificate_key {fx}/leaf.key;\n    root {d}/w;\n  }}\n}}\n",
+    )?
+    fs_write_text(
+        "{d}/front.conf",
+        "pid {d}/front.pid;\ncontrol 127.0.0.1:{free_port()?};\nevents {{ worker_connections 32; }}\nhttp {{\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{\n      proxy_pass https://127.0.0.1:{up}/;\n      proxy_ssl_name localhost;\n      proxy_ssl_trusted_certificate {d}/many.pem;\n    }}\n  }}\n}}\n",
+    )?
+    let u = start(root, d, "up", up)
+    let f = start(root, d, "front", hp)
+    let n: int = 600
+    let grew = growth("trust_memory", d, f, hp, "/r.html", 200, n)
+    stop(f)
+    stop(u)
+    fs_remove_dir_all(d) else |_| {}
+    let most = many.len * n / 10 / 1024
+    print("trust_memory: grew {grew} KiB over {n} requests, at most {most} KiB")
+    if grew < 0 || grew > most {
+        print(
+            "trust_memory: FAILED — [trust-memory] grew {grew} KiB (at most {most}; -1: not read)",
+        )
+        return 1
+    }
+    print("trust_memory: the requests left no more than that")
+    0
+}

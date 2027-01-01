@@ -1,0 +1,70 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native
+//! stage-src: shell config http
+//!
+//! WHAT ASKING FOR A PROCESS'S STATE LEAVES RESIDENT. The master asks several
+//! times a second while a worker is stopped (`shell.proc_state`). This
+//! process asks for its own state 2,000 times, then 30,000 times more,
+//! each time in a region of its own, which may add at most 2 MiB to what
+//! it has resident.
+//! Where there is no `/proc` the state is "" and nothing is read: the
+//! test says so and passes.
+
+use shell
+
+/// What this process has resident now, in KiB; -1 when the host does not
+/// say. Total.
+fn resident_kb() -> int {
+    region r {
+        let b = fs_read_bytes("/proc/self/status") else |_| { List[byte]() }
+        let t = str_from_utf8(b) else |_| { "" }
+        for line in t.lines() {
+            if line.starts_with("VmRSS:") {
+                var v: int = 0
+                for x in line.bytes() {
+                    let c = x as int
+                    if c >= 48 && c <= 57 {
+                        v = v * 10 + (c - 48)
+                    }
+                }
+                return v
+            }
+        }
+    }
+    -1
+}
+
+/// Ask `n` times; how many answers were a running process's. Total.
+fn asks(pid: int, n: int) -> int {
+    var good: int = 0
+    for _i in 0..n {
+        region turn {
+            if shell.proc_state(pid) == "R" {
+                good = good + 1
+            }
+        }
+    }
+    good
+}
+
+fn main() -> int {
+    if !fs_exists("/proc/self/stat") {
+        print("proc_state_memory: no /proc on this host, nothing to read")
+        return 0
+    }
+    let pid = os_pid()
+    let a = asks(pid, 2000)
+    let was = resident_kb()
+    let b = asks(pid, 30000)
+    let now = resident_kb()
+    print("proc_state_memory: measured {was} KiB, then {now} KiB")
+    if a != 2000 || b != 30000 || was <= 0 || now - was > 2048 {
+        print(
+            "proc_state_memory: FAILED — [proc-state-memory] {a} and {b} answers, {was} then {now} KiB",
+        )
+        return 1
+    }
+    print("proc_state_memory: the calls left no more than that")
+    0
+}
