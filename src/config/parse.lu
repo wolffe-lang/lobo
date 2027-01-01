@@ -231,35 +231,50 @@ pub fn delta_count(c: Conf) -> int {
     c.delta_at.len
 }
 
+/// Write `s`'s bytes at the end of `buf`. Total.
+fn add_text(mut buf: List[byte], s: str) {
+    for b in s.bytes() {
+        (mut buf).push(b)
+    }
+}
+
 /// Render the arena one row per line —
 /// `kind|ctx|name|args...|file:line[|via <chain>]` — the parser
-/// tests' assertion surface.
+/// tests' assertion surface, and the text a configuration's id is made
+/// from. Each line is written at the end of one buffer, so the memory
+/// taken is in proportion to the text.
 pub fn render_conf(c: Conf) -> str {
-    var out = ""
+    var out = List[byte]()
     var i: int = 0
     while i < c.names.len {
-        var args = ""
+        add_text(mut out, c.kinds[i])
+        add_text(mut out, "|")
+        add_text(mut out, c.ctx[i])
+        add_text(mut out, "|")
+        add_text(mut out, c.names[i])
         var j: int = 0
         while j < c.args_n[i] {
-            args = "{args} {c.argp[c.args_at[i] + j]}"
+            add_text(mut out, " ")
+            add_text(mut out, c.argp[c.args_at[i] + j])
             j = j + 1
         }
-        var via = ""
+        add_text(mut out, "|{c.files[i]}:{c.lines[i]}")
         if !c.chains[i].is_empty() {
-            via = "|via {c.chains[i]}"
+            add_text(mut out, "|via ")
+            add_text(mut out, c.chains[i])
         }
-        out = "{out}{c.kinds[i]}|{c.ctx[i]}|{c.names[i]}{args}|{c.files[i]}:{c.lines[i]}{via}\n"
+        add_text(mut out, "\n")
         i = i + 1
     }
     if !c.err.is_empty() {
-        out = "{out}err|{c.err_file}:{c.err_line}|{c.err}\n"
+        add_text(mut out, "err|{c.err_file}:{c.err_line}|{c.err}\n")
     }
     var d: int = 0
     while d < c.delta_at.len {
-        out = "{out}delta|{c.names[c.delta_at[d]]}|{c.delta_note[d]}\n"
+        add_text(mut out, "delta|{c.names[c.delta_at[d]]}|{c.delta_note[d]}\n")
         d = d + 1
     }
-    out
+    str_from_utf8(out) else |_| { "" }
 }
 
 /// Append one arena row (args already pushed to the pool — index

@@ -1,0 +1,65 @@
+//! check: run(exit=0, stdout="render memory ok\n")
+//! phase: run
+//! lanes: native checked
+//! stage-src: config shell http
+//!
+//! THE TEXT A CONFIGURATION'S ID IS MADE FROM TAKES MEMORY IN PROPORTION
+//! TO THE CONFIGURATION (lobo#213). The runtime's own count of a region's
+//! bytes, so no host and no clock is in it:
+//!   * `config.render_conf` of 200 locations takes at most three times what
+//!     100 take (`render-linear`);
+//!   * `shell.conf_hash` leaves its caller's region under 4 KiB larger,
+//!     whatever the size (`id-keeps-nothing`);
+//!   * the id of a given text is what it has been since 0.1.0, so a
+//!     reload without a change goes on showing the same one (`id-same`).
+
+use config
+use shell
+
+/// A configuration of `n` locations. Total.
+fn many(n: int) -> str {
+    var rows = List[byte]()
+    for i in 0..n {
+        for b in "    location /r{i}/ {{ root www; }}\n".bytes() {
+            (mut rows).push(b)
+        }
+    }
+    let mid = str_from_utf8(rows) else |_| { "" }
+    "http {{\n  server {{\n    listen 127.0.0.1:8080;\n{mid}  }}\n}}\n"
+}
+
+/// What a region holds after rendering `c` in it. Total.
+fn rendered(c: config.Conf) -> int {
+    var held: int = 0
+    region r {
+        let t = config.render_conf(c)
+        held = region_bytes(r) + t.len * 0
+    }
+    held
+}
+
+/// What a region holds after asking for the id of `c` in it. Total.
+fn hashed(c: config.Conf) -> int {
+    var held: int = 0
+    region r {
+        let h = shell.conf_hash(c)
+        held = region_bytes(r) + h.len * 0
+    }
+    held
+}
+
+fn main() -> int {
+    let a = config.parse_str(many(100), "many.conf")
+    let b = config.parse_str(many(200), "many.conf")
+    assert(config.ok(a) && config.ok(b), "both configurations load")
+    let ra = rendered(a)
+    let rb = rendered(b)
+    assert(rb <= ra * 3, "[render-linear] 100 locations {ra} bytes, 200 {rb}")
+    let hb = hashed(b)
+    assert(hb <= 4096, "[id-keeps-nothing] the id of 200 locations left {hb} bytes")
+    let one = shell.conf_hash(config.parse_str(many(1), "many.conf"))
+    let all = "{one} {shell.conf_hash(a)} {shell.conf_hash(b)}"
+    assert(all == "2dd1807700471cda 63ce61b27b7162a5 7521d0f42b47f949", "[id-same] {all}")
+    print("render memory ok")
+    0
+}
