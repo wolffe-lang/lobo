@@ -44,16 +44,18 @@ in 0.1.10; every release so far reads the file this way.
 What lobo takes to work out a configuration's id now grows with the size of the
 file, no longer with its square, and is given back at once. The ids are the
 same as before. A reload keeps one copy of the configuration where it kept
-three (lobo#213). With one worker and 1,500 `location` blocks, a file of 51 KB,
-on macOS arm64:
+three (lobo#213). Resident memory with one worker, on Linux x86-64, release
+builds just before and after this change:
 
-| | 0.1.10 | now |
-|---|---:|---:|
-| at start | 327 MiB | 16 MiB |
-| after three reloads | 1,225 MiB | 30 MiB |
+| `location` blocks | | before | now |
+|---:|---|---:|---:|
+| 1,500 | at start | 261 MiB | 14 MiB |
+| 1,500 | after three reloads | 1,042 MiB | 20 MiB |
+| 3,000 | at start | 1,014 MiB | 24 MiB |
+| 3,000 | after one reload | 2,043 MiB | 28 MiB |
 
 **A reload still does not give that one copy back.** With 600 such blocks each
-reload adds about 0.8 MiB, and more with a larger file. Only a restart frees it.
+reload keeps 0.7 to 0.8 MiB, and more with a larger file. Only a restart frees it.
 
 No other answer and no setting changes. The functions that read a number now
 bound it themselves as well (lobo#216).
