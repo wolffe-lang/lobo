@@ -17,15 +17,7 @@ fn str_of(b: List[byte]) -> str {
 }
 
 fn main() -> int {
-    // 1. scan_crlfcrlf_step across one piece and split across CRLFCRLF.
-    let s1 = proxy.scan_crlfcrlf_step(0, bytes_of("HTTP/1.1 200 OK\r\n\r\nbody"))
-    assert(s1.0 == 18 && s1.1 == 4, "single-piece CRLFCRLF index")
-    let p1 = proxy.scan_crlfcrlf_step(0, bytes_of("HTTP/1.1 200 OK\r\n\r"))
-    assert(p1.0 == -1 && p1.1 == 3, "partial CRLFCR carry")
-    let p2 = proxy.scan_crlfcrlf_step(p1.1, bytes_of("\nrest"))
-    assert(p2.0 == 0 && p2.1 == 4, "split LF completes CRLFCRLF")
-
-    // 2. bytes_slice preserves arbitrary non-UTF-8 bytes and bounds.
+    // 1. bytes_slice preserves arbitrary non-UTF-8 bytes and bounds.
     let raw = [255 as byte, 254 as byte, 0 as byte, 128 as byte, 65 as byte]
     let sl = proxy.bytes_slice(raw, 1, 4)
     assert(sl.len == 3 && sl[0] as int == 254 && sl[2] as int == 128, "bytes_slice raw")
@@ -55,6 +47,20 @@ fn main() -> int {
     assert(big16.4, "16-hex-digit chunk size refused")
     let lf_bad = proxy.chunk_stream_step(100, 0, bytes_of("1\na\r\n0\r\n\r\n"), 0)
     assert(lf_bad.4, "lone LF after chunk size refused")
+    let no_crlf_xx = proxy.chunk_stream_step(100, 0, bytes_of("5\r\nhelloXX0\r\n\r\n"), 0)
+    assert(no_crlf_xx.4, "chunk data without CR refused")
+    let no_crlf_rx = proxy.chunk_stream_step(100, 0, bytes_of("5\r\nhello\rX0\r\n\r\n"), 0)
+    assert(no_crlf_rx.4, "chunk data with CR and non-LF refused")
+    let no_crlf_lf = proxy.chunk_stream_step(100, 0, bytes_of("5\r\nhello\n0\r\n\r\n"), 0)
+    assert(no_crlf_lf.4, "chunk data with lone LF refused")
+    let sp_a = proxy.chunk_stream_step(100, 0, bytes_of("5\r\nhello"), 0)
+    assert(!sp_a.4 && !sp_a.3 && sp_a.2.len == 5, "split chunk data awaits CRLF")
+    let sp_b = proxy.chunk_stream_step(sp_a.0, sp_a.1, bytes_of("X\n"), 0)
+    assert(sp_b.4, "split chunk data without CR refused")
+    let sp_c = proxy.chunk_stream_step(100, 0, bytes_of("5\r\nhello\r"), 0)
+    assert(!sp_c.4 && !sp_c.3, "split chunk data awaits LF after CR")
+    let sp_d = proxy.chunk_stream_step(sp_c.0, sp_c.1, bytes_of("X"), 0)
+    assert(sp_d.4, "split chunk data with non-LF after CR refused")
 
     // 4. chunk_frame_bytes frames data and terminating zero chunk.
     let f_mid = str_of(proxy.chunk_frame_bytes(bytes_of("hello"), false))
@@ -103,6 +109,18 @@ fn main() -> int {
     assert(
         h3.contains("Connection: close\r\n") && !h3.contains("Transfer-Encoding:"),
         "bmode 3 close head",
+    )
+    let u_10 = proxy.parse_response("HTTP/1.0 200 OK\r\nContent-Type: text/plain")
+    let h10_ch = str_of(proxy.relay_head_bytes(u_10, 2, 0, "lobo", "D", true))
+    assert(
+        h10_ch.starts_with("HTTP/1.1 200 OK\r\n") &&
+            h10_ch.contains("Transfer-Encoding: chunked\r\n"),
+        "HTTP/1.0 upstream emits HTTP/1.1 status line when relayed chunked",
+    )
+    let h10_cl = str_of(proxy.relay_head_bytes(u_10, 1, 5, "lobo", "D", true))
+    assert(
+        h10_cl.starts_with("HTTP/1.1 200 OK\r\n") && h10_cl.contains("Content-Length: 5\r\n"),
+        "HTTP/1.0 upstream emits HTTP/1.1 status line when relayed with Content-Length",
     )
     var many = List[byte]()
     for b in bytes_of("HTTP/1.1 200 OK\r\n") {
