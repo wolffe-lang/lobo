@@ -1,0 +1,343 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//! stage-src: shell config
+//!
+//! Proxied responses drop bodies that HEAD, 204, and 304 must not have and keep client connections alive.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+fn wait_up(port: int) -> bool {
+    var i: int = 0
+    while i < 160 {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_close(c) else |_| {}
+            return true
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    false
+}
+
+fn push_line(mut b: List[byte], s: str) {
+    for x in s.bytes() {
+        (mut b).push(x)
+    }
+    (mut b).push(10 as byte)
+}
+
+fn wait_port_file(path: str) -> int {
+    var i: int = 0
+    while i < 120 {
+        let txt = fs_read_text(path) else |_| { "" }
+        let v = txt.trim().to_int() else |_| { 0 }
+        if v > 0 {
+            return v
+        }
+        time_sleep_ms(30)
+        i = i + 1
+    }
+    0
+}
+
+fn write_driver(path: str) -> () ! {io} {
+    var b = List[byte]()
+    push_line(mut b, "import socket, sys, threading, time")
+    push_line(mut b, "mode = sys.argv[1]")
+    push_line(mut b, "if mode == 'up':")
+    push_line(mut b, "    pfile = sys.argv[2]")
+    push_line(mut b, "    ls = socket.socket()")
+    push_line(mut b, "    ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)")
+    push_line(mut b, "    ls.bind(('127.0.0.1', 0))")
+    push_line(mut b, "    ls.listen(64)")
+    push_line(mut b, "    open(pfile, 'w').write(str(ls.getsockname()[1]))")
+    push_line(mut b, "    ls.settimeout(0.1)")
+    push_line(mut b, "    t_end = time.monotonic() + 30.0")
+    push_line(mut b, "    def handle(c):")
+    push_line(mut b, "        try:")
+    push_line(mut b, "            c.settimeout(5.0)")
+    push_line(mut b, "            req = bytearray()")
+    push_line(mut b, "            while b'\\r\\n\\r\\n' not in req and len(req) < 8192:")
+    push_line(mut b, "                d = c.recv(4096)")
+    push_line(mut b, "                if not d:")
+    push_line(mut b, "                    break")
+    push_line(mut b, "                req.extend(d)")
+    push_line(
+        mut b,
+        "            line0 = bytes(req).split(b'\\r\\n', 1)[0].decode('latin1', 'replace')",
+    )
+    push_line(
+        mut b,
+        "            path = line0.split(' ')[1] if len(line0.split(' ')) >= 2 else '/'",
+    )
+    push_line(
+        mut b,
+        "            # path: /il/<kind>/<shape>/<conn> or /wk/<kind>/<shape>/<conn> or /follow",
+    )
+    push_line(mut b, "            if path.endswith('/follow'):")
+    push_line(
+        mut b,
+        "                c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 10\\r\\n\\r\\nfollow-ok\\n')",
+    )
+    push_line(mut b, "                return")
+    push_line(mut b, "            parts = path.strip('/').split('/')")
+    push_line(mut b, "            kind, shape, conn = parts[1], parts[2], parts[3]")
+    push_line(
+        mut b,
+        "            st_line = {{'head': '200 OK', 's204': '204 No Content', 's304': '304 Not Modified'}}[kind]",
+    )
+    push_line(mut b, "            if shape == 'cl':")
+    push_line(
+        mut b,
+        "                wire = f'HTTP/1.1 {{st_line}}\\r\\nContent-Length: 5\\r\\n\\r\\n'.encode()",
+    )
+    push_line(mut b, "            elif shape == 'chunked':")
+    push_line(
+        mut b,
+        "                wire = f'HTTP/1.1 {{st_line}}\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n'.encode()",
+    )
+    push_line(mut b, "            else:")
+    push_line(
+        mut b,
+        "                wire = f'HTTP/1.1 {{st_line}}\\r\\nContent-Length: 5\\r\\n\\r\\nJUNK!'.encode()",
+    )
+    push_line(mut b, "            c.sendall(wire)")
+    push_line(mut b, "            if conn == 'open':")
+    push_line(mut b, "                time.sleep(0.75)")
+    push_line(mut b, "        except OSError:")
+    push_line(mut b, "            pass")
+    push_line(mut b, "        finally:")
+    push_line(mut b, "            try:")
+    push_line(mut b, "                c.close()")
+    push_line(mut b, "            except OSError:")
+    push_line(mut b, "                pass")
+    push_line(mut b, "    while time.monotonic() < t_end:")
+    push_line(mut b, "        try:")
+    push_line(mut b, "            c, _ = ls.accept()")
+    push_line(mut b, "        except socket.timeout:")
+    push_line(mut b, "            continue")
+    push_line(mut b, "        threading.Thread(target=handle, args=(c,), daemon=True).start()")
+    push_line(mut b, "    ls.close()")
+    push_line(mut b, "    sys.exit(0)")
+    push_line(mut b, "hp = int(sys.argv[2])")
+    push_line(mut b, "def read_all(c):")
+    push_line(mut b, "    raw = bytearray()")
+    push_line(mut b, "    try:")
+    push_line(mut b, "        while True:")
+    push_line(mut b, "            p = c.recv(8192)")
+    push_line(mut b, "            if not p:")
+    push_line(mut b, "                break")
+    push_line(mut b, "            raw.extend(p)")
+    push_line(mut b, "    except OSError:")
+    push_line(mut b, "        pass")
+    push_line(mut b, "    return bytes(raw)")
+    push_line(mut b, "fails = []")
+    push_line(mut b, "total = 0")
+    push_line(mut b, "for route in ('il', 'wk'):")
+    push_line(
+        mut b,
+        "    for kind, method, want_st in (('head', 'HEAD', b'HTTP/1.1 200'), ('s204', 'GET', b'HTTP/1.1 204'), ('s304', 'GET', b'HTTP/1.1 304')):",
+    )
+    push_line(mut b, "        for shape in ('cl', 'chunked', 'junk'):")
+    push_line(mut b, "            for conn in ('close', 'open'):")
+    push_line(mut b, "                total += 1")
+    push_line(mut b, "                tag = f'{{route}}/{{kind}}/{{shape}}/{{conn}}'")
+    push_line(mut b, "                c = socket.socket()")
+    push_line(mut b, "                c.settimeout(3.0)")
+    push_line(mut b, "                c.connect(('127.0.0.1', hp))")
+    push_line(mut b, "                t0 = time.monotonic()")
+    push_line(
+        mut b,
+        "                c.sendall(f'{{method}} /{{route}}/{{kind}}/{{shape}}/{{conn}} HTTP/1.1\\r\\nHost: t\\r\\nConnection: keep-alive\\r\\n\\r\\nGET /{{route}}/follow HTTP/1.1\\r\\nHost: t\\r\\nConnection: close\\r\\n\\r\\n'.encode())",
+    )
+    push_line(mut b, "                raw = read_all(c)")
+    push_line(mut b, "                dt = int((time.monotonic() - t0) * 1000)")
+    push_line(mut b, "                c.close()")
+    push_line(mut b, "                he1 = raw.find(b'\\r\\n\\r\\n')")
+    push_line(mut b, "                if he1 < 0:")
+    push_line(mut b, "                    fails.append(f'{{tag}}: no-h1 raw={{raw[:60]!r}}')")
+    push_line(mut b, "                    continue")
+    push_line(mut b, "                h1 = raw[:he1]")
+    push_line(mut b, "                h1l = h1.lower()")
+    push_line(mut b, "                rem = raw[he1+4:]")
+    push_line(
+        mut b,
+        "                ok = h1.startswith(want_st) and b'connection: keep-alive' in h1l and dt < 450",
+    )
+    push_line(mut b, "                if shape in ('cl', 'junk'):")
+    push_line(mut b, "                    ok = ok and b'content-length: 5' in h1l")
+    push_line(mut b, "                else:")
+    push_line(mut b, "                    ok = ok and b'transfer-encoding' not in h1l")
+    push_line(
+        mut b,
+        "                # Zero body bytes: second response MUST begin immediately at rem[0:]",
+    )
+    push_line(mut b, "                he2 = rem.find(b'\\r\\n\\r\\n')")
+    push_line(
+        mut b,
+        "                ok2 = rem.startswith(b'HTTP/1.1 200') and he2 > 0 and rem[he2+4:] == b'follow-ok\\n'",
+    )
+    push_line(mut b, "                if not (ok and ok2):")
+    push_line(
+        mut b,
+        "                    fails.append(f'{{tag}}(dt={{dt}}ms): h1={{h1[:90]!r}} rem={{rem[:50]!r}}')",
+    )
+    push_line(mut b, "# HEAD gateway error (502 on refused port) across routes: zero body bytes")
+    push_line(mut b, "for route in ('down_il', 'down_wk'):")
+    push_line(mut b, "    total += 1")
+    push_line(mut b, "    c = socket.socket()")
+    push_line(mut b, "    c.settimeout(3.0)")
+    push_line(mut b, "    c.connect(('127.0.0.1', hp))")
+    push_line(
+        mut b,
+        "    c.sendall(f'HEAD /{{route}}/x HTTP/1.1\\r\\nHost: t\\r\\nConnection: close\\r\\n\\r\\n'.encode())",
+    )
+    push_line(mut b, "    raw = read_all(c)")
+    push_line(mut b, "    c.close()")
+    push_line(mut b, "    he = raw.find(b'\\r\\n\\r\\n')")
+    push_line(mut b, "    h = raw[:he] if he > 0 else b''")
+    push_line(mut b, "    body = raw[he+4:] if he > 0 else raw")
+    push_line(
+        mut b,
+        "    if not (he > 0 and h.startswith(b'HTTP/1.1 502') and b'content-length:' in h.lower() and len(body) == 0):",
+    )
+    push_line(mut b, "        fails.append(f'{{route}}: head={{h[:80]!r}} body_len={{len(body)}}')")
+    push_line(
+        mut b,
+        "print(f'ok={{total - len(fails)}}/{{total}} first_bad={{fails[0] if fails else \"none\"}}')",
+    )
+    push_line(mut b, "sys.exit(0 if not fails else 1)")
+    fs_write_bytes(path, b) else |_| {
+        return io
+    }
+}
+
+fn stop_lobo(bin: str, d: str, conf: str, out: int) -> int {
+    var args = List[str]()
+    (mut args).push("-p")
+    (mut args).push(d)
+    (mut args).push("-c")
+    (mut args).push(conf)
+    (mut args).push("-s")
+    (mut args).push("stop")
+    var map = List[int]()
+    (mut map).push(1)
+    (mut map).push(out)
+    (mut map).push(2)
+    (mut map).push(out)
+    let h = os_spawn_fds(bin, args, map) else |_| {
+        return -1
+    }
+    os_wait(h) else |_| { -1 }
+}
+
+fn main() -> !int {
+    let root = os_cwd() else |_| "."
+    let d = "{root}/target/proxy_bodyless_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/www")?
+    fs_create_dir_all("{d}/logs")?
+    fs_write_text("{d}/www/index.html", "ok\n")?
+    let bin = env_get("LOBO_BIN") else |_| { "{root}/target/lobo-debug" }
+
+    let drv = "{d}/driver.py"
+    write_driver(drv)?
+
+    let up_pf = "{d}/up.port"
+    let up_out = fs_create("{d}/up.out")?
+    var uargs = List[str]()
+    (mut uargs).push("-I")
+    (mut uargs).push(drv)
+    (mut uargs).push("up")
+    (mut uargs).push(up_pf)
+    var umap = List[int]()
+    (mut umap).push(1)
+    (mut umap).push(up_out)
+    (mut umap).push(2)
+    (mut umap).push(up_out)
+    let uh = os_spawn_fds("python3", uargs, umap)?
+    let up_port = wait_port_file(up_pf)
+    let dead_port = free_port()?
+
+    let hp = free_port()?
+    let cp = free_port()?
+    let conf = "{d}/lobo.conf"
+    // /il/ -> numeric IP; /wk/ -> hostname `localhost`.
+    fs_write_text(
+        conf,
+        "pid {d}/logs/lobo.pid;\ncontrol 127.0.0.1:{cp};\nhttp {{\n  access_log off;\n  server {{\n    listen 127.0.0.1:{hp};\n    root {d}/www;\n    location /il/ {{ proxy_pass http://127.0.0.1:{up_port}; proxy_read_timeout 500ms; }}\n    location /wk/ {{ proxy_pass http://localhost:{up_port}; proxy_read_timeout 500ms; }}\n    location /down_il/ {{ proxy_pass http://127.0.0.1:{dead_port}; proxy_read_timeout 500ms; }}\n    location /down_wk/ {{ proxy_pass http://localhost:{dead_port}; proxy_read_timeout 500ms; }}\n  }}\n}}\n",
+    )?
+
+    let so = fs_create("{d}/server.out")?
+    var sargs = List[str]()
+    (mut sargs).push("serve")
+    (mut sargs).push("-p")
+    (mut sargs).push(d)
+    (mut sargs).push("-c")
+    (mut sargs).push(conf)
+    var smap = List[int]()
+    (mut smap).push(1)
+    (mut smap).push(so)
+    (mut smap).push(2)
+    (mut smap).push(so)
+    let sh = os_spawn_fds(bin, sargs, smap)?
+    let came = up_port > 0 && wait_up(hp)
+
+    let do_p = "{d}/driver.out"
+    let do_f = fs_create(do_p)?
+    var rc: int = -1
+    if came {
+        var dargs = List[str]()
+        (mut dargs).push("-I")
+        (mut dargs).push(drv)
+        (mut dargs).push("run")
+        (mut dargs).push("{hp}")
+        var dmap = List[int]()
+        (mut dmap).push(1)
+        (mut dmap).push(do_f)
+        (mut dmap).push(2)
+        (mut dmap).push(do_f)
+        let dh = os_spawn_fds("python3", dargs, dmap)?
+        rc = os_wait(dh) else |_| { -1 }
+    }
+    fs_close(do_f) else |_| {}
+    let summary = fs_read_text(do_p) else |_| { "" }
+
+    let _ = stop_lobo(bin, d, conf, so)
+    let t0 = time_now_ms()
+    var gone = false
+    while !gone && time_now_ms() - t0 < 3000 {
+        let w = os_wait_poll() else |_| { (0, 0) }
+        if w.0 == sh {
+            gone = true
+        } else {
+            time_sleep_ms(20)
+        }
+    }
+    if !gone {
+        os_kill(sh) else |_| {}
+        let _ = os_wait(sh) else |_| { 0 }
+    }
+    os_kill(uh) else |_| {}
+    let _ = os_wait(uh) else |_| { 0 }
+    fs_close(so) else |_| {}
+    fs_close(up_out) else |_| {}
+    fs_remove_dir_all(d) else |_| {}
+
+    print("proxy_bodyless_e2e: came={came} rc={rc} {summary.trim()}")
+    assert(came, "server and upstream came up")
+    assert(rc == 0, "bodyless HEAD/204/304 checks failed (rc={rc}): {summary.trim()}")
+    0
+}

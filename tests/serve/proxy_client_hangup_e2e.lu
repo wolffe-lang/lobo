@@ -1,0 +1,344 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! Proxied clients that send several pipelined requests on one connection and leave without reading never end the server.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+fn push_line(mut b: List[byte], s: str) {
+    for x in s.bytes() {
+        (mut b).push(x)
+    }
+    (mut b).push(10 as byte)
+}
+
+fn wait_port_file(path: str) -> int {
+    var i: int = 0
+    while i < 120 {
+        let txt = fs_read_text(path) else |_| { "" }
+        let v = txt.trim().to_int() else |_| { 0 }
+        if v > 0 {
+            return v
+        }
+        time_sleep_ms(30)
+        i = i + 1
+    }
+    0
+}
+
+fn reply_in(c: int, ms: int) -> str {
+    net_deadline(c, ms) else |_| {}
+    var out = ""
+    var more = true
+    while more {
+        let piece = net_read(c, 4096) else |_| {
+            more = false
+            ""
+        }
+        if piece.is_empty() {
+            more = false
+        } else {
+            out = "{out}{piece}"
+        }
+    }
+    out
+}
+
+fn answered(port: int, path: str, want_tail: str) -> bool {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return false
+    }
+    net_write(c, "GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n") else |_| {
+        net_close(c) else |_| {}
+        return false
+    }
+    let r = reply_in(c, 5000)
+    net_close(c) else |_| {}
+    r.starts_with("HTTP/1.1 200") && r.ends_with(want_tail)
+}
+
+fn wait_served(port: int) -> bool {
+    var i: int = 0
+    while i < 160 {
+        if answered(port, "/index.html", "small-page\n") {
+            return true
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    false
+}
+
+fn runs(h: int) -> bool {
+    let w = os_wait_poll() else |_| { (0, 0) }
+    w.0 != h
+}
+
+fn stop_lobo(bin: str, d: str, conf: str, out: int) -> int {
+    var args = List[str]()
+    (mut args).push("-p")
+    (mut args).push(d)
+    (mut args).push("-c")
+    (mut args).push(conf)
+    (mut args).push("-s")
+    (mut args).push("stop")
+    var map = List[int]()
+    (mut map).push(1)
+    (mut map).push(out)
+    (mut map).push(2)
+    (mut map).push(out)
+    let h = os_spawn_fds(bin, args, map) else |_| {
+        return -1
+    }
+    os_wait(h) else |_| { -1 }
+}
+
+fn note(mut fails: List[str], row: str, msg: str) {
+    print("proxy_client_hangup: FAILED — [{row}] {msg}")
+    (mut fails).push(row)
+}
+
+fn write_driver(path: str) -> int ! {io} {
+    var b = List[byte]()
+    push_line(mut b, "import concurrent.futures, socket, sys, time")
+    push_line(mut b, "mode = sys.argv[1]")
+    push_line(mut b, "SMALL_BODY = b'S' * 64")
+    push_line(mut b, "STREAM_PIECE = b'L' * 16384")
+    push_line(mut b, "CHUNK_8K = b'2000\\r\\n' + (b'C' * 8192) + b'\\r\\n'")
+    push_line(mut b, "CLOSE_PIECE = b'E' * 8192")
+    push_line(mut b, "def handle_up(c):")
+    push_line(mut b, "    try:")
+    push_line(mut b, "        c.settimeout(5.0)")
+    push_line(mut b, "        req = bytearray()")
+    push_line(mut b, "        while b'\\r\\n\\r\\n' not in req and len(req) < 8192:")
+    push_line(mut b, "            d = c.recv(4096)")
+    push_line(mut b, "            if not d: break")
+    push_line(mut b, "            req.extend(d)")
+    push_line(mut b, "        line = bytes(req).split(b'\\r\\n', 1)[0]")
+    push_line(mut b, "        if b'/app/ok' in line:")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok')",
+    )
+    push_line(mut b, "        elif b'/app/stream' in line:")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 65536\\r\\nConnection: close\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "            for _ in range(4):")
+    push_line(mut b, "                c.sendall(STREAM_PIECE)")
+    push_line(mut b, "        elif b'/app/chunked' in line:")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\nConnection: close\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "            for _ in range(4):")
+    push_line(mut b, "                c.sendall(CHUNK_8K)")
+    push_line(mut b, "            c.sendall(b'0\\r\\n\\r\\n')")
+    push_line(mut b, "        elif b'/app/close' in line:")
+    push_line(mut b, "            c.sendall(b'HTTP/1.1 200 OK\\r\\n\\r\\n')")
+    push_line(mut b, "            for _ in range(4):")
+    push_line(mut b, "                c.sendall(CLOSE_PIECE)")
+    push_line(mut b, "        else:")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 64\\r\\nConnection: close\\r\\n\\r\\n' + SMALL_BODY)",
+    )
+    push_line(mut b, "    except OSError:")
+    push_line(mut b, "        pass")
+    push_line(mut b, "    finally:")
+    push_line(mut b, "        try: c.close()")
+    push_line(mut b, "        except OSError: pass")
+    push_line(mut b, "if mode == 'upstream':")
+    push_line(mut b, "    port_file = sys.argv[2]")
+    push_line(mut b, "    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)")
+    push_line(mut b, "    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)")
+    push_line(mut b, "    srv.bind(('127.0.0.1', 0))")
+    push_line(mut b, "    srv.listen(512)")
+    push_line(mut b, "    with open(port_file, 'w') as f:")
+    push_line(mut b, "        f.write(str(srv.getsockname()[1]))")
+    push_line(mut b, "    pool = concurrent.futures.ThreadPoolExecutor(max_workers=32)")
+    push_line(mut b, "    while True:")
+    push_line(mut b, "        c, _ = srv.accept()")
+    push_line(mut b, "        pool.submit(handle_up, c)")
+    push_line(mut b, "elif mode == 'storm':")
+    push_line(mut b, "    port = int(sys.argv[2])")
+    push_line(mut b, "    count = int(sys.argv[3])")
+    push_line(mut b, "    paths = ['/app/small', '/app/stream', '/app/chunked', '/app/close']")
+    push_line(mut b, "    def one_client(i):")
+    push_line(mut b, "        p = paths[i % 4]")
+    push_line(
+        mut b,
+        "        req = ('GET ' + p + ' HTTP/1.1\\r\\nHost: t\\r\\n\\r\\n').encode() * 4",
+    )
+    push_line(mut b, "        try:")
+    push_line(mut b, "            s = socket.create_connection(('127.0.0.1', port), timeout=5.0)")
+    push_line(mut b, "            s.sendall(req)")
+    push_line(mut b, "            if i % 4 == 2:")
+    push_line(mut b, "                time.sleep(0.002)")
+    push_line(mut b, "            s.close()")
+    push_line(mut b, "        except OSError:")
+    push_line(mut b, "            pass")
+    push_line(mut b, "    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:")
+    push_line(mut b, "        list(ex.map(one_client, range(count)))")
+    fs_write_bytes(path, b) else |_| {
+        return io
+    }
+    0
+}
+
+fn run_case(mut fails: List[str], bin: str, drv: str, d: str, uport: int, workers: int) -> int ! {
+    io,
+} {
+    let hp = free_port()?
+    let conf = "{d}/w{workers}.conf"
+    let elog = "{d}/logs/error{workers}.log"
+    fs_write_text(
+        conf,
+        "worker_processes {workers};\npid {d}/logs/w{workers}.pid;\nerror_log {elog};\ncontrol unix:{d}/logs/c{workers}.sock;\nevents {{ worker_connections 256; }}\nhttp {{\n  types {{ text/html html; }}\n  access_log off;\n  server {{\n    listen 127.0.0.1:{hp};\n    root {d}/www;\n    location /app/ {{ proxy_pass http://127.0.0.1:{uport}; }}\n  }}\n}}\n",
+    ) else |_| {
+        return io
+    }
+    let so = fs_create("{d}/out{workers}") else |_| {
+        return io
+    }
+    var args = List[str]()
+    (mut args).push("serve")
+    (mut args).push("-p")
+    (mut args).push(d)
+    (mut args).push("-c")
+    (mut args).push(conf)
+    var map = List[int]()
+    (mut map).push(1)
+    (mut map).push(so)
+    (mut map).push(2)
+    (mut map).push(so)
+    let h = os_spawn_fds(bin, args, map) else |_| {
+        fs_close(so) else |_| {}
+        return io
+    }
+    var alive = true
+    if !wait_served(hp) {
+        note(mut fails, "hangup-start", "workers={workers}: server never answered /index.html")
+    } else {
+        var sargs = List[str]()
+        (mut sargs).push(drv)
+        (mut sargs).push("storm")
+        (mut sargs).push("{hp}")
+        (mut sargs).push("400")
+        var smap = List[int]()
+        (mut smap).push(1)
+        (mut smap).push(so)
+        (mut smap).push(2)
+        (mut smap).push(so)
+        let sh = os_spawn_fds("python3", sargs, smap) else |_| { -1 }
+        let src = if sh >= 0 { os_wait(sh) else |_| { -1 } } else { -1 }
+        if src != 0 {
+            note(mut fails, "hangup-storm", "workers={workers}: storm driver exited {src}")
+        }
+        time_sleep_ms(300)
+        alive = runs(h)
+        if !alive {
+            note(
+                mut fails,
+                "hangup-alive",
+                "workers={workers}: server ended during 400 hung-up clients",
+            )
+        } else {
+            if !answered(hp, "/index.html", "small-page\n") {
+                note(
+                    mut fails,
+                    "hangup-static",
+                    "workers={workers}: static GET not answered after storm",
+                )
+            }
+            if !answered(hp, "/app/ok", "ok") {
+                note(
+                    mut fails,
+                    "hangup-proxy",
+                    "workers={workers}: proxied GET not answered after storm",
+                )
+            }
+        }
+        let log = fs_read_text(elog) else |_| { "" }
+        var ended = 0
+        for l in log.lines() {
+            if l.contains("worker-exited") {
+                ended = ended + 1
+            }
+        }
+        if ended > 0 {
+            note(
+                mut fails,
+                "hangup-worker",
+                "workers={workers}: {ended} workers exited in error_log",
+            )
+        }
+    }
+    if alive {
+        let _s = stop_lobo(bin, d, conf, so)
+        let t0 = time_now_ms()
+        while alive && time_now_ms() - t0 < 5000 {
+            alive = runs(h)
+            time_sleep_ms(20)
+        }
+        if alive {
+            os_kill(h) else |_| {}
+            let _k = os_wait(h) else |_| { 0 }
+        }
+    }
+    fs_close(so) else |_| {}
+    0
+}
+
+fn main() -> !int {
+    let root = os_cwd() else |_| "."
+    let d = "{root}/target/proxy_client_hangup_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/www")?
+    fs_create_dir_all("{d}/logs")?
+    fs_write_text("{d}/www/index.html", "small-page\n")?
+    let drv = "{d}/driver.py"
+    write_driver(drv)?
+    let pfile = "{d}/up.port"
+    let up_out = fs_create("{d}/up.log")?
+    var uargs = List[str]()
+    (mut uargs).push(drv)
+    (mut uargs).push("upstream")
+    (mut uargs).push(pfile)
+    var umap = List[int]()
+    (mut umap).push(1)
+    (mut umap).push(up_out)
+    (mut umap).push(2)
+    (mut umap).push(up_out)
+    let up = os_spawn_fds("python3", uargs, umap) else |_| { -1 }
+    let uport = wait_port_file(pfile)
+    let bin = env_get("LOBO_BIN") else |_| { "{root}/target/lobo-debug" }
+    var fails = List[str]()
+    if up < 0 || uport <= 0 {
+        note(mut fails, "hangup-upstream", "upstream driver failed to listen")
+    } else {
+        let _r1 = run_case(mut fails, bin, drv, d, uport, 1)?
+        let _r2 = run_case(mut fails, bin, drv, d, uport, 2)?
+    }
+    if up >= 0 {
+        os_kill(up) else |_| {}
+        let _w = os_wait(up) else |_| { -1 }
+    }
+    fs_close(up_out) else |_| {}
+    fs_remove_dir_all(d) else |_| {}
+    print("proxy_client_hangup: {fails.len} failures")
+    assert(fails.is_empty(), "400 hung-up proxied clients never end the server: {fails}")
+    0
+}

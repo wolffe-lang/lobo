@@ -1,0 +1,416 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//! stage-src: shell config
+//!
+//! Plaintext worker proxying streams Content-Length, chunked, and close-delimited responses past 8 MiB in bounded memory.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+fn wait_up(port: int) -> bool {
+    var i: int = 0
+    while i < 160 {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_close(c) else |_| {}
+            return true
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    false
+}
+
+fn push_line(mut b: List[byte], s: str) {
+    for x in s.bytes() {
+        (mut b).push(x)
+    }
+    (mut b).push(10 as byte)
+}
+
+fn wait_port_file(path: str) -> int {
+    var i: int = 0
+    while i < 120 {
+        let txt = fs_read_text(path) else |_| { "" }
+        let v = txt.trim().to_int() else |_| { 0 }
+        if v > 0 {
+            return v
+        }
+        time_sleep_ms(30)
+        i = i + 1
+    }
+    0
+}
+
+fn write_driver(path: str) -> () ! {io} {
+    var b = List[byte]()
+    push_line(mut b, "import socket, sys, threading, time")
+    push_line(mut b, "mode = sys.argv[1]")
+    push_line(mut b, "fill = ('0123456789abcdef' * 256)[:4080].encode()")
+    push_line(mut b, "def block_4k(j):")
+    push_line(mut b, "    return f'WKB{{j:05d}}-------\\n'.encode() + fill")
+    push_line(mut b, "def serve_conn(c):")
+    push_line(mut b, "    try:")
+    push_line(mut b, "        c.settimeout(15.0)")
+    push_line(mut b, "        req = bytearray()")
+    push_line(mut b, "        while b'\\r\\n\\r\\n' not in req and len(req) < 8192:")
+    push_line(mut b, "            d = c.recv(4096)")
+    push_line(mut b, "            if not d:")
+    push_line(mut b, "                break")
+    push_line(mut b, "            req.extend(d)")
+    push_line(mut b, "        he = req.find(b'\\r\\n\\r\\n')")
+    push_line(mut b, "        if he < 0:")
+    push_line(mut b, "            return")
+    push_line(mut b, "        head_s = bytes(req[:he]).decode('latin1', 'replace')")
+    push_line(mut b, "        line0 = head_s.split('\\r\\n', 1)[0]")
+    push_line(mut b, "        parts = line0.split(' ')")
+    push_line(mut b, "        path = parts[1] if len(parts) >= 2 else '/'")
+    push_line(mut b, "        cl = 0")
+    push_line(mut b, "        for ln in head_s.split('\\r\\n')[1:]:")
+    push_line(mut b, "            if ln.lower().startswith('content-length:'):")
+    push_line(mut b, "                cl = int(ln.split(':', 1)[1].strip())")
+    push_line(mut b, "        have = len(req) - (he + 4)")
+    push_line(mut b, "        while have < cl:")
+    push_line(mut b, "            d = c.recv(min(4096, cl - have))")
+    push_line(mut b, "            if not d:")
+    push_line(mut b, "                break")
+    push_line(mut b, "            have += len(d)")
+    push_line(
+        mut b,
+        "        # /cl_2m -> 512 blks, /ch_9m -> 2304 blks, /close_9m -> 2304 blks, /cl_9m -> 2304 blks",
+    )
+    push_line(mut b, "        if 'cl_2m' in path:")
+    push_line(mut b, "            nblks, kind = 512, 'cl'")
+    push_line(mut b, "        elif 'cl_9m' in path:")
+    push_line(mut b, "            nblks, kind = 2304, 'cl'")
+    push_line(mut b, "        elif 'ch_2m' in path:")
+    push_line(mut b, "            nblks, kind = 512, 'ch'")
+    push_line(mut b, "        elif 'ch_9m' in path:")
+    push_line(mut b, "            nblks, kind = 2304, 'ch'")
+    push_line(mut b, "        else:")
+    push_line(mut b, "            nblks, kind = 2304, 'close'")
+    push_line(mut b, "        if kind == 'cl':")
+    push_line(
+        mut b,
+        "            c.sendall(f'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nContent-Length: {{nblks * 4096}}\\r\\n\\r\\n'.encode())",
+    )
+    push_line(mut b, "            for j in range(0, nblks, 4):")
+    push_line(
+        mut b,
+        "                c.sendall(b''.join(block_4k(j + k) for k in range(min(4, nblks - j))))",
+    )
+    push_line(mut b, "        elif kind == 'ch':")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "            for j in range(0, nblks, 4):")
+    push_line(
+        mut b,
+        "                grp = b''.join(block_4k(j + k) for k in range(min(4, nblks - j)))",
+    )
+    push_line(
+        mut b,
+        "                c.sendall(f'{{len(grp):x}}\\r\\n'.encode() + grp + b'\\r\\n')",
+    )
+    push_line(mut b, "            c.sendall(b'0\\r\\n\\r\\n')")
+    push_line(mut b, "        else:")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nConnection: close\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "            for j in range(0, nblks, 4):")
+    push_line(
+        mut b,
+        "                c.sendall(b''.join(block_4k(j + k) for k in range(min(4, nblks - j))))",
+    )
+    push_line(mut b, "    except OSError:")
+    push_line(mut b, "        pass")
+    push_line(mut b, "    finally:")
+    push_line(mut b, "        try:")
+    push_line(mut b, "            c.close()")
+    push_line(mut b, "        except OSError:")
+    push_line(mut b, "            pass")
+    push_line(mut b, "if mode == 'up':")
+    push_line(mut b, "    http_pf = sys.argv[2]")
+    push_line(mut b, "    ev = threading.Event()")
+    push_line(mut b, "    def listen_loop(pfile):")
+    push_line(mut b, "        ls = socket.socket()")
+    push_line(mut b, "        ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)")
+    push_line(mut b, "        ls.bind(('127.0.0.1', 0))")
+    push_line(mut b, "        ls.listen(16)")
+    push_line(mut b, "        open(pfile, 'w').write(str(ls.getsockname()[1]))")
+    push_line(mut b, "        ls.settimeout(0.1)")
+    push_line(mut b, "        while not ev.is_set():")
+    push_line(mut b, "            try:")
+    push_line(mut b, "                c, _ = ls.accept()")
+    push_line(mut b, "            except socket.timeout:")
+    push_line(mut b, "                continue")
+    push_line(mut b, "            except OSError:")
+    push_line(mut b, "                break")
+    push_line(
+        mut b,
+        "            threading.Thread(target=serve_conn, args=(c,), daemon=True).start()",
+    )
+    push_line(mut b, "        ls.close()")
+    push_line(mut b, "    t1 = threading.Thread(target=listen_loop, args=(http_pf,), daemon=True)")
+    push_line(mut b, "    t1.start()")
+    push_line(mut b, "    time.sleep(45)")
+    push_line(mut b, "    ev.set()")
+    push_line(mut b, "    sys.exit(0)")
+    push_line(mut b, "hp, cp = int(sys.argv[2]), int(sys.argv[3])")
+    push_line(mut b, "def live_bytes():")
+    push_line(mut b, "    try:")
+    push_line(mut b, "        s = socket.create_connection(('127.0.0.1', cp), timeout=2.0)")
+    push_line(mut b, "        s.sendall(b'status\\n')")
+    push_line(mut b, "        out = bytearray()")
+    push_line(mut b, "        while True:")
+    push_line(mut b, "            p = s.recv(4096)")
+    push_line(mut b, "            if not p:")
+    push_line(mut b, "                break")
+    push_line(mut b, "            out.extend(p)")
+    push_line(mut b, "        s.close()")
+    push_line(mut b, "        for ln in out.decode('latin1', 'replace').splitlines():")
+    push_line(mut b, "            t = ln.strip()")
+    push_line(mut b, "            if t.startswith('live-region-bytes:'):")
+    push_line(mut b, "                return int(t.split(':', 1)[1].strip())")
+    push_line(mut b, "    except OSError:")
+    push_line(mut b, "        pass")
+    push_line(mut b, "    return -1")
+    push_line(mut b, "def decode_chunked(raw):")
+    push_line(mut b, "    out = bytearray()")
+    push_line(mut b, "    pos = 0")
+    push_line(mut b, "    n = len(raw)")
+    push_line(mut b, "    while True:")
+    push_line(mut b, "        crlf = raw.find(b'\\r\\n', pos)")
+    push_line(mut b, "        if crlf < 0:")
+    push_line(mut b, "            return None")
+    push_line(mut b, "        sz = int(bytes(raw[pos:crlf]).split(b';', 1)[0].strip(), 16)")
+    push_line(mut b, "        pos = crlf + 2")
+    push_line(mut b, "        if sz == 0:")
+    push_line(mut b, "            if raw[pos:pos+2] != b'\\r\\n':")
+    push_line(mut b, "                return None")
+    push_line(mut b, "            return out")
+    push_line(mut b, "        if pos + sz + 2 > n or raw[pos+sz:pos+sz+2] != b'\\r\\n':")
+    push_line(mut b, "            return None")
+    push_line(mut b, "        out.extend(raw[pos:pos+sz])")
+    push_line(mut b, "        pos += sz + 2")
+    push_line(mut b, "def check_body(body, nblks):")
+    push_line(mut b, "    if len(body) != nblks * 4096:")
+    push_line(mut b, "        return False")
+    push_line(mut b, "    mv = memoryview(body)")
+    push_line(mut b, "    for j in range(nblks):")
+    push_line(mut b, "        if bytes(mv[j*4096:(j+1)*4096]) != block_4k(j):")
+    push_line(mut b, "            return False")
+    push_line(mut b, "    return True")
+    push_line(mut b, "base_live = live_bytes()")
+    push_line(mut b, "def run_case(name, path, nblks, late_post, max_delta):")
+    push_line(mut b, "    case_base = live_bytes()")
+    push_line(mut b, "    peak = [case_base]")
+    push_line(mut b, "    stop_p = threading.Event()")
+    push_line(mut b, "    def poll():")
+    push_line(mut b, "        while not stop_p.is_set():")
+    push_line(mut b, "            v = live_bytes()")
+    push_line(mut b, "            if v > peak[0]:")
+    push_line(mut b, "                peak[0] = v")
+    push_line(mut b, "            time.sleep(0.025)")
+    push_line(mut b, "    pt = threading.Thread(target=poll, daemon=True)")
+    push_line(mut b, "    pt.start()")
+    push_line(mut b, "    c = socket.socket()")
+    push_line(mut b, "    c.settimeout(25.0)")
+    push_line(mut b, "    c.connect(('127.0.0.1', hp))")
+    push_line(mut b, "    if late_post:")
+    push_line(
+        mut b,
+        "        c.sendall(f'POST {{path}} HTTP/1.1\\r\\nHost: t\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\n'.encode())",
+    )
+    push_line(mut b, "        time.sleep(0.15)")
+    push_line(mut b, "        c.sendall(b'hello')")
+    push_line(mut b, "    else:")
+    push_line(
+        mut b,
+        "        c.sendall(f'GET {{path}} HTTP/1.1\\r\\nHost: t\\r\\nConnection: close\\r\\n\\r\\n'.encode())",
+    )
+    push_line(mut b, "    raw = bytearray()")
+    push_line(mut b, "    reads = 0")
+    push_line(mut b, "    while True:")
+    push_line(mut b, "        p = c.recv(32768)")
+    push_line(mut b, "        if not p:")
+    push_line(mut b, "            break")
+    push_line(mut b, "        raw.extend(p)")
+    push_line(mut b, "        reads += 1")
+    push_line(mut b, "        if reads % 8 == 0:")
+    push_line(mut b, "            time.sleep(0.001)")
+    push_line(mut b, "    c.close()")
+    push_line(mut b, "    stop_p.set()")
+    push_line(mut b, "    pt.join(timeout=2)")
+    push_line(mut b, "    end_v = live_bytes()")
+    push_line(mut b, "    if end_v > peak[0]:")
+    push_line(mut b, "        peak[0] = end_v")
+    push_line(mut b, "    he = raw.find(b'\\r\\n\\r\\n')")
+    push_line(mut b, "    delta = peak[0] - case_base")
+    push_line(mut b, "    if he < 0 or not raw.startswith(b'HTTP/1.1 200'):")
+    push_line(mut b, "        sl = bytes(raw[:48])")
+    push_line(mut b, "        return False, delta, f'{{name}}: status={{sl!r}} delta={{delta}}'")
+    push_line(mut b, "    head = bytes(raw[:he]).lower()")
+    push_line(mut b, "    wire_body = raw[he+4:]")
+    push_line(mut b, "    if b'transfer-encoding: chunked' in head:")
+    push_line(mut b, "        dec = decode_chunked(wire_body)")
+    push_line(mut b, "        ok_b = dec is not None and check_body(dec, nblks)")
+    push_line(mut b, "        blen = -1 if dec is None else len(dec)")
+    push_line(mut b, "    else:")
+    push_line(mut b, "        ok_b = check_body(wire_body, nblks)")
+    push_line(mut b, "        blen = len(wire_body)")
+    push_line(mut b, "    ok_m = delta < max_delta and (end_v - case_base) < 262144")
+    push_line(
+        mut b,
+        "    return (ok_b and ok_m), delta, f'{{name}}(ok_b={{int(ok_b)}} bytes={{blen}} delta={{delta}} end={{end_v - case_base}})'",
+    )
+    push_line(mut b, "cases = [")
+    push_line(mut b, "    ('post_cl_2m', '/http/cl_2m', 512, True, 524288),")
+    push_line(mut b, "    ('post_ch_9m', '/http/ch_9m', 2304, True, 524288),")
+    push_line(mut b, "    ('post_close_9m', '/http/close_9m', 2304, True, 524288),")
+    push_line(mut b, "    ('get_cl_2m', '/http/cl_2m', 512, False, 524288),")
+    push_line(mut b, "    ('get_ch_9m', '/http/ch_9m', 2304, False, 524288),")
+    push_line(mut b, "]")
+    push_line(mut b, "all_ok = base_live >= 0")
+    push_line(mut b, "parts = [f'base={{base_live}}']")
+    push_line(mut b, "for nm, pa, nb, lp, cap in cases:")
+    push_line(mut b, "    ok, _, msg = run_case(nm, pa, nb, lp, cap)")
+    push_line(mut b, "    parts.append(msg)")
+    push_line(mut b, "    if not ok:")
+    push_line(mut b, "        all_ok = False")
+    push_line(mut b, "print(' '.join(parts))")
+    push_line(mut b, "sys.exit(0 if all_ok else 1)")
+    fs_write_bytes(path, b) else |_| {
+        return io
+    }
+}
+
+fn stop_lobo(bin: str, d: str, conf: str, out: int) -> int {
+    var args = List[str]()
+    (mut args).push("-p")
+    (mut args).push(d)
+    (mut args).push("-c")
+    (mut args).push(conf)
+    (mut args).push("-s")
+    (mut args).push("stop")
+    var map = List[int]()
+    (mut map).push(1)
+    (mut map).push(out)
+    (mut map).push(2)
+    (mut map).push(out)
+    let h = os_spawn_fds(bin, args, map) else |_| {
+        return -1
+    }
+    os_wait(h) else |_| { -1 }
+}
+
+fn main() -> !int {
+    let root = os_cwd() else |_| "."
+    let d = "{root}/target/proxy_worker_plain_stream_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/www")?
+    fs_create_dir_all("{d}/logs")?
+    fs_write_text("{d}/www/index.html", "ok\n")?
+    let bin = env_get("LOBO_BIN") else |_| { "{root}/target/lobo-debug" }
+
+    let drv = "{d}/driver.py"
+    write_driver(drv)?
+
+    let http_pf = "{d}/http.port"
+    let up_out = fs_create("{d}/up.out")?
+    var uargs = List[str]()
+    (mut uargs).push("-I")
+    (mut uargs).push(drv)
+    (mut uargs).push("up")
+    (mut uargs).push(http_pf)
+    var umap = List[int]()
+    (mut umap).push(1)
+    (mut umap).push(up_out)
+    (mut umap).push(2)
+    (mut umap).push(up_out)
+    let uh = os_spawn_fds("python3", uargs, umap)?
+    let http_port = wait_port_file(http_pf)
+
+    let hp = free_port()?
+    let cp = free_port()?
+    let conf = "{d}/lobo.conf"
+    fs_write_text(
+        conf,
+        "pid {d}/logs/lobo.pid;\ncontrol 127.0.0.1:{cp};\nhttp {{\n  access_log off;\n  server {{\n    listen 127.0.0.1:{hp};\n    root {d}/www;\n    location /http/ {{ proxy_pass http://127.0.0.1:{http_port}; proxy_read_timeout 20s; }}\n  }}\n}}\n",
+    )?
+
+    let so = fs_create("{d}/server.out")?
+    var sargs = List[str]()
+    (mut sargs).push("serve")
+    (mut sargs).push("-p")
+    (mut sargs).push(d)
+    (mut sargs).push("-c")
+    (mut sargs).push(conf)
+    var smap = List[int]()
+    (mut smap).push(1)
+    (mut smap).push(so)
+    (mut smap).push(2)
+    (mut smap).push(so)
+    let sh = os_spawn_fds(bin, sargs, smap)?
+    let came = http_port > 0 && wait_up(hp)
+
+    let do_p = "{d}/driver.out"
+    let do_f = fs_create(do_p)?
+    var rc: int = -1
+    if came {
+        var dargs = List[str]()
+        (mut dargs).push("-I")
+        (mut dargs).push(drv)
+        (mut dargs).push("run")
+        (mut dargs).push("{hp}")
+        (mut dargs).push("{cp}")
+        var dmap = List[int]()
+        (mut dmap).push(1)
+        (mut dmap).push(do_f)
+        (mut dmap).push(2)
+        (mut dmap).push(do_f)
+        let dh = os_spawn_fds("python3", dargs, dmap)?
+        rc = os_wait(dh) else |_| { -1 }
+    }
+    fs_close(do_f) else |_| {}
+    let summary = fs_read_text(do_p) else |_| { "" }
+
+    // Stop server & upstreams before assertions.
+    let _ = stop_lobo(bin, d, conf, so)
+    let t0 = time_now_ms()
+    var gone = false
+    while !gone && time_now_ms() - t0 < 3000 {
+        let w = os_wait_poll() else |_| { (0, 0) }
+        if w.0 == sh {
+            gone = true
+        } else {
+            time_sleep_ms(20)
+        }
+    }
+    if !gone {
+        os_kill(sh) else |_| {}
+        let _ = os_wait(sh) else |_| { 0 }
+    }
+    os_kill(uh) else |_| {}
+    let _ = os_wait(uh) else |_| { 0 }
+    fs_close(so) else |_| {}
+    fs_close(up_out) else |_| {}
+    fs_remove_dir_all(d) else |_| {}
+
+    print("proxy_worker_plain_stream_e2e: came={came} rc={rc} {summary.trim()}")
+    assert(came, "server and HTTP upstream came up")
+    assert(rc == 0, "worker streaming ceiling/content failed (rc={rc}): {summary.trim()}")
+    0
+}
