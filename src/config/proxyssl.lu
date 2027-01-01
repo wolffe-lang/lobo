@@ -75,11 +75,80 @@ pub fn proxy_tls_check(c: Conf) -> str {
     ""
 }
 
-/// The fs half: every https target's trust-anchor file must READ and
-/// parse as at least one PEM CERTIFICATE block (nginx -t reads its
-/// proxy_ssl_trusted_certificate too). "" when clean, else the named
-/// message. fs — native + checked only.
-pub fn proxy_tls_probe(c: Conf) -> str {
+/// The text of the file at `path`, read through a list of its bytes;
+/// both are built in the caller's region. `io` when the file does not
+/// read or is not UTF-8. fs.
+pub fn file_text(path: str) -> str ! {io} {
+    let raw = fs_read_bytes(path) else |_| {
+        return io
+    }
+    str_from_utf8(raw) else |_| {
+        return io
+    }
+}
+
+/// Read every `proxy_ssl_trusted_certificate` file the config names, each
+/// path once, and keep its certificates in the model. A process that
+/// serves calls this at its start and `shell.reload` for a new
+/// generation; nothing reads the files in between, so a file that
+/// changes is taken up by the next reload, and a generation keeps the
+/// certificates it was loaded with. `tr_n` is the certificates' length
+/// in bytes: 0 when the file holds no readable block, -1 when it does
+/// not read. Whether that matters is `trust_err`'s to say. fs. Total.
+pub fn trust_load(mut c: Conf) {
+    var i: int = 0
+    let total = c.names.len
+    while i < total {
+        if c.names[i] == "proxy_ssl_trusted_certificate" && c.args_n[i] >= 1 {
+            let path = copy c.argp[c.args_at[i]]
+            if trust_row(c, path) < 0 {
+                var n: int = 0
+                let pem = file_text(path) else |_| {
+                    n = -1
+                    ""
+                }
+                let ders = pem_certs(pem) else |_| { List[byte]() }
+                let at = c.tr_der.len
+                for b in ders {
+                    (mut c.tr_der).push(b)
+                }
+                (mut c.tr_path).push(path)
+                (mut c.tr_at).push(at)
+                (mut c.tr_n).push(if n < 0 { n } else { ders.len })
+            }
+        }
+        i = i + 1
+    }
+}
+
+/// The row `trust_load` made for `path`, or -1. Total.
+fn trust_row(c: Conf, path: str) -> int {
+    var i: int = 0
+    let n = c.tr_path.len
+    while i < n {
+        if c.tr_path[i] == path {
+            return i
+        }
+        i = i + 1
+    }
+    -1
+}
+
+/// The certificates loaded from `path`, as concatenated DER: empty when
+/// the file gave none, or was not loaded. Total.
+pub fn trust_for(c: Conf, path: str) -> List[byte] {
+    let r = trust_row(c, path)
+    if r < 0 || c.tr_n[r] <= 0 {
+        return List[byte]()
+    }
+    c.tr_der[c.tr_at[r]..c.tr_at[r] + c.tr_n[r]]
+}
+
+/// What is wrong with the loaded trust material: every https target's
+/// file must have read and hold at least one PEM CERTIFICATE block. ""
+/// when clean, else the named message, the first failure. Pure over a
+/// model `trust_load` has filled. Total.
+pub fn trust_err(c: Conf) -> str {
     var i: int = 0
     let total = c.names.len
     while i < total {
@@ -88,15 +157,11 @@ pub fn proxy_tls_probe(c: Conf) -> str {
             if arg.starts_with("https://") {
                 let t = up_arg(c, c.parent[i], "proxy_ssl_trusted_certificate")
                 if t.1 >= 0 {
-                    let pem = fs_read_text(t.0) else |_| {
+                    let r = trust_row(c, t.0)
+                    if r < 0 || c.tr_n[r] < 0 {
                         return "cannot load certificate \"{t.0}\": the \"proxy_ssl_trusted_certificate\" file does not read (path is used as written — absolute recommended) in {c.files[t.1]}:{c.lines[t.1]}"
                     }
-                    var ok = true
-                    let anchors = pem_certs(pem) else |_| {
-                        ok = false
-                        List[byte]()
-                    }
-                    if !ok || anchors.len == 0 {
+                    if c.tr_n[r] == 0 {
                         return "\"proxy_ssl_trusted_certificate\" file \"{t.0}\" holds no readable CERTIFICATE block (concatenated PEM roots expected) in {c.files[t.1]}:{c.lines[t.1]}"
                     }
                 }
@@ -105,4 +170,14 @@ pub fn proxy_tls_probe(c: Conf) -> str {
         i = i + 1
     }
     ""
+}
+
+/// The fs half of the upstream-TLS -t validation (nginx -t reads its
+/// proxy_ssl_trusted_certificate too): the files are read as a serving
+/// process reads them, and `trust_err` judges them. fs — native + checked
+/// only.
+pub fn proxy_tls_probe(c: Conf) -> str {
+    var d = copy c
+    trust_load(mut d)
+    trust_err(d)
 }
