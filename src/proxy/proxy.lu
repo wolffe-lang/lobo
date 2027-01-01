@@ -1517,7 +1517,18 @@ pub fn relay_head_bytes(
     keep: bool,
 ) -> List[byte] {
     var out = List[byte]()
-    add(mut out, up.status_line)
+    (mut out).reserve(256)
+    if up.status_line.starts_with("HTTP/1.1 ") {
+        add(mut out, up.status_line)
+    } else {
+        let sp = up.status_line.find(" ") else -1
+        if sp >= 0 {
+            add(mut out, "HTTP/1.1")
+            add(mut out, up.status_line[sp..up.status_line.len])
+        } else {
+            add(mut out, up.status_line)
+        }
+    }
     add(mut out, "\r\nServer: ")
     add(mut out, token)
     add(mut out, "\r\nDate: ")
@@ -1561,18 +1572,6 @@ pub fn relay_head_bytes(
     (mut out).push(13 as byte)
     (mut out).push(10 as byte)
     out
-}
-
-/// Build the client-facing response bytes from a parsed upstream
-/// response and its (already-read) body as a `List[byte]`. PURE.
-pub fn relay_response_bytes(
-    up: UpResponse,
-    body: str,
-    token: str,
-    date: str,
-    keep: bool,
-) -> List[byte] {
-    relay_response(up, body, token, date, keep).bytes()
 }
 
 /// Build the client-facing response bytes from a parsed upstream
@@ -1805,44 +1804,13 @@ fn final_head(buf: List[byte], at: int, seen: int) -> (int, int) {
     }
 }
 
-/// Incremental `\r\n\r\n` scanner over a raw byte slice `b`.
-/// Returns `(index_of_final_lf_in_b, new_run)` where index is -1 if not found.
-/// Pure and total.
-pub fn scan_crlfcrlf_step(run0: int, b: List[byte]) -> (int, int) {
-    var run = run0
-    var i: int = 0
-    let n = b.len
-    while i < n {
-        let c = b[i] as int
-        if c == 13 {
-            run = if run == 2 { 3 } else { 1 }
-        } else if c == 10 {
-            if run == 3 {
-                return (i, 4)
-            }
-            run = if run == 1 { 2 } else { 0 }
-        } else {
-            run = 0
-        }
-        i = i + 1
-    }
-    (-1, run)
-}
-
 /// Slice `b[from..to]` into a fresh `List[byte]`. Pure and total.
 pub fn bytes_slice(b: List[byte], from: int, to: int) -> List[byte] {
-    var out = List[byte]()
     if to <= from || from < 0 || from >= b.len {
-        return out
+        return List[byte]()
     }
     let hi = if to <= b.len { to } else { b.len }
-    (mut out).reserve(hi - from)
-    var i = from
-    while i < hi {
-        (mut out).push(b[i])
-        i = i + 1
-    }
-    out
+    b[from..hi]
 }
 
 /// Incremental HTTP/1.1 chunked decoder step scanning ONLY `b[from..b.len]`.
@@ -2113,7 +2081,7 @@ fn write_bytes_client(client: int, data: List[byte]) -> int {
 }
 
 /// Flush `relay_head_bytes` + optional chunk framing of `a ++ b` to `client`
-/// inside a single ephemeral region so zero formatting or concat scratch
+/// via gathered `net_writev` inside a single ephemeral region so zero scratch
 /// survives into the outer exchange region. Returns 0 ok, 1 closed, 2 io.
 fn flush_head_pair(
     client: int,
@@ -2131,37 +2099,37 @@ fn flush_head_pair(
     var err: int = 0
     region flush {
         let hd = relay_head_bytes(parsed, bmode, want, token, date, keep)
-        var out = List[byte]()
+        var parts = List[List[byte]]()
+        (mut parts).push(take hd)
         if frame_chunk {
-            var body = List[byte]()
-            (mut body).reserve(a.len + b.len)
-            for x in a {
-                (mut body).push(x)
-            }
-            for x in b {
-                (mut body).push(x)
-            }
-            let wire_b = chunk_frame_bytes(body, chunk_done)
-            (mut out).reserve(hd.len + wire_b.len)
-            for x in hd {
-                (mut out).push(x)
-            }
-            for x in wire_b {
-                (mut out).push(x)
+            let blen = a.len + b.len
+            if blen > 0 {
+                let cpre = "{hex_lower(blen)}\r\n".bytes()
+                (mut parts).push(take cpre)
+                if a.len > 0 {
+                    (mut parts).push(a)
+                }
+                if b.len > 0 {
+                    (mut parts).push(b)
+                }
+                let csuf = if chunk_done { "\r\n0\r\n\r\n".bytes() } else { "\r\n".bytes() }
+                (mut parts).push(take csuf)
+            } else if chunk_done {
+                let cz = "0\r\n\r\n".bytes()
+                (mut parts).push(take cz)
             }
         } else {
-            (mut out).reserve(hd.len + a.len + b.len)
-            for x in hd {
-                (mut out).push(x)
+            if a.len > 0 {
+                (mut parts).push(a)
             }
-            for x in a {
-                (mut out).push(x)
-            }
-            for x in b {
-                (mut out).push(x)
+            if b.len > 0 {
+                (mut parts).push(b)
             }
         }
-        err = write_bytes_client(client, out)
+        net_writev(client, parts) else |e| match e {
+            closed => { err = 1 },
+            io => { err = 2 },
+        }
     }
     err
 }
@@ -2184,17 +2152,17 @@ fn plain_read_chunk_dec(up: int, cst0: int, cn0: int) -> (int, int, List[byte], 
 }
 
 /// Read one plaintext upstream piece for close-delimited streaming inside an
-/// ephemeral region. Status: 0 bytes, 1 eof, 2 io error.
+/// ephemeral region. Status: 0 bytes, 1 clean eof, 2 io/reset error, 3 timeout.
 fn plain_read_close_piece(up: int) -> (List[byte], int) {
     copy region pr {
         var st: int = 0
         let piece = net_read_bytes(up, 65536) else |e| match e {
             closed => {
-                st = 1
+                st = if os_error() != 0 { 2 } else { 1 }
                 List[byte]()
             },
             timeout => {
-                st = 1
+                st = 3
                 List[byte]()
             },
             io => {
@@ -2210,50 +2178,108 @@ fn plain_read_close_piece(up: int) -> (List[byte], int) {
     }
 }
 
+/// Whether the status line at the start of raw head `buf[at..m]` carries an
+/// interim 1xx status code (`100..199`, excluding `101`). Allocation-free.
+fn interim_status_bytes(buf: List[byte], at: int, m: int) -> bool {
+    var i = at
+    while i < m {
+        let c = buf[i] as int
+        if c == 10 {
+            return false
+        }
+        if c == 32 {
+            i = i + 1
+            break
+        }
+        i = i + 1
+    }
+    var code: int = 0
+    var seen = false
+    while i < m {
+        let c = buf[i] as int
+        if c >= 48 && c <= 57 {
+            code = with_digit(code, c - 48)
+            seen = true
+        } else {
+            break
+        }
+        i = i + 1
+    }
+    seen && code >= 100 && code < 200 && code != 101
+}
+
+/// Check UTF-8 validity of `buf[at..m]` inside an ephemeral region so
+/// discarded interim head strings retain zero bytes.
+fn is_utf8_slice(buf: List[byte], at: int, m: int) -> bool {
+    var ok = true
+    region ck {
+        let _ = str_from_utf8(buf[at..m]) else |_| {
+            ok = false
+            ""
+        }
+    }
+    ok
+}
+
 /// Scan raw bytes `buf[at0..buf.len]` for the final response head,
 /// passing over interim 1xx (`100..199`, excluding `101`) heads and
-/// enforcing the fixed 65,536-byte limit including `\r\n\r\n` (matching
-/// nginx `proxy_buffer_size 64k`) to bound hostile upstreams. Validates
-/// UTF-8 only on head bytes, never on body bytes after `\r\n\r\n`.
-/// Returns `(state, new_at, head_s, end_m)` where `state` is 0 = need
-/// more bytes, 1 = final head found at `[new_at..end_m]`, 2 = invalid or
-/// over-limit head (`io` -> 502). Pure and total.
-fn find_final_head_raw(buf: List[byte], at0: int, seen0: int) -> (int, int, str, int) {
+/// enforcing the fixed 65,536-byte cumulative limit across all interim
+/// heads and the final head including `\r\n\r\n` (matching nginx
+/// `proxy_buffer_size 64k`) to bound hostile upstreams. Validates UTF-8
+/// only on head bytes, never on body bytes after `\r\n\r\n`.
+/// Returns `(state, new_at, head_s, end_m, new_skipped)` where `state` is
+/// 0 = need more bytes, 1 = final head found at `[new_at..end_m]`, 2 =
+/// invalid or over-limit head (`io` -> 502). Pure and total.
+fn find_final_head_raw(buf: List[byte], at0: int, seen0: int, skipped0: int) -> (
+    int,
+    int,
+    str,
+    int,
+    int,
+) {
     var at = at0
+    var skipped = skipped0
     var from = if seen0 - 3 > at { seen0 - 3 } else { at }
     loop {
         let m = head_end(buf, from)
         if m < 0 {
-            if buf.len - at >= 65536 {
-                return (2, at, "", -1)
+            if skipped + (buf.len - at) >= 65536 {
+                return (2, at, "", -1, skipped)
             }
-            return (0, at, "", -1)
+            return (0, at, "", -1, skipped)
         }
-        // Fixed 65,536-byte upstream response head limit including `\r\n\r\n`
+        let hlen = m + 4 - at
+        // Fixed 65,536-byte cumulative upstream response head limit across
+        // all interim 1xx heads and the final head including `\r\n\r\n`
         // (matching nginx `proxy_buffer_size 64k`) to bound hostile upstreams.
-        if m <= at || m + 4 - at > 65536 {
-            return (2, at, "", -1)
+        if m <= at || skipped + hlen > 65536 {
+            return (2, at, "", -1, skipped)
+        }
+        if interim_status_bytes(buf, at, m) {
+            if !is_utf8_slice(buf, at, m) {
+                return (2, at, "", -1, skipped)
+            }
+            skipped = skipped + hlen
+            at = m + 4
+            from = at
+            continue
         }
         var ok = true
-        let hs = str_from_utf8(bytes_slice(buf, at, m)) else |_| {
+        let hs = str_from_utf8(buf[at..m]) else |_| {
             ok = false
             ""
         }
         if !ok {
-            return (2, at, "", -1)
+            return (2, at, "", -1, skipped)
         }
-        if !interim(hs) {
-            return (1, at, hs, m)
-        }
-        at = m + 4
-        from = at
+        return (1, at, hs, m, skipped)
     }
 }
 
 /// Read the upstream response head as UTF-8 plus raw leftover body bytes,
-/// skipping interim 1xx responses and watching the client (`up_wait`).
-/// Keeps body bytes raw so non-UTF-8 body bytes piggybacking on the head
-/// read never fail head decoding.
+/// bounding cumulative interim 1xx and final head bytes at 65,536 B and
+/// freeing per-read buffers immediately. Keeps body bytes raw so non-UTF-8
+/// body bytes piggybacking on the head read never fail head decoding.
 /// Rows: `timeout` (504), `closed` (502), `gone` (499), `stopped` (497), `io` (502).
 fn read_up_head_raw(conn: int, mut w: Watch) -> (str, List[byte]) ! {
     timeout,
@@ -2262,38 +2288,118 @@ fn read_up_head_raw(conn: int, mut w: Watch) -> (str, List[byte]) ! {
     stopped,
     io,
 } {
+    let wr0 = up_wait_stream(conn, mut w)
+    if wr0 == 504 {
+        return timeout
+    }
+    if wr0 == 499 {
+        return gone
+    }
+    if wr0 == 497 {
+        return stopped
+    }
+    if wr0 != 0 {
+        return io
+    }
+    let first = net_read_bytes(conn, 8192) else |e| match e {
+        timeout => { return timeout },
+        closed => { return closed },
+        io => { return io },
+    }
+    if first.is_empty() {
+        return closed
+    }
+    let fh0 = find_final_head_raw(first, 0, 0, 0)
+    if fh0.0 == 1 {
+        let tf = fh0.3 + 4
+        let rest = if tf < first.len { first[tf..first.len] } else { List[byte]() }
+        return (fh0.2, rest)
+    }
+    if fh0.0 == 2 {
+        return io
+    }
     var buf = List[byte]()
-    var at: int = 0
-    var seen: int = 0
-    loop {
-        up_wait(conn, mut w) else |e| match e {
-            timeout => { return timeout },
-            gone => { return gone },
-            stopped => { return stopped },
-            io => { return io },
-        }
-        let piece = net_read_bytes(conn, 8192) else |e| match e {
-            timeout => { return timeout },
-            closed => { return closed },
-            io => { return io },
-        }
-        if piece.is_empty() {
-            return closed
-        }
-        for x in piece {
+    if fh0.1 < first.len {
+        let rem0 = first[fh0.1..first.len]
+        for x in rem0 {
             (mut buf).push(x)
         }
-        let fh = find_final_head_raw(buf, at, seen)
+    }
+    var skipped = fh0.4
+    var seen = buf.len
+    loop {
+        let wr = up_wait_stream(conn, mut w)
+        if wr == 504 {
+            return timeout
+        }
+        if wr == 499 {
+            return gone
+        }
+        if wr == 497 {
+            return stopped
+        }
+        if wr != 0 {
+            return io
+        }
+        var r_st: int = 0
+        region rd {
+            let piece = net_read_bytes(conn, 8192) else |e| match e {
+                timeout => {
+                    r_st = 1
+                    List[byte]()
+                },
+                closed => {
+                    r_st = 2
+                    List[byte]()
+                },
+                io => {
+                    r_st = 3
+                    List[byte]()
+                },
+            }
+            if r_st == 0 {
+                if piece.is_empty() {
+                    r_st = 2
+                } else {
+                    for x in piece {
+                        (mut buf).push(x)
+                    }
+                }
+            }
+        }
+        if r_st == 1 {
+            return timeout
+        }
+        if r_st == 2 {
+            return closed
+        }
+        if r_st == 3 {
+            return io
+        }
+        let fh = find_final_head_raw(buf, 0, seen, skipped)
         if fh.0 == 1 {
-            let rest = bytes_slice(buf, fh.3 + 4, buf.len)
+            let tf = fh.3 + 4
+            let rest = if tf < buf.len { buf[tf..buf.len] } else { List[byte]() }
             return (fh.2, rest)
         }
         if fh.0 == 2 {
             return io
         }
+        skipped = fh.4
         if fh.1 > 0 {
-            buf = bytes_slice(buf, fh.1, buf.len)
-            at = 0
+            if fh.1 >= buf.len {
+                (mut buf).clear()
+            } else {
+                let keep_n = buf.len - fh.1
+                var k: int = 0
+                while k < keep_n {
+                    buf[k] = buf[fh.1 + k]
+                    k = k + 1
+                }
+                while buf.len > keep_n {
+                    let _ = (mut buf).pop()
+                }
+            }
             seen = buf.len
         } else {
             seen = buf.len
@@ -2341,7 +2447,7 @@ fn stream_plain_cl(
         return 0
     }
     if rest.len >= want {
-        let b0 = bytes_slice(rest, 0, want)
+        let b0 = if rest.len == want { rest } else { rest[0..want] }
         let we = flush_head_pair(
             client,
             parsed,
@@ -2366,27 +2472,51 @@ fn stream_plain_cl(
         return 0
     }
     if want < 16384 {
-        var pre = bytes_slice(rest, 0, rest.len)
+        var pre = if rest.is_empty() { List[byte]() } else { copy rest }
         while pre.len < want {
             let wr = up_wait_stream(up, mut w)
-            if wr == 499 || wr == 497 {
+            if wr == 499 || wr == 497 || wr == 504 {
                 return wr
             }
             if wr != 0 {
                 return 599
             }
-            let piece = net_read_bytes(up, want - pre.len) else |_| {
-                return 599
+            var r_to = false
+            var r_bad = false
+            region rd {
+                let piece = net_read_bytes(up, want - pre.len) else |e| match e {
+                    timeout => {
+                        r_to = true
+                        List[byte]()
+                    },
+                    closed => {
+                        r_bad = true
+                        List[byte]()
+                    },
+                    io => {
+                        r_bad = true
+                        List[byte]()
+                    },
+                }
+                if !r_to && !r_bad {
+                    if piece.is_empty() {
+                        r_bad = true
+                    } else {
+                        let need = want - pre.len
+                        let tn = if piece.len <= need { piece.len } else { need }
+                        var j: int = 0
+                        while j < tn {
+                            (mut pre).push(piece[j])
+                            j = j + 1
+                        }
+                    }
+                }
             }
-            if piece.is_empty() {
-                return 599
+            if r_to {
+                return 504
             }
-            let need = want - pre.len
-            let tn = if piece.len <= need { piece.len } else { need }
-            var j: int = 0
-            while j < tn {
-                (mut pre).push(piece[j])
-                j = j + 1
+            if r_bad {
+                return 599
             }
         }
         let we = flush_head_pair(
@@ -2449,7 +2579,7 @@ fn stream_plain_cl(
                 let to_send = if tn == piece.len {
                     piece
                 } else {
-                    bytes_slice(piece, 0, tn)
+                    piece[0..tn]
                 }
                 cl_err = write_bytes_client(client, to_send)
                 if cl_err == 0 {
@@ -2478,7 +2608,8 @@ fn stream_plain_cl(
     0
 }
 
-/// Stream a plaintext chunked upstream body in bounded memory.
+/// Stream a plaintext chunked upstream body in bounded memory, decoding to
+/// raw bytes without Transfer-Encoding for HTTP/1.0 clients.
 fn stream_plain_chunked(
     client: int,
     up: int,
@@ -2489,9 +2620,11 @@ fn stream_plain_chunked(
     token: str,
     date: str,
     keep: bool,
+    http11: bool,
     mut pacc: RunAcc,
 ) -> int ! {closed, io} {
     let empty = List[byte]()
+    let s_bm = if http11 { 2 } else { 3 }
     let cs0 = chunk_stream_step(100, 0, rest, 0)
     if cs0.4 {
         return 599
@@ -2501,7 +2634,21 @@ fn stream_plain_chunked(
     var cdone = cs0.3
     var pre = cs0.2
     if cdone {
-        let we = flush_head_pair(client, parsed, 2, 0, token, date, keep, pre, empty, true, true)
+        let bm_c = if http11 { 2 } else { 1 }
+        let want_c = if http11 { 0 } else { pre.len }
+        let we = flush_head_pair(
+            client,
+            parsed,
+            bm_c,
+            want_c,
+            token,
+            date,
+            keep,
+            pre,
+            empty,
+            http11,
+            http11,
+        )
         if we == 1 {
             return closed
         }
@@ -2515,7 +2662,19 @@ fn stream_plain_chunked(
     var streamed = false
     var sent: int = 0
     if pre.len >= 16384 {
-        let we = flush_head_pair(client, parsed, 2, 0, token, date, keep, pre, empty, true, false)
+        let we = flush_head_pair(
+            client,
+            parsed,
+            s_bm,
+            0,
+            token,
+            date,
+            keep,
+            pre,
+            empty,
+            http11,
+            false,
+        )
         if we == 1 {
             return closed
         }
@@ -2552,18 +2711,26 @@ fn stream_plain_chunked(
             cdone = cs.3
             let dec_p = cs.2
             if pre.len + dec_p.len >= 16384 || cdone {
+                let bm_f = if http11 {
+                    2
+                } else if cdone {
+                    1
+                } else {
+                    3
+                }
+                let want_f = if !http11 && cdone { pre.len + dec_p.len } else { 0 }
                 let we = flush_head_pair(
                     client,
                     parsed,
-                    2,
-                    0,
+                    bm_f,
+                    want_f,
                     token,
                     date,
                     keep,
                     pre,
                     dec_p,
-                    true,
-                    cdone,
+                    http11,
+                    http11 && cdone,
                 )
                 if we == 1 {
                     return closed
@@ -2597,11 +2764,37 @@ fn stream_plain_chunked(
                         cst = cs.0
                         cn = cs.1
                         cdone = cs.3
-                        if cs.2.len > 0 || cdone {
-                            let fr = chunk_frame_bytes(cs.2, cdone)
-                            cl_err = write_bytes_client(client, fr)
+                        let dec = cs.2
+                        let dlen = dec.len
+                        if http11 {
+                            if dlen > 0 || cdone {
+                                var parts = List[List[byte]]()
+                                if dlen > 0 {
+                                    let cpre = "{hex_lower(dlen)}\r\n".bytes()
+                                    (mut parts).push(take cpre)
+                                    (mut parts).push(take dec)
+                                    let csuf = if cdone {
+                                        "\r\n0\r\n\r\n".bytes()
+                                    } else {
+                                        "\r\n".bytes()
+                                    }
+                                    (mut parts).push(take csuf)
+                                } else {
+                                    let cz = "0\r\n\r\n".bytes()
+                                    (mut parts).push(take cz)
+                                }
+                                net_writev(client, parts) else |e| match e {
+                                    closed => { cl_err = 1 },
+                                    io => { cl_err = 2 },
+                                }
+                                if cl_err == 0 {
+                                    sent = sent + dlen
+                                }
+                            }
+                        } else if dlen > 0 {
+                            cl_err = write_bytes_client(client, dec)
                             if cl_err == 0 {
-                                sent = sent + cs.2.len
+                                sent = sent + dlen
                             }
                         }
                     }
@@ -2626,10 +2819,12 @@ fn stream_plain_chunked(
     }
     pacc.status = sc
     pacc.body_bytes = sent
-    0
+    if http11 { 0 } else { 1 }
 }
 
 /// Stream a plaintext close-delimited upstream body in bounded memory.
+/// Treats read timeouts and TCP resets (`os_error() != 0`) as broken answers
+/// both below and past 16,384 bytes.
 fn stream_plain_close(
     client: int,
     up: int,
@@ -2645,7 +2840,7 @@ fn stream_plain_close(
 ) -> int ! {closed, io} {
     let empty = List[byte]()
     let s_bm = if http11 { 2 } else { 3 }
-    var pre = bytes_slice(rest, 0, rest.len)
+    var pre = if rest.is_empty() { List[byte]() } else { copy rest }
     var streamed = false
     var sent: int = 0
     if pre.len >= 16384 {
@@ -2676,13 +2871,12 @@ fn stream_plain_close(
     while !eof {
         let wr = up_wait_stream(up, mut w)
         if wr == 504 {
-            if streamed && http11 {
-                pacc.status = sc
-                pacc.body_bytes = sent
-                return 598
+            if !streamed {
+                return 504
             }
-            eof = true
-            break
+            pacc.status = sc
+            pacc.body_bytes = sent
+            return 598
         }
         if wr != 0 {
             if !streamed {
@@ -2700,6 +2894,9 @@ fn stream_plain_close(
         }
         if !streamed {
             let pr = plain_read_close_piece(up)
+            if pr.1 == 3 {
+                return 504
+            }
             if pr.1 == 2 {
                 return 599
             }
@@ -2740,11 +2937,15 @@ fn stream_plain_close(
                 var r_end = false
                 let piece = net_read_bytes(up, 65536) else |e| match e {
                     closed => {
-                        r_end = true
+                        if os_error() != 0 {
+                            read_err = true
+                        } else {
+                            r_end = true
+                        }
                         List[byte]()
                     },
                     timeout => {
-                        r_end = true
+                        read_err = true
                         List[byte]()
                     },
                     io => {
@@ -2759,9 +2960,19 @@ fn stream_plain_close(
                             cl_err = write_bytes_client(client, chunk_frame_bytes(empty, true))
                         }
                     } else if http11 {
-                        cl_err = write_bytes_client(client, chunk_frame_bytes(piece, false))
+                        let plen = piece.len
+                        var parts = List[List[byte]]()
+                        let cpre = "{hex_lower(plen)}\r\n".bytes()
+                        (mut parts).push(take cpre)
+                        (mut parts).push(take piece)
+                        let csuf = "\r\n".bytes()
+                        (mut parts).push(take csuf)
+                        net_writev(client, parts) else |e| match e {
+                            closed => { cl_err = 1 },
+                            io => { cl_err = 2 },
+                        }
                         if cl_err == 0 {
-                            sent = sent + piece.len
+                            sent = sent + plen
                         }
                     } else {
                         cl_err = write_bytes_client(client, piece)
@@ -2882,6 +3093,7 @@ fn stream_plain_body(
             token,
             date,
             keep,
+            http11,
             mut pacc,
         )
     }

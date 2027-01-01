@@ -12,6 +12,17 @@ instructions; it says nothing about requests a second.
   requests (lobo#217).
 - lobo works out a proxied route when the configuration loads, no longer for
   each request. Names are still looked up while the server runs (lobo#218).
+- Plaintext proxied responses stream in bounded memory (a 65,536-byte
+  cumulative limit across interim and final response heads, a 16,384-byte
+  pre-header buffer, and 64 KiB per-chunk regions) under a 60 s client send
+  deadline.
+- Plaintext proxied response bodies pass raw bytes through without UTF-8
+  checks; close-delimited responses of 16,384 bytes or more stream chunked to
+  HTTP/1.1 clients so keep-alive connections remain open; lobo emits its own
+  `HTTP/1.1` status line; chunked responses are decoded for `HTTP/1.0` clients;
+  responses to `HEAD`, `204`, and `304` drop any body an upstream sends; and
+  upstream read timeouts and connection resets end close-delimited responses as
+  gateway errors (`504`/`502` before headers, abrupt close after headers).
 
 **Some certificates were sent with two wrong bytes.** When the base64 of a
 certificate ends in a single `=`, which is so for about one in three, lobo

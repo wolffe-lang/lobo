@@ -241,7 +241,11 @@ bytes (declared or chunk-accumulated), and the response body bytes it
 is about to materialize (a whole small file, or one 64 KiB stream
 chunk). What does not: the frozen config, listeners, the sinks,
 the runtime itself, error-response builds (O(1) small), and the
-proxied *upstream response* leg at this pin (named residue below).
+proxied *upstream response* leg (plaintext upstream responses now stream
+in bounded per-chunk memory — a 65,536-byte cumulative head limit,
+16,384-byte pre-header buffer, and 64 KiB per-chunk regions — rather than
+buffering whole response bodies; HTTPS upstreams still buffer until
+streamed).
 
 ## Enforcement: deterministic per exceed-site
 
@@ -268,9 +272,11 @@ Routing is not a charge site: it allocates O(config), not
 O(request) (per the contract's site enumeration).
 
 Proxy: the request body is charged at the `body` site before the
-upstream leg runs; the upstream *response* buffering is unmetered at
-this pin, a named residue that rides the proxy-buffering sprint
-(`proxy_buffering` is still `planned`).
+upstream leg runs; plaintext upstream *responses* stream in bounded
+per-chunk memory (65,536-byte cumulative head limit, 16,384-byte
+pre-header buffer, and 64 KiB per-chunk regions) rather than buffering
+whole response bodies (HTTPS upstreams still buffer until streamed;
+`proxy_buffering` is still `planned`).
 
 TLS: budgets enforce on TLS connections identically (the checks
 live in the shared lifecycle), and since lobo#142 a refusal is
