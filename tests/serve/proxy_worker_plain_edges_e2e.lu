@@ -205,6 +205,27 @@ fn write_driver(path: str) -> () ! {io} {
         mut b,
         "                c.sendall(b'HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n0\\r\\n\\r\\n')",
     )
+    push_line(mut b, "            elif path == '/ch_small_split':")
+    push_line(
+        mut b,
+        "                c.sendall(b'HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "                time.sleep(0.05)")
+    push_line(mut b, "                c.sendall(b'5\\r\\nhello\\r\\n0\\r\\n\\r\\n')")
+    push_line(mut b, "            elif path == '/interim_split_carry':")
+    push_line(
+        mut b,
+        "                h103 = b'HTTP/1.1 103 Early Hints\\r\\nLink: </a.css>; rel=preload\\r\\n\\r\\n'",
+    )
+    push_line(
+        mut b,
+        "                fin = b'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nContent-Length: 7\\r\\n\\r\\nsplitok'",
+    )
+    push_line(mut b, "                c.sendall(h103[:10])")
+    push_line(mut b, "                time.sleep(0.05)")
+    push_line(mut b, "                c.sendall(h103[10:] + fin[:12])")
+    push_line(mut b, "                time.sleep(0.05)")
+    push_line(mut b, "                c.sendall(fin[12:])")
     push_line(mut b, "            elif path == '/ch_64k':")
     push_line(mut b, "                body = make_body(65536, 'K')")
     push_line(
@@ -212,6 +233,8 @@ fn write_driver(path: str) -> () ! {io} {
         "                c.sendall(b'HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n')",
     )
     push_line(mut b, "                for off in range(0, len(body), 8192):")
+    push_line(mut b, "                    if off == 32768:")
+    push_line(mut b, "                        time.sleep(0.05)")
     push_line(mut b, "                    part = body[off:off+8192]")
     push_line(
         mut b,
@@ -571,6 +594,74 @@ fn write_driver(path: str) -> () ! {io} {
         mut b,
         "    check(nm, he > 0 and hd.startswith(b'HTTP/1.1 200') and b'transfer-encoding' not in hd.lower() and b'connection: close' in hd.lower() and bd == exp, f'head={{hd[:100]!r}} blen={{len(bd)}} want={{len(exp)}}')",
     )
+    push_line(
+        mut b,
+        "# 7. HTTP/1.0 keep-alive client with split <16 KiB chunked upstream -> keep-alive honored for pipelined 2nd request.",
+    )
+    push_line(mut b, "c = socket.create_connection(('127.0.0.1', hp), timeout=5.0)")
+    push_line(
+        mut b,
+        "c.sendall(b'GET /ch_small_split HTTP/1.0\\r\\nHost: t\\r\\nConnection: keep-alive\\r\\n\\r\\nGET /second HTTP/1.0\\r\\nHost: t\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "r_10ka = read_all(c, 5.0)")
+    push_line(mut b, "c.close()")
+    push_line(mut b, "p10ka1 = parse_one_http11(r_10ka)")
+    push_line(mut b, "p10ka2 = parse_one_http11(r_10ka[p10ka1[2]:]) if p10ka1 else None")
+    push_line(
+        mut b,
+        "ok_10ka = p10ka1 is not None and p10ka1[0].startswith(b'HTTP/1.1 200') and b'transfer-encoding' not in p10ka1[0].lower() and b'connection: keep-alive' in p10ka1[0].lower() and p10ka1[1] == b'hello' and p10ka2 is not None and p10ka2[1] == b'second-ok\\n'",
+    )
+    push_line(
+        mut b,
+        "check('http10_ka_chunked_split', ok_10ka, f'p1={{p10ka1 is not None}} p2={{p10ka2 is not None}} raw={{r_10ka[:160]!r}}')",
+    )
+    push_line(
+        mut b,
+        "# 8. HTTP/1.0 keep-alive client with 64 KiB chunked upstream -> head says Connection: close and connection closes.",
+    )
+    push_line(mut b, "exp_k64 = make_body(65536, 'K')")
+    push_line(mut b, "c = socket.create_connection(('127.0.0.1', hp), timeout=5.0)")
+    push_line(mut b, "c.settimeout(2.0)")
+    push_line(
+        mut b,
+        "c.sendall(b'GET /ch_64k HTTP/1.0\\r\\nHost: t\\r\\nConnection: keep-alive\\r\\n\\r\\nGET /second HTTP/1.0\\r\\nHost: t\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "raw_ka64 = bytearray()")
+    push_line(mut b, "to_ka64 = False")
+    push_line(mut b, "try:")
+    push_line(mut b, "    while True:")
+    push_line(mut b, "        p = c.recv(65536)")
+    push_line(mut b, "        if not p:")
+    push_line(mut b, "            break")
+    push_line(mut b, "        raw_ka64.extend(p)")
+    push_line(mut b, "except socket.timeout:")
+    push_line(mut b, "    to_ka64 = True")
+    push_line(mut b, "except OSError:")
+    push_line(mut b, "    pass")
+    push_line(mut b, "c.close()")
+    push_line(mut b, "he64 = raw_ka64.find(b'\\r\\n\\r\\n')")
+    push_line(mut b, "hd64 = bytes(raw_ka64[:he64]) if he64 > 0 else b''")
+    push_line(mut b, "bd64 = bytes(raw_ka64[he64+4:]) if he64 > 0 else b''")
+    push_line(
+        mut b,
+        "check('http10_ka_chunked_64k', not to_ka64 and he64 > 0 and hd64.startswith(b'HTTP/1.1 200') and b'transfer-encoding' not in hd64.lower() and b'connection: close' in hd64.lower() and bd64 == exp_k64, f'to={{to_ka64}} blen={{len(bd64)}} want={{len(exp_k64)}} head={{hd64[:120]!r}}')",
+    )
+    push_line(
+        mut b,
+        "# 9. Interim 103 head ending inside a later read that also holds the start of the final head.",
+    )
+    push_line(mut b, "c = socket.create_connection(('127.0.0.1', hp), timeout=5.0)")
+    push_line(
+        mut b,
+        "c.sendall(b'GET /interim_split_carry HTTP/1.1\\r\\nHost: t\\r\\nConnection: close\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "r_isc = read_all(c, 5.0)")
+    push_line(mut b, "c.close()")
+    push_line(mut b, "pisc = parse_one_http11(r_isc)")
+    push_line(
+        mut b,
+        "check('interim_split_carry', pisc is not None and pisc[0].startswith(b'HTTP/1.1 200 OK') and pisc[1] == b'splitok', f'raw={{r_isc[:120]!r}}')",
+    )
     push_line(mut b, "if fails:")
     push_line(mut b, "    print('FAIL ' + ' ; '.join(fails))")
     push_line(mut b, "    sys.exit(1)")
@@ -692,7 +783,10 @@ fn main() -> !int {
     fs_close(up_out) else |_| {}
     fs_remove_dir_all(d) else |_| {}
 
+    if !came || rc != 0 {
+        print("proxy_worker_plain_edges_e2e: came={came} rc={rc} {summary.trim()}")
+    }
     assert(came, "lobo server and upstream must start")
-    assert(rc == 0, "plain worker edge cases failed: {summary}")
+    assert(rc == 0, "plain worker edge cases failed: {summary.trim()}")
     0
 }
