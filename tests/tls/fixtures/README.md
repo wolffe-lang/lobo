@@ -17,3 +17,10 @@ into its own openssl invocations (env/flag), never a system store.
 writes it (OpenSSL 3.6.4 on a Linux host): public parameters, no key. It is
 the file `tests/config/ssl_dhparam.lu` loads to show a real
 `ssl_dhparam` passes `-t`.
+
+`ca2.crt` is a second Ed25519 CA, "lobo TEST CA 2", with a leaf for
+localhost it signed (`ca2-leaf.crt`, `ca2-leaf.key`), and
+`leaf-with-public.key` is `leaf.key` again in the longer PKCS#8 form that
+carries the public key (RFC 8410). The base64 of `ca2.crt`, of
+`leaf-with-public.key` and of the first certificate in `alt-fullchain.pem`
+ends in a single `=`, which `tests/proxy/pem_lengths_e2e.lu` needs.
