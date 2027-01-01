@@ -1190,9 +1190,12 @@ pub fn gen_new(take c: config.Conf) -> Gen {
 /// freeze the new model, bump the generation, and hand it back for the
 /// caller to SWAP the routing reference to. The listen-set diff is the
 /// caller's (`listen_addrs`): a surviving address reuses its live
-/// listener, a removed one drains, a new one opens. Total.
+/// listener, a removed one drains, a new one opens. The upstream trust
+/// files are read here, into the new generation; one that gives no
+/// certificate refuses the reload, and the old generation keeps the
+/// certificates it has. Total.
 pub fn reload(prefix: str, conf_rel: str, take prev: Gen) -> Gen {
-    let c = config.load(prefix, conf_rel)
+    var c = config.load(prefix, conf_rel)
     // A reload refuses what a start refuses — a `named_error`
     // row (the -t refusal) and a `user` lobo cannot honour as root
     // And a `worker_connections` the oracle refuses, and header buffers
@@ -1205,11 +1208,22 @@ pub fn reload(prefix: str, conf_rel: str, take prev: Gen) -> Gen {
         config.user_drops(c, euid) && !config.user_ids_host(c).ok ||
         !config.conn_check(c).is_empty() ||
         !config.header_check(c).is_empty()
+    var terr = ""
     if config.ok(c) && !refused {
+        config.trust_load(mut c)
+        terr = config.trust_err(c)
+    }
+    if config.ok(c) && !refused && terr.is_empty() {
         let g = prev.gen + 1
         return Gen { conf: c, gen: g, ok: true, note: "reload complete (generation {g})" }
     }
-    let why = if config.ok(c) && !dref.is_empty() { dref } else { "configuration test failed" }
+    let why = if config.ok(c) && !dref.is_empty() {
+        dref
+    } else if !terr.is_empty() {
+        terr
+    } else {
+        "configuration test failed"
+    }
     Gen {
         conf: prev.conf,
         gen: prev.gen,
@@ -2374,7 +2388,7 @@ pub fn proc_state(pid: int) -> str {
     if pid <= 0 {
         return ""
     }
-    let text = fs_read_text("/proc/{pid}/stat") else |_| {
+    let text = config.file_text("/proc/{pid}/stat") else |_| {
         if fs_exists("/proc/self/stat") {
             return "-"
         }
