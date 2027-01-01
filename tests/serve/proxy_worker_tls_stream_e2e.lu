@@ -1,0 +1,557 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//! stage-src: shell config
+//!
+//! TLS 1.3 worker proxying streams responses past 8 MiB in bounded memory, enforces the 65,536-byte head limit, passes raw bodies, keeps close responses alive, skips 1xx interims, and drops bodies on HEAD, 204, and 304.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+fn wait_up(port: int) -> bool {
+    var i: int = 0
+    while i < 160 {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_close(c) else |_| {}
+            return true
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    false
+}
+
+fn push_line(mut b: List[byte], s: str) {
+    for x in s.bytes() {
+        (mut b).push(x)
+    }
+    (mut b).push(10 as byte)
+}
+
+fn wait_port_file(path: str) -> int {
+    var i: int = 0
+    while i < 120 {
+        let txt = fs_read_text(path) else |_| { "" }
+        let v = txt.trim().to_int() else |_| { 0 }
+        if v > 0 {
+            return v
+        }
+        time_sleep_ms(30)
+        i = i + 1
+    }
+    0
+}
+
+fn write_driver(path: str) -> () ! {io} {
+    var b = List[byte]()
+    push_line(mut b, "import socket, ssl, sys, threading, time")
+    push_line(mut b, "mode = sys.argv[1]")
+    push_line(mut b, "fill = ('0123456789abcdef' * 256)[:4080].encode()")
+    push_line(mut b, "def block_4k(j):")
+    push_line(mut b, "    return f'TLS{{j:05d}}-------\\n'.encode() + fill")
+    push_line(
+        mut b,
+        "bin_20k = (b'B' * 4096) + (bytes([255, 254, 128, 129, 0, 251, 252, 253]) * 2048)",
+    )
+    push_line(mut b, "pfx = b'HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nX-A: '")
+    push_line(mut b, "h65536 = pfx + (b'a' * (65532 - len(pfx)))")
+    push_line(mut b, "h65537 = pfx + (b'a' * (65533 - len(pfx)))")
+    push_line(mut b, "def make_close_body(n):")
+    push_line(mut b, "    out = bytearray()")
+    push_line(mut b, "    idx = 0")
+    push_line(mut b, "    while len(out) < n:")
+    push_line(mut b, "        out.extend(f'T{{idx:06d}}'.encode())")
+    push_line(mut b, "        idx += 1")
+    push_line(mut b, "    return bytes(out[:n])")
+    push_line(mut b, "def serve_conn(c):")
+    push_line(mut b, "    try:")
+    push_line(mut b, "        c.settimeout(15.0)")
+    push_line(mut b, "        req = bytearray()")
+    push_line(mut b, "        while b'\\r\\n\\r\\n' not in req and len(req) < 8192:")
+    push_line(mut b, "            d = c.recv(4096)")
+    push_line(mut b, "            if not d:")
+    push_line(mut b, "                break")
+    push_line(mut b, "            req.extend(d)")
+    push_line(mut b, "        he = req.find(b'\\r\\n\\r\\n')")
+    push_line(mut b, "        if he < 0:")
+    push_line(mut b, "            return")
+    push_line(
+        mut b,
+        "        line0 = bytes(req[:he]).split(b'\\r\\n', 1)[0].decode('latin1', 'replace')",
+    )
+    push_line(mut b, "        parts = line0.split(' ')")
+    push_line(mut b, "        path = parts[1] if len(parts) >= 2 else '/'")
+    push_line(mut b, "        if path.endswith('/cl_2m'):")
+    push_line(mut b, "            nblks = 512")
+    push_line(
+        mut b,
+        "            c.sendall(f'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nContent-Length: {{nblks * 4096}}\\r\\n\\r\\n'.encode())",
+    )
+    push_line(mut b, "            for j in range(0, nblks, 4):")
+    push_line(
+        mut b,
+        "                c.sendall(b''.join(block_4k(j + k) for k in range(min(4, nblks - j))))",
+    )
+    push_line(mut b, "        elif path.endswith('/ch_9m'):")
+    push_line(mut b, "            nblks = 2304")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "            for j in range(0, nblks, 4):")
+    push_line(
+        mut b,
+        "                grp = b''.join(block_4k(j + k) for k in range(min(4, nblks - j)))",
+    )
+    push_line(
+        mut b,
+        "                c.sendall(f'{{len(grp):x}}\\r\\n'.encode() + grp + b'\\r\\n')",
+    )
+    push_line(mut b, "            c.sendall(b'0\\r\\n\\r\\n')")
+    push_line(mut b, "        elif path.endswith('/close_9m'):")
+    push_line(mut b, "            nblks = 2304")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nConnection: close\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "            for j in range(0, nblks, 4):")
+    push_line(
+        mut b,
+        "                c.sendall(b''.join(block_4k(j + k) for k in range(min(4, nblks - j))))",
+    )
+    push_line(mut b, "        elif path.endswith('/head_65536'):")
+    push_line(mut b, "            c.sendall(h65536 + b'\\r\\n\\r\\nok')")
+    push_line(mut b, "        elif path.endswith('/head_65537'):")
+    push_line(mut b, "            c.sendall(h65537 + b'\\r\\n\\r\\nok')")
+    push_line(mut b, "        elif path.endswith('/utf8_bad_hdr'):")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nX-Bad: ' + bytes([255, 254]) + b'\\r\\nContent-Length: 2\\r\\n\\r\\nok')",
+    )
+    push_line(mut b, "        elif path.endswith('/bin_cl'):")
+    push_line(
+        mut b,
+        "            c.sendall(f'HTTP/1.1 200 OK\\r\\nContent-Length: {{len(bin_20k)}}\\r\\n\\r\\n'.encode() + bin_20k)",
+    )
+    push_line(mut b, "        elif path.endswith('/bin_ch'):")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n' + f'{{len(bin_20k):x}}\\r\\n'.encode() + bin_20k + b'\\r\\n0\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "        elif '/close_ka/' in path:")
+    push_line(mut b, "            sz = int(path.rsplit('/', 1)[1])")
+    push_line(mut b, "            data = make_close_body(sz)")
+    push_line(mut b, "            c.sendall(b'HTTP/1.1 200 OK\\r\\n\\r\\n')")
+    push_line(mut b, "            pos = 0")
+    push_line(mut b, "            while pos < len(data):")
+    push_line(mut b, "                c.sendall(data[pos:pos+8192])")
+    push_line(mut b, "                pos += 8192")
+    push_line(mut b, "        elif path.endswith('/follow'):")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 10\\r\\n\\r\\nfollow-ok\\n')",
+    )
+    push_line(mut b, "        elif path.endswith('/head_cl'):")
+    push_line(mut b, "            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\n\\r\\n')")
+    push_line(mut b, "            time.sleep(0.5)")
+    push_line(mut b, "        elif path.endswith('/s204_junk'):")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 204 No Content\\r\\nContent-Length: 5\\r\\n\\r\\nJUNK!')",
+    )
+    push_line(mut b, "        elif path.endswith('/s304_ch'):")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 304 Not Modified\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n')",
+    )
+    push_line(mut b, "        elif path.endswith('/interim_103'):")
+    push_line(
+        mut b,
+        "            c.sendall(b'HTTP/1.1 103 Early Hints\\r\\nLink: </a.css>; rel=preload\\r\\n\\r\\nHTTP/1.1 200 OK\\r\\nContent-Length: 6\\r\\n\\r\\nfinal;')",
+    )
+    push_line(mut b, "    except OSError:")
+    push_line(mut b, "        pass")
+    push_line(mut b, "    finally:")
+    push_line(mut b, "        try:")
+    push_line(mut b, "            c.close()")
+    push_line(mut b, "        except OSError:")
+    push_line(mut b, "            pass")
+    push_line(mut b, "if mode == 'up':")
+    push_line(mut b, "    tls_pf, cert, key = sys.argv[2], sys.argv[3], sys.argv[4]")
+    push_line(mut b, "    ls = socket.socket()")
+    push_line(mut b, "    ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)")
+    push_line(mut b, "    ls.bind(('127.0.0.1', 0))")
+    push_line(mut b, "    ls.listen(32)")
+    push_line(mut b, "    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)")
+    push_line(mut b, "    ctx.minimum_version = ssl.TLSVersion.TLSv1_3")
+    push_line(mut b, "    ctx.maximum_version = ssl.TLSVersion.TLSv1_3")
+    push_line(mut b, "    ctx.load_cert_chain(certfile=cert, keyfile=key)")
+    push_line(mut b, "    open(tls_pf, 'w').write(str(ls.getsockname()[1]))")
+    push_line(mut b, "    ls.settimeout(0.1)")
+    push_line(mut b, "    t_end = time.monotonic() + 45.0")
+    push_line(mut b, "    while time.monotonic() < t_end:")
+    push_line(mut b, "        try:")
+    push_line(mut b, "            c, _ = ls.accept()")
+    push_line(mut b, "        except socket.timeout:")
+    push_line(mut b, "            continue")
+    push_line(mut b, "        except OSError:")
+    push_line(mut b, "            break")
+    push_line(mut b, "        try:")
+    push_line(mut b, "            c = ctx.wrap_socket(c, server_side=True)")
+    push_line(mut b, "        except OSError:")
+    push_line(mut b, "            c.close()")
+    push_line(mut b, "            continue")
+    push_line(mut b, "        threading.Thread(target=serve_conn, args=(c,), daemon=True).start()")
+    push_line(mut b, "    ls.close()")
+    push_line(mut b, "    sys.exit(0)")
+    push_line(mut b, "hp, cp = int(sys.argv[2]), int(sys.argv[3])")
+    push_line(mut b, "def live_bytes():")
+    push_line(mut b, "    try:")
+    push_line(mut b, "        s = socket.create_connection(('127.0.0.1', cp), timeout=2.0)")
+    push_line(mut b, "        s.sendall(b'status\\n')")
+    push_line(mut b, "        out = bytearray()")
+    push_line(mut b, "        while True:")
+    push_line(mut b, "            p = s.recv(4096)")
+    push_line(mut b, "            if not p:")
+    push_line(mut b, "                break")
+    push_line(mut b, "            out.extend(p)")
+    push_line(mut b, "        s.close()")
+    push_line(mut b, "        for ln in out.decode('latin1', 'replace').splitlines():")
+    push_line(mut b, "            t = ln.strip()")
+    push_line(mut b, "            if t.startswith('live-region-bytes:'):")
+    push_line(mut b, "                return int(t.split(':', 1)[1].strip())")
+    push_line(mut b, "    except OSError:")
+    push_line(mut b, "        pass")
+    push_line(mut b, "    return -1")
+    push_line(mut b, "def decode_chunked(raw):")
+    push_line(mut b, "    out = bytearray()")
+    push_line(mut b, "    pos = 0")
+    push_line(mut b, "    n = len(raw)")
+    push_line(mut b, "    while True:")
+    push_line(mut b, "        crlf = raw.find(b'\\r\\n', pos)")
+    push_line(mut b, "        if crlf < 0:")
+    push_line(mut b, "            return None")
+    push_line(mut b, "        sz = int(bytes(raw[pos:crlf]).split(b';', 1)[0].strip(), 16)")
+    push_line(mut b, "        pos = crlf + 2")
+    push_line(mut b, "        if sz == 0:")
+    push_line(mut b, "            if raw[pos:pos+2] != b'\\r\\n':")
+    push_line(mut b, "                return None")
+    push_line(mut b, "            return out")
+    push_line(mut b, "        if pos + sz + 2 > n or raw[pos+sz:pos+sz+2] != b'\\r\\n':")
+    push_line(mut b, "            return None")
+    push_line(mut b, "        out.extend(raw[pos:pos+sz])")
+    push_line(mut b, "        pos += sz + 2")
+    push_line(mut b, "def parse_one_http11(buf):")
+    push_line(mut b, "    he = buf.find(b'\\r\\n\\r\\n')")
+    push_line(mut b, "    if he < 0:")
+    push_line(mut b, "        return None")
+    push_line(mut b, "    head = bytes(buf[:he])")
+    push_line(mut b, "    hl = head.lower()")
+    push_line(mut b, "    pos = he + 4")
+    push_line(mut b, "    if b'transfer-encoding: chunked' in hl:")
+    push_line(mut b, "        out = bytearray()")
+    push_line(mut b, "        while True:")
+    push_line(mut b, "            crlf = buf.find(b'\\r\\n', pos)")
+    push_line(mut b, "            if crlf < 0:")
+    push_line(mut b, "                return None")
+    push_line(mut b, "            sz = int(bytes(buf[pos:crlf]).split(b';', 1)[0].strip(), 16)")
+    push_line(mut b, "            pos = crlf + 2")
+    push_line(mut b, "            if sz == 0:")
+    push_line(mut b, "                if len(buf) < pos + 2:")
+    push_line(mut b, "                    return None")
+    push_line(mut b, "                return head, bytes(out), pos + 2")
+    push_line(mut b, "            if len(buf) < pos + sz + 2:")
+    push_line(mut b, "                return None")
+    push_line(mut b, "            out.extend(buf[pos:pos+sz])")
+    push_line(mut b, "            pos += sz + 2")
+    push_line(mut b, "    cl = None")
+    push_line(mut b, "    for ln in head.split(b'\\r\\n')[1:]:")
+    push_line(mut b, "        if ln.lower().startswith(b'content-length:'):")
+    push_line(mut b, "            cl = int(ln.split(b':', 1)[1].strip())")
+    push_line(mut b, "    if cl is None:")
+    push_line(mut b, "        return None")
+    push_line(mut b, "    if len(buf) < pos + cl:")
+    push_line(mut b, "        return None")
+    push_line(mut b, "    return head, bytes(buf[pos:pos+cl]), pos + cl")
+    push_line(mut b, "def check_body(body, nblks):")
+    push_line(mut b, "    if len(body) != nblks * 4096:")
+    push_line(mut b, "        return False")
+    push_line(mut b, "    mv = memoryview(body)")
+    push_line(mut b, "    for j in range(nblks):")
+    push_line(mut b, "        if bytes(mv[j*4096:(j+1)*4096]) != block_4k(j):")
+    push_line(mut b, "            return False")
+    push_line(mut b, "    return True")
+    push_line(mut b, "def raw_req(payload, timeout=20.0):")
+    push_line(mut b, "    c = socket.socket()")
+    push_line(mut b, "    c.settimeout(timeout)")
+    push_line(mut b, "    c.connect(('127.0.0.1', hp))")
+    push_line(mut b, "    c.sendall(payload)")
+    push_line(mut b, "    out = bytearray()")
+    push_line(mut b, "    while True:")
+    push_line(mut b, "        p = c.recv(65536)")
+    push_line(mut b, "        if not p:")
+    push_line(mut b, "            break")
+    push_line(mut b, "        out.extend(p)")
+    push_line(mut b, "    c.close()")
+    push_line(mut b, "    return bytes(out)")
+    push_line(mut b, "fails = []")
+    push_line(mut b, "notes = []")
+    push_line(mut b, "def run_stream(name, path, nblks):")
+    push_line(mut b, "    case_base = live_bytes()")
+    push_line(mut b, "    peak = [case_base]")
+    push_line(mut b, "    stop_p = threading.Event()")
+    push_line(mut b, "    def poll():")
+    push_line(mut b, "        while not stop_p.is_set():")
+    push_line(mut b, "            v = live_bytes()")
+    push_line(mut b, "            if v > peak[0]:")
+    push_line(mut b, "                peak[0] = v")
+    push_line(mut b, "            time.sleep(0.025)")
+    push_line(mut b, "    pt = threading.Thread(target=poll, daemon=True)")
+    push_line(mut b, "    pt.start()")
+    push_line(
+        mut b,
+        "    raw = raw_req(f'GET {{path}} HTTP/1.1\\r\\nHost: t\\r\\nConnection: close\\r\\n\\r\\n'.encode(), 25.0)",
+    )
+    push_line(mut b, "    stop_p.set()")
+    push_line(mut b, "    pt.join(timeout=2)")
+    push_line(mut b, "    end_v = live_bytes()")
+    push_line(mut b, "    if end_v > peak[0]:")
+    push_line(mut b, "        peak[0] = end_v")
+    push_line(mut b, "    delta = peak[0] - case_base")
+    push_line(mut b, "    he = raw.find(b'\\r\\n\\r\\n')")
+    push_line(mut b, "    if he < 0 or not raw.startswith(b'HTTP/1.1 200'):")
+    push_line(mut b, "        fails.append(f'{{name}}: st={{raw[:48]!r}} delta={{delta}}')")
+    push_line(mut b, "        return")
+    push_line(mut b, "    head = raw[:he].lower()")
+    push_line(mut b, "    wb = raw[he+4:]")
+    push_line(
+        mut b,
+        "    body = decode_chunked(wb) if b'transfer-encoding: chunked' in head else wb",
+    )
+    push_line(mut b, "    ok_b = body is not None and check_body(body, nblks)")
+    push_line(
+        mut b,
+        "    ok_m = case_base >= 0 and delta < 4194304 and (end_v - case_base) < 262144",
+    )
+    push_line(
+        mut b,
+        "    notes.append(f'{{name}}(b={{int(ok_b)}} d={{delta}} e={{end_v - case_base}})')",
+    )
+    push_line(mut b, "    if not (ok_b and ok_m):")
+    push_line(
+        mut b,
+        "        fails.append(f'{{name}}: ok_b={{ok_b}} delta={{delta}} end={{end_v - case_base}}')",
+    )
+    push_line(mut b, "run_stream('tls_cl_2m', '/tls/cl_2m', 512)")
+    push_line(mut b, "run_stream('tls_ch_9m', '/tls/ch_9m', 2304)")
+    push_line(mut b, "run_stream('tls_close_9m', '/tls/close_9m', 2304)")
+    push_line(mut b, "for nm, path, want_st, want_b in [")
+    push_line(mut b, "    ('head_65536', '/tls/head_65536', b'HTTP/1.1 200', b'ok'),")
+    push_line(mut b, "    ('head_65537', '/tls/head_65537', b'HTTP/1.1 502', None),")
+    push_line(mut b, "    ('utf8_bad_hdr', '/tls/utf8_bad_hdr', b'HTTP/1.1 502', None),")
+    push_line(mut b, "    ('bin_cl', '/tls/bin_cl', b'HTTP/1.1 200', bin_20k),")
+    push_line(mut b, "    ('bin_ch', '/tls/bin_ch', b'HTTP/1.1 200', bin_20k),")
+    push_line(mut b, "    ('interim_103', '/tls/interim_103', b'HTTP/1.1 200', b'final;'),")
+    push_line(mut b, "]:")
+    push_line(
+        mut b,
+        "    raw = raw_req(f'GET {{path}} HTTP/1.1\\r\\nHost: t\\r\\nConnection: close\\r\\n\\r\\n'.encode(), 8.0)",
+    )
+    push_line(mut b, "    he = raw.find(b'\\r\\n\\r\\n')")
+    push_line(mut b, "    if he < 0 or not raw[:he].startswith(want_st):")
+    push_line(mut b, "        fails.append(f'{{nm}}: got={{raw[:48]!r}}')")
+    push_line(mut b, "        continue")
+    push_line(mut b, "    if want_b is not None:")
+    push_line(mut b, "        wb = raw[he+4:]")
+    push_line(
+        mut b,
+        "        got_b = decode_chunked(wb) if b'transfer-encoding: chunked' in raw[:he].lower() else wb",
+    )
+    push_line(mut b, "        if got_b != want_b:")
+    push_line(mut b, "            fails.append(f'{{nm}}: body-mismatch')")
+    push_line(mut b, "for sz in (16383, 16384, 65536):")
+    push_line(
+        mut b,
+        "    raw = raw_req(f'GET /tls/close_ka/{{sz}} HTTP/1.1\\r\\nHost: t\\r\\nConnection: keep-alive\\r\\n\\r\\nGET /tls/follow HTTP/1.1\\r\\nHost: t\\r\\nConnection: close\\r\\n\\r\\n'.encode(), 8.0)",
+    )
+    push_line(mut b, "    r1 = parse_one_http11(raw)")
+    push_line(mut b, "    if r1 is None:")
+    push_line(mut b, "        fails.append(f'close_ka_{{sz}}: r1-none')")
+    push_line(mut b, "    else:")
+    push_line(mut b, "        h1, b1, off = r1")
+    push_line(mut b, "        r2 = parse_one_http11(raw[off:])")
+    push_line(
+        mut b,
+        "        if b1 != make_close_body(sz) or b'connection: keep-alive' not in h1.lower() or (sz >= 16384 and b'transfer-encoding: chunked' not in h1.lower()) or r2 is None or r2[1] != b'follow-ok\\n':",
+    )
+    push_line(mut b, "            fails.append(f'close_ka_{{sz}}: bad-ka')")
+    push_line(
+        mut b,
+        "r10 = raw_req(b'GET /tls/close_ka/16384 HTTP/1.0\\r\\nHost: t\\r\\n\\r\\n', 8.0)",
+    )
+    push_line(mut b, "he10 = r10.find(b'\\r\\n\\r\\n')")
+    push_line(
+        mut b,
+        "if he10 < 0 or b'transfer-encoding' in r10[:he10].lower() or b'connection: close' not in r10[:he10].lower() or r10[he10+4:] != make_close_body(16384):",
+    )
+    push_line(mut b, "    fails.append('close_h10: bad')")
+    push_line(mut b, "for nm, meth, path, want_st, want_cl in [")
+    push_line(mut b, "    ('head_cl', 'HEAD', '/tls/head_cl', b'HTTP/1.1 200', True),")
+    push_line(mut b, "    ('s204_junk', 'GET', '/tls/s204_junk', b'HTTP/1.1 204', True),")
+    push_line(mut b, "    ('s304_ch', 'GET', '/tls/s304_ch', b'HTTP/1.1 304', False),")
+    push_line(mut b, "]:")
+    push_line(
+        mut b,
+        "    raw = raw_req(f'{{meth}} {{path}} HTTP/1.1\\r\\nHost: t\\r\\nConnection: keep-alive\\r\\n\\r\\nGET /tls/follow HTTP/1.1\\r\\nHost: t\\r\\nConnection: close\\r\\n\\r\\n'.encode(), 8.0)",
+    )
+    push_line(mut b, "    he = raw.find(b'\\r\\n\\r\\n')")
+    push_line(mut b, "    if he < 0:")
+    push_line(mut b, "        fails.append(f'{{nm}}: no-head')")
+    push_line(mut b, "        continue")
+    push_line(mut b, "    h1 = raw[:he]")
+    push_line(mut b, "    h1l = h1.lower()")
+    push_line(mut b, "    r2 = parse_one_http11(raw[he+4:])")
+    push_line(
+        mut b,
+        "    ok_f = h1.startswith(want_st) and b'connection: keep-alive' in h1l and (b'content-length: 5' in h1l if want_cl else b'transfer-encoding' not in h1l) and r2 is not None and r2[1] == b'follow-ok\\n'",
+    )
+    push_line(mut b, "    if not ok_f:")
+    push_line(mut b, "        fails.append(f'{{nm}}: h1={{h1[:70]!r}} rem={{raw[he+4:he+40]!r}}')")
+    push_line(
+        mut b,
+        "print(' '.join(notes) + f' fails={{len(fails)}} first={{fails[0] if fails else \"none\"}}')",
+    )
+    push_line(mut b, "sys.exit(0 if not fails else 1)")
+    fs_write_bytes(path, b) else |_| {
+        return io
+    }
+}
+
+fn stop_lobo(bin: str, d: str, conf: str, out: int) -> int {
+    var args = List[str]()
+    (mut args).push("-p")
+    (mut args).push(d)
+    (mut args).push("-c")
+    (mut args).push(conf)
+    (mut args).push("-s")
+    (mut args).push("stop")
+    var map = List[int]()
+    (mut map).push(1)
+    (mut map).push(out)
+    (mut map).push(2)
+    (mut map).push(out)
+    let h = os_spawn_fds(bin, args, map) else |_| {
+        return -1
+    }
+    os_wait(h) else |_| { -1 }
+}
+
+fn main() -> !int {
+    let root = os_cwd() else |_| "."
+    let d = "{root}/target/proxy_worker_tls_stream_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/www")?
+    fs_create_dir_all("{d}/logs")?
+    fs_write_text("{d}/www/index.html", "ok\n")?
+    let bin = env_get("LOBO_BIN") else |_| { "{root}/target/lobo-debug" }
+
+    let drv = "{d}/driver.py"
+    write_driver(drv)?
+
+    let tls_pf = "{d}/tls.port"
+    let up_out = fs_create("{d}/up.out")?
+    var uargs = List[str]()
+    (mut uargs).push("-I")
+    (mut uargs).push(drv)
+    (mut uargs).push("up")
+    (mut uargs).push(tls_pf)
+    (mut uargs).push("{root}/tests/tls/fixtures/fullchain.pem")
+    (mut uargs).push("{root}/tests/tls/fixtures/leaf.key")
+    var umap = List[int]()
+    (mut umap).push(1)
+    (mut umap).push(up_out)
+    (mut umap).push(2)
+    (mut umap).push(up_out)
+    let uh = os_spawn_fds("python3", uargs, umap)?
+    let tls_port = wait_port_file(tls_pf)
+
+    let hp = free_port()?
+    let cp = free_port()?
+    let conf = "{d}/lobo.conf"
+    fs_write_text(
+        conf,
+        "pid {d}/logs/lobo.pid;\ncontrol 127.0.0.1:{cp};\nhttp {{\n  access_log off;\n  server {{\n    listen 127.0.0.1:{hp};\n    root {d}/www;\n    location /tls/ {{ proxy_pass https://127.0.0.1:{tls_port}; proxy_ssl_name localhost; proxy_ssl_trusted_certificate {root}/tests/tls/fixtures/ca.crt; proxy_read_timeout 20s; }}\n  }}\n}}\n",
+    )?
+
+    let so = fs_create("{d}/server.out")?
+    var sargs = List[str]()
+    (mut sargs).push("serve")
+    (mut sargs).push("-p")
+    (mut sargs).push(d)
+    (mut sargs).push("-c")
+    (mut sargs).push(conf)
+    var smap = List[int]()
+    (mut smap).push(1)
+    (mut smap).push(so)
+    (mut smap).push(2)
+    (mut smap).push(so)
+    let sh = os_spawn_fds(bin, sargs, smap)?
+    let came = tls_port > 0 && wait_up(hp)
+
+    let do_p = "{d}/driver.out"
+    let do_f = fs_create(do_p)?
+    var rc: int = -1
+    if came {
+        var dargs = List[str]()
+        (mut dargs).push("-I")
+        (mut dargs).push(drv)
+        (mut dargs).push("run")
+        (mut dargs).push("{hp}")
+        (mut dargs).push("{cp}")
+        var dmap = List[int]()
+        (mut dmap).push(1)
+        (mut dmap).push(do_f)
+        (mut dmap).push(2)
+        (mut dmap).push(do_f)
+        let dh = os_spawn_fds("python3", dargs, dmap)?
+        rc = os_wait(dh) else |_| { -1 }
+    }
+    fs_close(do_f) else |_| {}
+    let summary = fs_read_text(do_p) else |_| { "" }
+
+    let _ = stop_lobo(bin, d, conf, so)
+    let t0 = time_now_ms()
+    var gone = false
+    while !gone && time_now_ms() - t0 < 3000 {
+        let w = os_wait_poll() else |_| { (0, 0) }
+        if w.0 == sh {
+            gone = true
+        } else {
+            time_sleep_ms(20)
+        }
+    }
+    if !gone {
+        os_kill(sh) else |_| {}
+        let _ = os_wait(sh) else |_| { 0 }
+    }
+    os_kill(uh) else |_| {}
+    let _ = os_wait(uh) else |_| { 0 }
+    fs_close(so) else |_| {}
+    fs_close(up_out) else |_| {}
+    fs_remove_dir_all(d) else |_| {}
+
+    print("proxy_worker_tls_stream_e2e: came={came} rc={rc} {summary.trim()}")
+    assert(came, "server and TLS upstream came up")
+    assert(rc == 0, "TLS worker checks failed (rc={rc}): {summary.trim()}")
+    0
+}
