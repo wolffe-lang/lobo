@@ -60,7 +60,8 @@ stops reading is dropped after 60 s.
   `Connection: keep-alive` when complete under 16,384 bytes), and responses to
   `HEAD`, `204`, and `304` drop any body an upstream sends.
 - HTTPS upstreams skip zero-length TLS 1.3 application-data records (RFC 8446
-  section 5.1) without treating them as end-of-stream.
+  section 5.1) without treating them as end-of-stream, and fail an answer after
+  more than 64 consecutive empty records with no payload between them.
 
 ## 0.1.10 — 2026-12-31 — on Linux, a client that disconnects early no longer ends the server; built with wolf 0.2.49
 
