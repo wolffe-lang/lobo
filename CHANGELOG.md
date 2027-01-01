@@ -12,17 +12,9 @@ instructions; it says nothing about requests a second.
   requests (lobo#217).
 - lobo works out a proxied route when the configuration loads, no longer for
   each request. Names are still looked up while the server runs (lobo#218).
-- Plaintext proxied responses stream in bounded memory (a 65,536-byte
-  cumulative limit across interim and final response heads, a 16,384-byte
-  pre-header buffer, and 64 KiB per-chunk regions) under a 60 s client send
-  deadline.
-- Plaintext proxied response bodies pass raw bytes through without UTF-8
-  checks; close-delimited responses of 16,384 bytes or more stream chunked to
-  HTTP/1.1 clients so keep-alive connections remain open; lobo emits its own
-  `HTTP/1.1` status line; chunked responses are decoded for `HTTP/1.0` clients;
-  responses to `HEAD`, `204`, and `304` drop any body an upstream sends; and
-  upstream read timeouts and connection resets end close-delimited responses as
-  gateway errors (`504`/`502` before headers, abrupt close after headers).
+
+For those three changes (#216–#218), no answer and no setting changes. The
+functions that read a number now bound it themselves as well (lobo#216).
 
 **Some certificates were sent with two wrong bytes.** When the base64 of a
 certificate ends in a single `=`, which is so for about one in three, lobo
@@ -68,8 +60,25 @@ builds just before and after this change:
 **A reload still does not give that one copy back.** With 600 such blocks each
 reload keeps 0.7 to 0.8 MiB, and more with a larger file. Only a restart frees it.
 
-No other answer and no setting changes. The functions that read a number now
-bound it themselves as well (lobo#216).
+**Plaintext proxied responses stream in bounded memory.** Large and binary
+answers pass through without holding the whole body in memory, a broken
+upstream answer is no longer shown as complete, and a client that stops
+reading is dropped after 60 s.
+
+- Plaintext upstream responses stream in 64 KiB chunks after a 16,384-byte
+  pre-header buffer, with a 65,536-byte cumulative limit across interim and
+  final response heads.
+- Proxied bodies pass raw bytes through without UTF-8 checks, so non-UTF-8
+  and binary answers succeed regardless of size.
+- Upstream read timeouts and connection resets end close-delimited responses
+  as broken answers (`504`/`502` before headers, abrupt close without a final
+  chunk after headers).
+- Close-delimited responses of 16,384 bytes or more stream chunked to HTTP/1.1
+  clients so keep-alive connections stay open; lobo emits its own `HTTP/1.1`
+  status line even for `HTTP/1.0` upstreams; chunked responses are decoded for
+  `HTTP/1.0` clients (honouring `Connection: keep-alive` when complete within
+  16,384 bytes); and responses to `HEAD`, `204`, and `304` drop any body an
+  upstream sends.
 
 ## 0.1.10 — 2026-12-31 — on Linux, a client that disconnects early no longer ends the server; built with wolf 0.2.49
 
