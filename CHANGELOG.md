@@ -13,7 +13,14 @@ instructions; it says nothing about requests a second.
 - lobo works out a proxied route when the configuration loads, no longer for
   each request. Names are still looked up while the server runs (lobo#218).
 
-No answer and no setting changes. The functions that read a number now bound
+**A new upstream trust file is taken up at a reload.** lobo reads the
+`proxy_ssl_trusted_certificate` file at start and at a reload, no longer for
+each request, so after replacing it run `lobo -s reload`. A reload whose file
+does not read or holds no certificate is refused with an error line that names
+the file, and the server goes on with what it had. A start with such a file
+says so once; the requests are answered 502, as before.
+
+No other answer and no setting changes. The functions that read a number now bound
 it themselves as well (lobo#216).
 
 ## 0.1.10 — 2026-12-31 — on Linux, a client that disconnects early no longer ends the server; built with wolf 0.2.49
