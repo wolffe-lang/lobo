@@ -889,6 +889,10 @@ call fails.
   every hand: the master answers `reload complete (generation 2)
   workers=0/2` and the hands keep serving the generation they had
   (measured, `ev/reload96-h96.log`).
+- **The upstream trust file.** The workers' user must be able to read each
+  `proxy_ssl_trusted_certificate` file (mode 0644 is enough, in a directory
+  that user may enter): a worker reads it at its start, still as root, and
+  again at a reload, as the user.
 
 That quoted reply is historical. In unreleased 0.1.6, fewer than N
 worker acknowledgements produce `reload incomplete (generation M)
