@@ -1,0 +1,430 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native
+//!
+//! A PROXIED CLIENT THAT STOPS READING HOLDS THE UPSTREAM BACK IN BOUNDED
+//! MEMORY UNTIL THE CLIENT DEADLINE ENDS THE EXCHANGE. One client asks
+//! for a 32 MiB proxied response and never reads it while the upstream
+//! writes non-blocking pieces:
+//!   * `stalled-backpressure`: backpressure holds the upstream well below
+//!     the 32 MiB body (< 24 MiB written);
+//!   * `stalled-memory`: lobo's high-water resident memory (`VmHWM`)
+//!     stays at or below 12 MiB while the client stalls;
+//!   * `stalled-static`: an unrelated static GET succeeds while the
+//!     proxied client is stalled;
+//!   * `stalled-deadline`: after the 60 s client send deadline
+//!     (distinct from the route's 10 s `proxy_read_timeout`), lobo ends
+//!     the exchange and closes the upstream connection;
+//!   * `stalled-memory-after`: `VmHWM` stays at or below 12 MiB after the
+//!     deadline ends the exchange;
+//!   * `stalled-client-ended`: draining the stalled client reaches EOF
+//!     short of 32 MiB;
+//!   * `stalled-next-client`: a fresh proxied client is served 200
+//!     cleanly after the stalled exchange ends.
+//! Loopback only, OS-chosen ports; the scratch tree is cleared at the
+//! start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Print a named failure and keep its row. Total.
+fn note(mut fails: List[str], row: str, msg: str) {
+    let one = msg.replace("\r", "\\r").replace("\n", "\\n")
+    print("answer_stalled_client: FAILED — [{row}] {one}")
+    (mut fails).push(row)
+}
+
+/// The digits of `s` as a number. Total.
+fn digits(s: str) -> int {
+    var v: int = 0
+    for b in s.bytes() {
+        let d = b as int
+        if d >= 48 && d <= 57 {
+            v = v * 10 + (d - 48)
+        }
+    }
+    v
+}
+
+/// The most resident memory process `pid` has had, in KiB (`VmHWM` on
+/// Linux, else `ps -o rss=`); -1 when it cannot be read. Total.
+fn resident_kb(d: str, pid: int) -> int {
+    let t = fs_read_text("/proc/{pid}/status") else |_| { "" }
+    for line in t.lines() {
+        if line.starts_with("VmHWM:") {
+            return digits(line)
+        }
+    }
+    let c = os_spawn(["/bin/sh", "-c", "ps -o rss= -p {pid} > {d}/rss"]) else |_| {
+        return -1
+    }
+    let _w = os_wait(c) else |_| { -1 }
+    let r = fs_read_text("{d}/rss") else |_| { "" }
+    if digits(r) > 0 { digits(r) } else { -1 }
+}
+
+/// Send a GET on a new connection and read until close: `(status, body)`. Total.
+fn ask_text(port: int, path: str) -> (int, str) {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return (0, "")
+    }
+    net_deadline(c, 10000) else |_| {}
+    net_write(c, "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+    var raw = ""
+    loop {
+        let piece = net_read(c, 4096) else |_| { "" }
+        if piece.is_empty() {
+            break
+        }
+        raw = "{raw}{piece}"
+    }
+    net_close(c) else |_| {}
+    let cut = raw.find("\r\n\r\n") else -1
+    if cut < 0 {
+        return (0, "")
+    }
+    let st = digits(raw.get(9..12) else { "" })
+    (st, raw[cut + 4..raw.len])
+}
+
+/// Start lobo serving static `/r.html` and proxied `/p/` to `upp`. Total.
+fn start(d: str, hp: int, upp: int) -> int {
+    let cp = free_port() else |_| { 0 }
+    let conf = "pid {d}/lobo.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ root {d}/w; }}\n    location /p/ {{\n      proxy_read_timeout 10s;\n      proxy_pass http://127.0.0.1:{upp};\n    }}\n  }}\n}}\n"
+    fs_write_text("{d}/lobo.conf", conf) else |_| {}
+    let root = os_cwd() else |_| "."
+    let child = os_spawn(
+        ["{root}/target/lobo-debug", "serve", "-p", ".", "-c", "{d}/lobo.conf"],
+    ) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        if ask_text(hp, "/r.html").0 == 200 {
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    stop(child)
+    -1
+}
+
+/// Stop lobo cleanly by handle. Total.
+fn stop(child: int) {
+    if child >= 0 {
+        os_kill(child) else |_| {}
+        let _w = os_wait(child) else |_| { -1 }
+    }
+}
+
+/// Drain `c` until EOF or error with a short deadline; returns `(eof, bytes_read)`. Total.
+fn drain_eof(c: int) -> (bool, int) {
+    net_deadline(c, 2000) else |_| {}
+    var total: int = 0
+    var eof = false
+    loop {
+        var saw_eof = false
+        var saw_err = false
+        let piece = net_read_bytes(c, 65536) else |e| match e {
+            closed => {
+                saw_eof = true
+                List[byte]()
+            },
+            timeout => {
+                saw_err = true
+                List[byte]()
+            },
+            io => {
+                saw_eof = true
+                List[byte]()
+            },
+        }
+        if saw_eof {
+            eof = true
+            break
+        }
+        if saw_err {
+            break
+        }
+        if piece.is_empty() {
+            eof = true
+            break
+        }
+        total = total + piece.len
+        if total > 40000000 {
+            break
+        }
+    }
+    (eof, total)
+}
+
+fn main() -> int {
+    var fails = List[str]()
+    let d = "target/answer_stalled_client_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w") else |_| {}
+    fs_write_text("{d}/w/r.html", "READY\n") else |_| {}
+    let up = net_listen("127.0.0.1:0") else |_| { -1 }
+    let upp = net_port(up) else |_| { 0 }
+    let hp = free_port() else |_| { 0 }
+    let child = start(d, hp, upp)
+    if child < 0 {
+        note(mut fails, "stalled-ready", "lobo never served /r.html")
+        net_close(up) else |_| {}
+        fs_remove_dir_all(d) else |_| {}
+        return 1
+    }
+    let pid = os_proc_pid(child) else |_| { -1 }
+    let total_body: int = 33554432
+    let blk = "y".repeat(65536).bytes()
+    let one = "y".bytes()
+    // 1. Open c1, send proxied GET, and never read from c1.
+    let c1 = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+    if c1 < 0 {
+        note(mut fails, "stalled-ready", "could not connect stalled client")
+        stop(child)
+        net_close(up) else |_| {}
+        fs_remove_dir_all(d) else |_| {}
+        return 1
+    }
+    net_write(c1, "GET /p/big HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+    net_deadline(up, 10000) else |_| {}
+    let uc = net_accept(up) else |_| { -1 }
+    if uc < 0 {
+        note(mut fails, "stalled-ready", "upstream never accepted request")
+        net_close(c1) else |_| {}
+        stop(child)
+        net_close(up) else |_| {}
+        fs_remove_dir_all(d) else |_| {}
+        return 1
+    }
+    net_deadline(uc, 10000) else |_| {}
+    let _req = net_read(uc, 4096) else |_| { "" }
+    net_write(uc, "HTTP/1.1 200 OK\r\nContent-Length: 33554432\r\n\r\n") else |_| {}
+    // 2. Write non-blocking pieces until backpressure holds uc busy for 500 ms.
+    var written: int = 0
+    var t_stall: int = -1
+    var busy_since: int = -1
+    var uc_gone = false
+    while written < total_body && !uc_gone {
+        let rem = total_body - written
+        var busy = false
+        let w = if rem >= blk.len {
+            net_write_some(uc, blk) else |e| match e {
+                busy => {
+                    busy = true
+                    0
+                },
+                closed => {
+                    uc_gone = true
+                    0
+                },
+                invalid => {
+                    uc_gone = true
+                    0
+                },
+                io => {
+                    uc_gone = true
+                    0
+                },
+            }
+        } else {
+            net_write_some(uc, blk[0..rem]) else |e| match e {
+                busy => {
+                    busy = true
+                    0
+                },
+                closed => {
+                    uc_gone = true
+                    0
+                },
+                invalid => {
+                    uc_gone = true
+                    0
+                },
+                io => {
+                    uc_gone = true
+                    0
+                },
+            }
+        }
+        if uc_gone {
+            break
+        }
+        if busy {
+            let now = time_unix_ms()
+            if t_stall < 0 {
+                t_stall = now
+            }
+            if busy_since < 0 {
+                busy_since = now
+            } else if now - busy_since >= 500 {
+                break
+            }
+            time_sleep_ms(20)
+        } else {
+            written = written + w
+            busy_since = -1
+        }
+    }
+    let kb1 = resident_kb(d, pid)
+    print(
+        "answer_stalled_client: measured stall written={written}/{total_body}, VmHWM={kb1} KiB ({kb1 / 1024} MiB)",
+    )
+    if written >= 25165824 {
+        note(
+            mut fails,
+            "stalled-backpressure",
+            "upstream wrote {written} of {total_body} bytes without backpressure (wanted < 25165824)",
+        )
+    }
+    if kb1 < 0 || kb1 > 12288 {
+        note(
+            mut fails,
+            "stalled-memory",
+            "VmHWM={kb1} KiB while client stalled (at most 12288 KiB; -1: not read)",
+        )
+    }
+    let stat = ask_text(hp, "/r.html")
+    if stat.0 != 200 || stat.1 != "READY\n" {
+        note(
+            mut fails,
+            "stalled-static",
+            "unrelated static GET answered {stat.0} `{stat.1}` while client stalled",
+        )
+    }
+    // 3. When backpressure held uc open, wait for the 60 s client send deadline to end the exchange.
+    if written < total_body && !uc_gone {
+        var end_ms: int = -1
+        var iter: int = 0
+        while time_unix_ms() - t_stall < 68000 {
+            let r = net_wait([uc], 250) else |_| { List[int]() }
+            if !r.is_empty() {
+                net_deadline(uc, 50) else |_| {}
+                var ended = false
+                let b = net_read_bytes(uc, 16) else |_| {
+                    ended = true
+                    List[byte]()
+                }
+                if ended || b.is_empty() {
+                    end_ms = time_unix_ms() - t_stall
+                    break
+                }
+            }
+            iter = iter + 1
+            if iter % 4 == 0 && written < total_body {
+                var probe_gone = false
+                let pw = net_write_some(uc, one) else |e| match e {
+                    busy => { 0 },
+                    closed => {
+                        probe_gone = true
+                        0
+                    },
+                    invalid => {
+                        probe_gone = true
+                        0
+                    },
+                    io => {
+                        probe_gone = true
+                        0
+                    },
+                }
+                if probe_gone {
+                    end_ms = time_unix_ms() - t_stall
+                    break
+                }
+                written = written + pw
+            }
+        }
+        let kb2 = resident_kb(d, pid)
+        print(
+            "answer_stalled_client: measured end_ms={end_ms} (written={written}), VmHWM={kb2} KiB ({kb2 / 1024} MiB)",
+        )
+        if end_ms < 57000 || end_ms > 66000 {
+            note(
+                mut fails,
+                "stalled-deadline",
+                "upstream ended at {end_ms} ms (wanted 57000..66000; -1: still open after 68000 ms)",
+            )
+        }
+        if kb2 < 0 || kb2 > 12288 {
+            note(
+                mut fails,
+                "stalled-memory-after",
+                "VmHWM={kb2} KiB after client deadline (at most 12288 KiB)",
+            )
+        }
+        let drained = drain_eof(c1)
+        print(
+            "answer_stalled_client: measured stalled client drain eof={drained.0} bytes={drained.1}",
+        )
+        if !drained.0 || drained.1 >= total_body {
+            note(
+                mut fails,
+                "stalled-client-ended",
+                "stalled client drain eof={drained.0} bytes={drained.1} (wanted eof=true and < {total_body})",
+            )
+        }
+    }
+    net_close(uc) else |_| {}
+    net_close(c1) else |_| {}
+    // 4. Verify the server serves the next proxied client cleanly.
+    let c2 = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+    if c2 < 0 {
+        note(mut fails, "stalled-next-client", "could not connect next client")
+    } else {
+        net_deadline(c2, 10000) else |_| {}
+        net_write(c2, "GET /p/next HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+        net_deadline(up, 10000) else |_| {}
+        let uc2 = net_accept(up) else |_| { -1 }
+        if uc2 < 0 {
+            note(mut fails, "stalled-next-client", "upstream never accepted next client")
+        } else {
+            net_deadline(uc2, 10000) else |_| {}
+            let _req2 = net_read(uc2, 4096) else |_| { "" }
+            net_write(uc2, "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nnext-ok") else |_| {}
+            net_close(uc2) else |_| {}
+            var raw2 = ""
+            loop {
+                let p2 = net_read(c2, 4096) else |_| { "" }
+                if p2.is_empty() {
+                    break
+                }
+                raw2 = "{raw2}{p2}"
+            }
+            let cut2 = raw2.find("\r\n\r\n") else -1
+            let st2 = if cut2 >= 0 { digits(raw2.get(9..12) else { "" }) } else { 0 }
+            let b2 = if cut2 >= 0 { raw2[cut2 + 4..raw2.len] } else { "" }
+            if st2 != 200 || b2 != "next-ok" {
+                note(
+                    mut fails,
+                    "stalled-next-client",
+                    "next client got {st2} `{b2}` (wanted 200 `next-ok`)",
+                )
+            }
+        }
+        net_close(c2) else |_| {}
+    }
+    stop(child)
+    net_close(up) else |_| {}
+    fs_remove_dir_all(d) else |_| {}
+    if fails.is_empty() {
+        print(
+            "answer_stalled_client: stalled client held upstream back in bounded memory, ended at client deadline, and served next client",
+        )
+        return 0
+    }
+    let last = fails[fails.len - 1]
+    print("answer_stalled_client: FAILED — {fails.len} failure(s), the last [{last}]")
+    1
+}

@@ -1,0 +1,124 @@
+//! check: run(exit=0, stdout="worker plain stream ok\n")
+//! phase: run
+//! lanes: native checked lupin
+//! conforms: err.union
+//! stage-src: proxy http config resolver
+//!
+//! Plaintext worker streaming primitives bound chunk sizes, slice raw bytes, frame chunks, build linear response heads, and validate upstream response heads.
+
+use proxy
+
+fn bytes_of(s: str) -> List[byte] {
+    s.bytes()
+}
+
+fn str_of(b: List[byte]) -> str {
+    str_from_utf8(b) else |_| { "" }
+}
+
+fn main() -> int {
+    // 1. scan_crlfcrlf_step across one piece and split across CRLFCRLF.
+    let s1 = proxy.scan_crlfcrlf_step(0, bytes_of("HTTP/1.1 200 OK\r\n\r\nbody"))
+    assert(s1.0 == 18 && s1.1 == 4, "single-piece CRLFCRLF index")
+    let p1 = proxy.scan_crlfcrlf_step(0, bytes_of("HTTP/1.1 200 OK\r\n\r"))
+    assert(p1.0 == -1 && p1.1 == 3, "partial CRLFCR carry")
+    let p2 = proxy.scan_crlfcrlf_step(p1.1, bytes_of("\nrest"))
+    assert(p2.0 == 0 && p2.1 == 4, "split LF completes CRLFCRLF")
+
+    // 2. bytes_slice preserves arbitrary non-UTF-8 bytes and bounds.
+    let raw = [255 as byte, 254 as byte, 0 as byte, 128 as byte, 65 as byte]
+    let sl = proxy.bytes_slice(raw, 1, 4)
+    assert(sl.len == 3 && sl[0] as int == 254 && sl[2] as int == 128, "bytes_slice raw")
+    assert(proxy.bytes_slice(raw, 4, 2).len == 0, "bytes_slice empty range")
+
+    // 3. chunk_stream_step decodes split chunks, extensions, trailers, and raw bytes,
+    // and refuses malformed or overflowing chunk sizes.
+    var wire = List[byte]()
+    for b in bytes_of("3;ext=1\r\n") {
+        (mut wire).push(b)
+    }
+    (mut wire).push(255 as byte)
+    (mut wire).push(0 as byte)
+    (mut wire).push(254 as byte)
+    for b in bytes_of("\r\n2\r\nok\r\n0;last\r\nX-Trail: 1\r\n\r\n") {
+        (mut wire).push(b)
+    }
+    let c1 = proxy.chunk_stream_step(100, 0, proxy.bytes_slice(wire, 0, 11), 0)
+    assert(!c1.3 && !c1.4 && c1.2.len == 2, "chunk step 1 decoded 2 raw bytes")
+    let c2 = proxy.chunk_stream_step(c1.0, c1.1, proxy.bytes_slice(wire, 11, wire.len), 0)
+    assert(c2.3 && !c2.4 && c2.2.len == 3, "chunk step 2 finished cleanly")
+    assert(
+        c1.2[0] as int == 255 && c1.2[1] as int == 0 && c2.2[0] as int == 254,
+        "chunk_stream_step preserves non-UTF-8 payload bytes",
+    )
+    let big16 = proxy.chunk_stream_step(100, 0, bytes_of("1000000000000000\r\n"), 0)
+    assert(big16.4, "16-hex-digit chunk size refused")
+    let lf_bad = proxy.chunk_stream_step(100, 0, bytes_of("1\na\r\n0\r\n\r\n"), 0)
+    assert(lf_bad.4, "lone LF after chunk size refused")
+
+    // 4. chunk_frame_bytes frames data and terminating zero chunk.
+    let f_mid = str_of(proxy.chunk_frame_bytes(bytes_of("hello"), false))
+    assert(f_mid == "5\r\nhello\r\n", "mid chunk frame")
+    let f_end = str_of(proxy.chunk_frame_bytes(bytes_of("hello"), true))
+    assert(f_end == "5\r\nhello\r\n0\r\n\r\n", "final chunk frame")
+    let f_zero = str_of(proxy.chunk_frame_bytes(List[byte](), true))
+    assert(f_zero == "0\r\n\r\n", "empty terminating chunk")
+
+    // 5. parse_response handles valid heads, leading-zero CL, duplicate equal CL,
+    // and refuses 101, overflow CL, invalid CL, and conflicting CL.
+    let u_ok = proxy.parse_response(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Backend: b1\r\nConnection: close\r\nContent-Length: 00000000000000000000000000000000000000005",
+    )
+    assert(
+        u_ok.status_line == "HTTP/1.1 200 OK" &&
+            u_ok.body_mode == "length" &&
+            u_ok.content_length == 5,
+        "leading-zero Content-Length parsed",
+    )
+    let u_dup = proxy.parse_response("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5")
+    assert(u_dup.status_line == "HTTP/1.1 200 OK" && u_dup.content_length == 5, "equal dup CL")
+    let u_conf = proxy.parse_response("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6")
+    assert(u_conf.status_line.is_empty(), "conflicting CL refused")
+    let u_101 = proxy.parse_response("HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c")
+    assert(u_101.status_line.is_empty(), "101 Switching Protocols refused")
+    let u_ov = proxy.parse_response("HTTP/1.1 200 OK\r\nContent-Length: 9223372036854775808")
+    assert(u_ov.status_line.is_empty(), "overflow CL refused")
+
+    // 6. relay_head_bytes formats modes 0..3, strips hop-by-hop, and handles many headers.
+    let h0 = str_of(proxy.relay_head_bytes(u_ok, 0, 0, "lobo", "D", true))
+    assert(
+        h0.contains("Connection: keep-alive\r\nX-Backend: b1\r\n\r\n") &&
+            !h0.contains("Content-Length:") &&
+            !h0.contains("Transfer-Encoding:"),
+        "bmode 0 bodyless head",
+    )
+    let h1 = str_of(proxy.relay_head_bytes(u_ok, 1, 5, "lobo", "D", true))
+    assert(h1.contains("Content-Length: 5\r\nConnection: keep-alive\r\n"), "bmode 1 CL head")
+    let h2 = str_of(proxy.relay_head_bytes(u_ok, 2, 0, "lobo", "D", true))
+    assert(
+        h2.contains("Transfer-Encoding: chunked\r\nConnection: keep-alive\r\n"),
+        "bmode 2 chunked head",
+    )
+    let h3 = str_of(proxy.relay_head_bytes(u_ok, 3, 0, "lobo", "D", true))
+    assert(
+        h3.contains("Connection: close\r\n") && !h3.contains("Transfer-Encoding:"),
+        "bmode 3 close head",
+    )
+    var many = List[byte]()
+    for b in bytes_of("HTTP/1.1 200 OK\r\n") {
+        (mut many).push(b)
+    }
+    var mi: int = 0
+    while mi < 200 {
+        for b in bytes_of("X-K: v\r\n") {
+            (mut many).push(b)
+        }
+        mi = mi + 1
+    }
+    let u_many = proxy.parse_response(str_of(many))
+    let h_many = str_of(proxy.relay_head_bytes(u_many, 1, 0, "lobo", "D", true))
+    assert(h_many.count("\r\nx-k: v") == 200, "relay_head_bytes preserves all 200 headers")
+
+    print("worker plain stream ok")
+    0
+}
