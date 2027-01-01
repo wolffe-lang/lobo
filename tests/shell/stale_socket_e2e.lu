@@ -170,6 +170,28 @@ fn conf_text(d: str, pid: str, hp: int, extra: str) -> str {
     "{extra}pid {pid};\ncontrol unix:{d}/logs/c.sock;\nhttp {{\n  types {{ text/html html; }}\n  server {{ listen 127.0.0.1:{hp}; root {d}/www; }}\n}}\n"
 }
 
+/// Spawn a small Python helper that opens `127.0.0.1:port` and waits
+/// 300 ms before either refusing (`mode == "refuse"`, exit 1) or
+/// creating `mark` and logging `generation-activated gen=1`
+/// (`mode == "ready"`). Widens the startup window between binding the
+/// HTTP listener and completing control/pid setup. Total.
+fn start_window(port: int, mode: str, mark: str, out: int) -> int {
+    let script = "import socket, sys, time\np = int(sys.argv[1]); m = sys.argv[2]; mk = sys.argv[3]\ns = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\ns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\ns.bind(('127.0.0.1', p))\ns.listen(8)\ntime.sleep(0.3)\nif m == 'refuse':\n    sys.stderr.write('lobo: [emerg] could not write pid file\\n')\n    sys.stderr.flush()\n    s.close()\n    sys.exit(1)\nwith open(mk, 'w') as f:\n    f.write('ok\\n')\nsys.stderr.write('lobo: [notice] generation-activated gen=1 seq=2\\n')\nsys.stderr.flush()\ntime.sleep(5.0)\ns.close()\n"
+    var args = List[str]()
+    (mut args).push("-I")
+    (mut args).push("-c")
+    (mut args).push(script)
+    (mut args).push("{port}")
+    (mut args).push(mode)
+    (mut args).push(mark)
+    var map = List[int]()
+    (mut map).push(1)
+    (mut map).push(out)
+    (mut map).push(2)
+    (mut map).push(out)
+    os_spawn_fds("python3", args, map) else |_| { -1 }
+}
+
 fn main() -> !int {
     let root = os_cwd() else |_| "."
     let d = "{root}/target/ws67_stale_socket"
@@ -185,6 +207,31 @@ fn main() -> !int {
     let conf = "{d}/lobo.conf"
     fs_write_text(conf, conf_text(d, pidf, hp, ""))?
     var k = 0
+
+    // 0. widened startup window: a process that binds its HTTP port
+    // 300 ms before refusing exits 1 instead of being classified as
+    // serving, and a process that binds its HTTP port 300 ms before
+    // emitting its ready notice is not treated as ready before its
+    // setup completes
+    let wp1 = free_port()?
+    k = k + 1
+    let ow1 = out_file(d, k)?
+    let hw1 = start_window(wp1, "refuse", "", ow1.0)
+    let rw1 = ended(hw1, wp1)
+    fs_close(ow1.0) else |_| {}
+    assert(rw1 == 1, "a start that opens its port before refusing is waited out to exit 1: {rw1}")
+    let wp2 = free_port()?
+    let mark = "{d}/ready.mark"
+    k = k + 1
+    let ow2 = out_file(d, k)?
+    let hw2 = start_window(wp2, "ready", mark, ow2.0)
+    let up2 = wait_up(wp2)
+    let ready_seen = fs_exists(mark)
+    os_kill(hw2) else |_| {}
+    let _kw2 = os_wait(hw2) else |_| { 0 }
+    fs_close(ow2.0) else |_| {}
+    fs_remove(mark) else |_| {}
+    assert(up2 && ready_seen, "startup wait holds until the ready notice after setup")
 
     // 1. the lobo#93 shape: walk the limit up from 8 until lobo serves; every
     // start that fails on the way leaves nothing, and one of them is the
