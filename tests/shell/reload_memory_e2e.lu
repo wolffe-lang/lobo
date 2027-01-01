@@ -1,0 +1,156 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! WHAT A RELOAD KEEPS (lobo#213). The real binary serves 600 locations
+//! and is told to reload the unchanged file: 5 times, then 20 times more.
+//! What its regions hold is read from its own metrics page
+//! (`lobo_live_region_bytes`, the runtime's count), which no host moves.
+//! A reload still keeps one copy of the configuration, and 768 to 819
+//! KiB in all (the runtime counts in large pieces): each of the 20 may
+//! keep at most 950. One copy more makes it 1,075 or more
+//! (`reload-one-copy`). Every reload must be answered as complete
+//! (`reload-answers`).
+//! Loopback only, OS-chosen ports; the scratch tree is cleared at the
+//! start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Everything `c` is answered until it closes, within 20 s. Closes `c`.
+/// Total.
+fn drain(c: int) -> str {
+    net_deadline(c, 20000) else |_| {}
+    var out = ""
+    var more = c >= 0
+    while more {
+        let piece = net_read(c, 4096) else |_| { "" }
+        out = "{out}{piece}"
+        more = !piece.is_empty()
+    }
+    if c >= 0 {
+        net_close(c) else |_| {}
+    }
+    out
+}
+
+/// The control endpoint's answer to `verb`. Total.
+fn order(port: int, verb: str) -> str {
+    let c = net_connect("127.0.0.1:{port}") else |_| {
+        return "no control connection"
+    }
+    net_write(c, "{verb}\n") else |_| {}
+    drain(c).trim()
+}
+
+/// Start lobo on `{d}/{name}.conf` with its stderr in `{d}/{name}.err`
+/// and wait until `port` accepts: its handle, or -1. Total.
+fn start(root: str, d: str, name: str, port: int) -> int {
+    let cmd = "exec {root}/target/lobo-debug serve -p {root} -c {d}/{name}.conf 2> {d}/{name}.err"
+    let child = os_spawn(["/bin/sh", "-c", cmd]) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_close(c) else |_| {}
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    stop(child)
+    -1
+}
+
+/// Put a server down by its handle. Total.
+fn stop(child: int) {
+    if child >= 0 {
+        os_kill(child) else |_| {}
+        let _w = os_wait(child) else |_| { -1 }
+    }
+}
+
+/// The digits of `s` as a number. Total.
+fn digits(s: str) -> int {
+    var v: int = 0
+    for b in s.bytes() {
+        let d = b as int
+        if d >= 48 && d <= 57 {
+            v = v * 10 + (d - 48)
+        }
+    }
+    v
+}
+
+/// Order `n` reloads in turn: how many were answered as complete. Total.
+fn reloads(port: int, n: int) -> int {
+    var good: int = 0
+    for _i in 0..n {
+        if order(port, "reload").starts_with("reload complete") {
+            good = good + 1
+        }
+    }
+    good
+}
+
+/// What the server's regions hold, in bytes, from its metrics page; -1
+/// when the page does not say. Total.
+fn held(port: int) -> int {
+    let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+    if c >= 0 {
+        net_write(c, "GET /metrics HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+    }
+    for line in drain(c).lines() {
+        if line.starts_with("lobo_live_region_bytes ") {
+            return digits(line)
+        }
+    }
+    -1
+}
+
+fn main() -> !int {
+    let root = os_cwd() else |_| "."
+    let d = "{root}/target/reload_memory_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w")?
+    let hp = free_port()?
+    let cp = free_port()?
+    var rows = ""
+    for i in 0..600 {
+        rows = "{rows}    location /r{i}/ {{ root /w; }}\n"
+    }
+    fs_write_text(
+        "{d}/many.conf",
+        "pid {d}/many.pid;\ncontrol 127.0.0.1:{cp};\nevents {{ worker_connections 32; }}\nhttp {{\n  server {{\n    listen 127.0.0.1:{hp};\n    metrics on;\n{rows}  }}\n}}\n",
+    )?
+    let c = start(root, d, "many", hp)
+    let a = reloads(cp, 5)
+    let was = held(hp)
+    let b = reloads(cp, 20)
+    let now = held(hp)
+    stop(c)
+    fs_remove_dir_all(d) else |_| {}
+    let each = (now - was) / 20480
+    print("reload_memory: {was} bytes after 5 reloads, {now} after 25, {each} KiB a reload")
+    if a != 5 || b != 20 {
+        print("reload_memory: FAILED — [reload-answers] {a} of 5, then {b} of 20 were complete")
+        return 1
+    }
+    if was <= 0 || now <= 0 || each > 950 {
+        print("reload_memory: FAILED — [reload-one-copy] {each} KiB a reload (at most 950)")
+        return 1
+    }
+    print("reload_memory: a reload keeps one copy")
+    0
+}

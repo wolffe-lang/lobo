@@ -153,9 +153,10 @@ fn slot_line(have: str, done: bool) -> (bool, str) {
 // gets back, and the loop rebuilt this one on every accept, every
 // close and every pass. The counts and marks are now stored in place
 // (`gen_live_add`, `conn_closed`, `gen_note`, `gen_drain`: an index
-// store is legal on every lane at this pin), and the list is rebuilt
-// only when a generation enters or leaves it (`start_reload`,
-// `retire_drop`).
+// store is legal on every lane at this pin), and a generation enters
+// and leaves the list by a move of its row (`start_reload`,
+// `retire_drop`), so a reload keeps one copy of its configuration and
+// not three (lobo#213).
 // ------------------------------------------------------------------
 
 /// One live generation. `state` is "current" (the one accepting new
@@ -337,55 +338,54 @@ fn retire_count(gens: List[GenRow], mut ct: Counters) {
     }
 }
 
-/// The third part: the table without the retiring generations. It
-/// takes the list and moves the rows it keeps. Total.
-fn retire_drop(take gens: List[GenRow]) -> List[GenRow] {
-    var out = List[GenRow]()
-    for g in gens {
+/// The third part: the table without the retiring generations. The rows
+/// it keeps are moved out and back, in their order, and none is copied:
+/// a row holds a whole configuration. Total.
+fn retire_drop(mut gens: List[GenRow]) {
+    var kept = List[GenRow]()
+    while !gens.is_empty() {
+        let g = (mut gens).pop() else {
+            return
+        }
         if !(g.state == "draining" && g.live == 0) {
-            (mut out).push(take g)
+            (mut kept).push(take g)
         }
     }
-    out
+    while !kept.is_empty() {
+        let g = (mut kept).pop() else {
+            return
+        }
+        (mut gens).push(take g)
+    }
 }
 
 /// Begin a reload: mark the current generation draining (as of `now`)
 /// and append the freshly frozen `newconf` as the new current
-/// generation `newgen`. Total.
+/// generation `newgen`. The configuration is moved into its row, and the
+/// rows already there stay where they are. Total.
 fn start_reload(
-    take gens: List[GenRow],
+    mut gens: List[GenRow],
     curgen: int,
-    newconf: config.Conf,
+    take newconf: config.Conf,
     newgen: int,
     newhash: str,
     now: int,
-) -> List[GenRow] {
-    var out = List[GenRow]()
-    for g in gens {
-        if g.gen == curgen {
-            (mut out).push(take GenRow {
-                conf: g.conf,
-                gen: g.gen,
-                live: g.live,
-                state: "draining",
-                loaded_ms: g.loaded_ms,
-                since_ms: now,
-                drained: g.drained,
-                aborted: g.aborted,
-                shash: g.shash,
-                lim: g.lim,
-                mem_hw: g.mem_hw,
-                mem_rt_hw: g.mem_rt_hw,
-                bud_hits: g.bud_hits,
-                shut_ms: g.shut_ms,
-            })
-        } else {
-            (mut out).push(take g)
+) {
+    var i: int = 0
+    while i < gens.len {
+        if gens[i].gen == curgen {
+            gens[i].state = "draining"
+            gens[i].since_ms = now
         }
+        i = i + 1
     }
     let nlim = serve.resolve_limits(newconf)
-    (mut out).push(take GenRow {
-        conf: copy newconf,
+    // lobo#63 (lobo#50): the deadline this generation drains under is
+    // ITS OWN config's, frozen here like the Limits — the oracle's
+    // old worker keeps the value it was started with
+    let shut = shell.shutdown_timeout_ms(newconf)
+    (mut gens).push(take GenRow {
+        conf: newconf,
         gen: newgen,
         live: 0,
         state: "current",
@@ -398,12 +398,8 @@ fn start_reload(
         mem_hw: 0,
         mem_rt_hw: 0,
         bud_hits: 0,
-        // lobo#63 (lobo#50): the deadline this generation drains under is
-        // ITS OWN config's, frozen here like the Limits — the oracle's
-        // old worker keeps the value it was started with
-        shut_ms: shell.shutdown_timeout_ms(newconf),
+        shut_ms: shut,
     })
-    out
 }
 
 /// Build the status stanza (contract §1): the generation table with
@@ -2998,7 +2994,7 @@ fn serve_main(
                                 retire_note(gens, now, mut elog)
                                 in life {
                                     retire_count(gens, mut counters)
-                                    gens = retire_drop(take gens)
+                                    retire_drop(mut gens)
                                 }
                             }
                         } else if verb == "reopen" {
@@ -3091,14 +3087,7 @@ fn serve_main(
                                     } else {
                                         tls_err = nssl.err
                                     }
-                                    gens = start_reload(
-                                        take gens,
-                                        curgen,
-                                        ng.conf,
-                                        ng.gen,
-                                        nhash,
-                                        now,
-                                    )
+                                    start_reload(mut gens, curgen, take ng.conf, ng.gen, nhash, now)
                                 }
                                 if took {
                                     if !tls_err.is_empty() {
@@ -3124,7 +3113,7 @@ fn serve_main(
                                     if gens_retirable(gens) {
                                         retire_note(gens, now, mut elog)
                                         retire_count(gens, mut counters)
-                                        gens = retire_drop(take gens)
+                                        retire_drop(mut gens)
                                     }
                                     // The log outputs follow the CURRENT
                                     // generation (named delta — nginx's old workers
@@ -4923,7 +4912,7 @@ fn serve_main(
                         retire_note(gens, now, mut elog)
                         in life {
                             retire_count(gens, mut counters)
-                            gens = retire_drop(take gens)
+                            retire_drop(mut gens)
                         }
                     }
                     if quitting && crows == 0 {
@@ -7465,7 +7454,7 @@ fn master_main(prefix: str, conf: str, n: int) -> int {
                             ev_event(mut elog, "notice", shell.ev_generation_activated(ng.gen))
                             ev_event(mut elog, "notice", shell.ev_generation_retired(mgen, 0, 0, 0))
                             mgen = ng.gen
-                            mconf = copy ng.conf
+                            mconf = ng.conf
                             // the old generation's log takes its pending
                             // lines and closes; the new one opens at its
                             // first flush
