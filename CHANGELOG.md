@@ -40,6 +40,11 @@ in 0.1.10; every release so far reads the file this way.
   repaired with it: the token of a certificate challenge and the state of a
   stopped worker. These do not need an https upstream.
 
+**A large configuration takes far less memory to start.** What lobo takes to
+work out a configuration's id now grows with the size of the file, no longer
+with its square, and is given back at once. The ids are the same as before
+(lobo#213).
+
 No other answer and no setting changes. The functions that read a number now
 bound it themselves as well (lobo#216).
 
