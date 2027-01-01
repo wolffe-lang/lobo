@@ -3162,10 +3162,21 @@ fn tls_read_raw(mut cli: tlsc.Client) -> List[byte] ! {timeout, closed, io} {
     out
 }
 
+/// Maximum consecutive zero-length TLS 1.3 application-data records (RFC 8446
+/// section 5.1) accepted without payload bytes between them. Legitimate peers
+/// send at most a few empty records, whereas an uncapped loop lets a hostile
+/// upstream hold a worker exchange open indefinitely without tripping
+/// `proxy_read_timeout`. 64 covers legitimate bursts while cutting off floods
+/// well below nginx's 800-record cap.
+fn max_empty_tls_records() -> int {
+    64
+}
+
 /// Read the upstream response head off the TLS session as UTF-8 plus raw
 /// leftover body bytes, bounding cumulative interim 1xx and final head bytes
-/// at 65,536 B, freeing per-read buffers immediately, and skipping zero-length
-/// TLS application-data records (RFC 8446 section 5.1).
+/// at 65,536 B, freeing per-read buffers immediately (including zero-length
+/// TLS application-data records, RFC 8446 section 5.1), and capping
+/// consecutive empty TLS records at `max_empty_tls_records()`.
 /// Rows: `timeout` (504), `closed` (502), `gone` (499), `stopped` (497), `io` (502).
 fn tls_read_head_raw(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, List[byte]) ! {
     timeout,
@@ -3174,45 +3185,10 @@ fn tls_read_head_raw(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, List[
     stopped,
     io,
 } {
-    var first = List[byte]()
-    while first.is_empty() {
-        let wr0 = up_wait_stream(up, mut w)
-        if wr0 == 504 {
-            return timeout
-        }
-        if wr0 == 499 {
-            return gone
-        }
-        if wr0 == 497 {
-            return stopped
-        }
-        if wr0 != 0 {
-            return io
-        }
-        first = tls_read_raw(mut cli) else |e| match e {
-            timeout => { return timeout },
-            closed => { return closed },
-            io => { return io },
-        }
-    }
-    let fh0 = find_final_head_raw(first, 0, 0, 0)
-    if fh0.0 == 1 {
-        let tf = fh0.3 + 4
-        let rest = if tf < first.len { first[tf..first.len] } else { List[byte]() }
-        return (fh0.2, rest)
-    }
-    if fh0.0 == 2 {
-        return io
-    }
     var buf = List[byte]()
-    if fh0.1 < first.len {
-        let rem0 = first[fh0.1..first.len]
-        for x in rem0 {
-            (mut buf).push(x)
-        }
-    }
-    var skipped = fh0.4
-    var seen = buf.len
+    var skipped: int = 0
+    var seen: int = 0
+    var empty_run: int = 0
     loop {
         let wr = up_wait_stream(up, mut w)
         if wr == 504 {
@@ -3248,6 +3224,9 @@ fn tls_read_head_raw(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, List[
                 if piece.is_empty() {
                     empty_rec = true
                 } else {
+                    if buf.is_empty() {
+                        (mut buf).reserve(piece.len)
+                    }
                     for x in piece {
                         (mut buf).push(x)
                     }
@@ -3264,8 +3243,13 @@ fn tls_read_head_raw(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, List[
             return io
         }
         if empty_rec {
+            empty_run = empty_run + 1
+            if empty_run > max_empty_tls_records() {
+                return io
+            }
             continue
         }
+        empty_run = 0
         let fh = find_final_head_raw(buf, 0, seen, skipped)
         if fh.0 == 1 {
             let tf = fh.3 + 4
@@ -3295,54 +3279,6 @@ fn tls_read_head_raw(mut cli: tlsc.Client, up: int, mut w: Watch) -> (str, List[
             seen = buf.len
         }
     }
-}
-
-/// Read one decrypted TLS record and advance chunk decoding inside an
-/// ephemeral region so the raw wire read dies immediately. Skips zero-length
-/// application-data records (RFC 8446 section 5.1) without flagging an error.
-fn tls_read_chunk_dec(mut cli: tlsc.Client, cst0: int, cn0: int) -> (
-    int,
-    int,
-    List[byte],
-    bool,
-    bool,
-) {
-    copy region tc {
-        var r_bad = false
-        let piece = tls_read_raw(mut cli) else |_| {
-            r_bad = true
-            List[byte]()
-        }
-        if r_bad {
-            (cst0, cn0, List[byte](), false, true)
-        } else if piece.is_empty() {
-            (cst0, cn0, List[byte](), false, false)
-        } else {
-            chunk_stream_step(cst0, cn0, piece, 0)
-        }
-    }
-}
-
-/// Read one decrypted TLS record for close-delimited streaming. Status:
-/// 0 bytes (including empty application-data record to skip), 1 clean eof,
-/// 2 io/reset error, 3 timeout. Only `closed` with `os_error() == 0` is EOF.
-fn tls_read_close_piece(mut cli: tlsc.Client) -> (List[byte], int) {
-    var st: int = 0
-    let piece = tls_read_raw(mut cli) else |e| match e {
-        closed => {
-            st = 1
-            List[byte]()
-        },
-        timeout => {
-            st = 3
-            List[byte]()
-        },
-        io => {
-            st = 2
-            List[byte]()
-        },
-    }
-    (piece, st)
 }
 
 /// Inner helper for `tls_handshake` so `tlsc.begin` can early-return without
@@ -3473,6 +3409,7 @@ fn stream_tls_cl(
     }
     if want < 16384 {
         var pre = if rest.is_empty() { List[byte]() } else { copy rest }
+        var empty_run: int = 0
         while pre.len < want {
             let wr = up_wait_stream(up, mut w)
             if wr == 499 || wr == 497 || wr == 504 {
@@ -3483,6 +3420,7 @@ fn stream_tls_cl(
             }
             var r_to = false
             var r_bad = false
+            var empty_rec = false
             region rd {
                 let piece = tls_read_raw(mut cli) else |e| match e {
                     timeout => {
@@ -3498,13 +3436,17 @@ fn stream_tls_cl(
                         List[byte]()
                     },
                 }
-                if !r_to && !r_bad && !piece.is_empty() {
-                    let need = want - pre.len
-                    let tn = if piece.len <= need { piece.len } else { need }
-                    var j: int = 0
-                    while j < tn {
-                        (mut pre).push(piece[j])
-                        j = j + 1
+                if !r_to && !r_bad {
+                    if piece.is_empty() {
+                        empty_rec = true
+                    } else {
+                        let need = want - pre.len
+                        let tn = if piece.len <= need { piece.len } else { need }
+                        var j: int = 0
+                        while j < tn {
+                            (mut pre).push(piece[j])
+                            j = j + 1
+                        }
                     }
                 }
             }
@@ -3513,6 +3455,14 @@ fn stream_tls_cl(
             }
             if r_bad {
                 return 599
+            }
+            if empty_rec {
+                empty_run = empty_run + 1
+                if empty_run > max_empty_tls_records() {
+                    return 599
+                }
+            } else {
+                empty_run = 0
             }
         }
         let we = flush_head_pair(
@@ -3546,6 +3496,7 @@ fn stream_tls_cl(
         return io
     }
     var sent: int = rest.len
+    var empty_run: int = 0
     while sent < want {
         let wr = up_wait_stream(up, mut w)
         if wr != 0 {
@@ -3560,6 +3511,7 @@ fn stream_tls_cl(
             return 598
         }
         var broke = false
+        var empty_rec = false
         var cl_err: int = 0
         region chunk {
             let rem = want - sent
@@ -3567,16 +3519,20 @@ fn stream_tls_cl(
                 broke = true
                 List[byte]()
             }
-            if !broke && !piece.is_empty() {
-                let tn = if piece.len <= rem { piece.len } else { rem }
-                let to_send = if tn == piece.len {
-                    piece
+            if !broke {
+                if piece.is_empty() {
+                    empty_rec = true
                 } else {
-                    piece[0..tn]
-                }
-                cl_err = write_bytes_client(client, to_send)
-                if cl_err == 0 {
-                    sent = sent + tn
+                    let tn = if piece.len <= rem { piece.len } else { rem }
+                    let to_send = if tn == piece.len {
+                        piece
+                    } else {
+                        piece[0..tn]
+                    }
+                    cl_err = write_bytes_client(client, to_send)
+                    if cl_err == 0 {
+                        sent = sent + tn
+                    }
                 }
             }
         }
@@ -3595,6 +3551,16 @@ fn stream_tls_cl(
             pacc.body_bytes = sent
             return 598
         }
+        if empty_rec {
+            empty_run = empty_run + 1
+            if empty_run > max_empty_tls_records() {
+                pacc.status = sc
+                pacc.body_bytes = sent
+                return 598
+            }
+        } else {
+            empty_run = 0
+        }
     }
     pacc.status = sc
     pacc.body_bytes = sent
@@ -3602,8 +3568,9 @@ fn stream_tls_cl(
 }
 
 /// Stream a TLS chunked upstream body in bounded memory, decoding to raw
-/// bytes without Transfer-Encoding for HTTP/1.0 clients and skipping
-/// zero-length TLS application-data records (RFC 8446 section 5.1).
+/// bytes without Transfer-Encoding for HTTP/1.0 clients, skipping zero-length
+/// TLS application-data records (RFC 8446 section 5.1) in ephemeral regions,
+/// and capping consecutive empty records at `max_empty_tls_records()`.
 fn stream_tls_chunked(
     client: int,
     mut cli: tlsc.Client,
@@ -3655,7 +3622,9 @@ fn stream_tls_chunked(
         return 0
     }
     var streamed = false
+    var sent_close_head = false
     var sent: int = 0
+    var empty_run: int = 0
     if pre.len >= 16384 {
         let we = flush_head_pair(
             client,
@@ -3675,6 +3644,9 @@ fn stream_tls_chunked(
         }
         if we == 2 {
             return io
+        }
+        if !http11 {
+            sent_close_head = true
         }
         sent = pre.len
         streamed = true
@@ -3697,97 +3669,138 @@ fn stream_tls_chunked(
             return 598
         }
         if !streamed {
-            let cs = tls_read_chunk_dec(mut cli, cst, cn)
-            if cs.4 {
+            var r_bad = false
+            var empty_rec = false
+            var cl_err: int = 0
+            region rd {
+                let piece = tls_read_raw(mut cli) else |_| {
+                    r_bad = true
+                    List[byte]()
+                }
+                if !r_bad {
+                    if piece.is_empty() {
+                        empty_rec = true
+                    } else {
+                        let cs = chunk_stream_step(cst, cn, piece, 0)
+                        if cs.4 {
+                            r_bad = true
+                        } else {
+                            cst = cs.0
+                            cn = cs.1
+                            cdone = cs.3
+                            let dec_p = cs.2
+                            if pre.len + dec_p.len >= 16384 || cdone {
+                                let bm_f = if http11 {
+                                    2
+                                } else if cdone {
+                                    1
+                                } else {
+                                    3
+                                }
+                                let want_f = if !http11 && cdone {
+                                    pre.len + dec_p.len
+                                } else {
+                                    0
+                                }
+                                cl_err = flush_head_pair(
+                                    client,
+                                    parsed,
+                                    bm_f,
+                                    want_f,
+                                    token,
+                                    date,
+                                    keep,
+                                    pre,
+                                    dec_p,
+                                    http11,
+                                    http11 && cdone,
+                                )
+                                if cl_err == 0 {
+                                    if bm_f == 3 {
+                                        sent_close_head = true
+                                    }
+                                    sent = pre.len + dec_p.len
+                                    streamed = true
+                                    (mut pre).clear()
+                                }
+                            } else {
+                                for db in dec_p {
+                                    (mut pre).push(db)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if cl_err == 1 {
+                return closed
+            }
+            if cl_err == 2 {
+                return io
+            }
+            if r_bad {
                 return 599
             }
-            cst = cs.0
-            cn = cs.1
-            cdone = cs.3
-            let dec_p = cs.2
-            if pre.len + dec_p.len >= 16384 || cdone {
-                let bm_f = if http11 {
-                    2
-                } else if cdone {
-                    1
-                } else {
-                    3
+            if empty_rec {
+                empty_run = empty_run + 1
+                if empty_run > max_empty_tls_records() {
+                    return 599
                 }
-                let want_f = if !http11 && cdone { pre.len + dec_p.len } else { 0 }
-                let we = flush_head_pair(
-                    client,
-                    parsed,
-                    bm_f,
-                    want_f,
-                    token,
-                    date,
-                    keep,
-                    pre,
-                    dec_p,
-                    http11,
-                    http11 && cdone,
-                )
-                if we == 1 {
-                    return closed
-                }
-                if we == 2 {
-                    return io
-                }
-                sent = pre.len + dec_p.len
-                streamed = true
-                (mut pre).clear()
             } else {
-                for db in dec_p {
-                    (mut pre).push(db)
-                }
+                empty_run = 0
             }
         } else {
             var broke = false
+            var empty_rec = false
             var cl_err: int = 0
             region chunk {
                 let piece = tls_read_raw(mut cli) else |_| {
                     broke = true
                     List[byte]()
                 }
-                if !broke && !piece.is_empty() {
-                    let cs = chunk_stream_step(cst, cn, piece, 0)
-                    if cs.4 {
-                        broke = true
+                if !broke {
+                    if piece.is_empty() {
+                        empty_rec = true
                     } else {
-                        cst = cs.0
-                        cn = cs.1
-                        cdone = cs.3
-                        let dec = cs.2
-                        let dlen = dec.len
-                        if http11 {
-                            if dlen > 0 || cdone {
-                                var parts = List[List[byte]]()
-                                if dlen > 0 {
-                                    let cpre = "{hex_lower(dlen)}\r\n".bytes()
-                                    (mut parts).push(take cpre)
-                                    (mut parts).push(take dec)
-                                    let csuf = if cdone {
-                                        "\r\n0\r\n\r\n".bytes()
+                        let cs = chunk_stream_step(cst, cn, piece, 0)
+                        if cs.4 {
+                            broke = true
+                        } else {
+                            cst = cs.0
+                            cn = cs.1
+                            cdone = cs.3
+                            let dec = cs.2
+                            let dlen = dec.len
+                            if http11 {
+                                if dlen > 0 || cdone {
+                                    var parts = List[List[byte]]()
+                                    if dlen > 0 {
+                                        let cpre = "{hex_lower(dlen)}\r\n".bytes()
+                                        (mut parts).push(take cpre)
+                                        (mut parts).push(take dec)
+                                        let csuf = if cdone {
+                                            "\r\n0\r\n\r\n".bytes()
+                                        } else {
+                                            "\r\n".bytes()
+                                        }
+                                        (mut parts).push(take csuf)
                                     } else {
-                                        "\r\n".bytes()
+                                        let cz = "0\r\n\r\n".bytes()
+                                        (mut parts).push(take cz)
                                     }
-                                    (mut parts).push(take csuf)
-                                } else {
-                                    let cz = "0\r\n\r\n".bytes()
-                                    (mut parts).push(take cz)
+                                    net_writev(client, parts) else |e| match e {
+                                        closed => { cl_err = 1 },
+                                        io => { cl_err = 2 },
+                                    }
+                                    if cl_err == 0 {
+                                        sent = sent + dlen
+                                    }
                                 }
-                                net_writev(client, parts) else |e| match e {
-                                    closed => { cl_err = 1 },
-                                    io => { cl_err = 2 },
-                                }
+                            } else if dlen > 0 {
+                                cl_err = write_bytes_client(client, dec)
                                 if cl_err == 0 {
                                     sent = sent + dlen
                                 }
-                            }
-                        } else if dlen > 0 {
-                            cl_err = write_bytes_client(client, dec)
-                            if cl_err == 0 {
-                                sent = sent + dlen
                             }
                         }
                     }
@@ -3808,17 +3821,28 @@ fn stream_tls_chunked(
                 pacc.body_bytes = sent
                 return 598
             }
+            if empty_rec {
+                empty_run = empty_run + 1
+                if empty_run > max_empty_tls_records() {
+                    pacc.status = sc
+                    pacc.body_bytes = sent
+                    return 598
+                }
+            } else {
+                empty_run = 0
+            }
         }
     }
     pacc.status = sc
     pacc.body_bytes = sent
-    if http11 { 0 } else { 1 }
+    if sent_close_head { 1 } else { 0 }
 }
 
 /// Stream a TLS close-delimited upstream body in bounded memory.
 /// Skips zero-length TLS application-data records (RFC 8446 section 5.1; only
-/// `closed` with `os_error() == 0` ends the body) and treats read timeouts and
-/// TCP resets as broken answers both below and past 16,384 bytes.
+/// `closed` with `os_error() == 0` ends the body) in ephemeral regions, caps
+/// consecutive empty records at `max_empty_tls_records()`, and treats read
+/// timeouts and TCP resets as broken answers both below and past 16,384 bytes.
 fn stream_tls_close(
     client: int,
     mut cli: tlsc.Client,
@@ -3838,6 +3862,7 @@ fn stream_tls_close(
     var pre = if rest.is_empty() { List[byte]() } else { copy rest }
     var streamed = false
     var sent: int = 0
+    var empty_run: int = 0
     if pre.len >= 16384 {
         let we = flush_head_pair(
             client,
@@ -3888,47 +3913,78 @@ fn stream_tls_close(
             return 598
         }
         if !streamed {
-            let pr = tls_read_close_piece(mut cli)
-            if pr.1 == 3 {
+            var r_st: int = 0
+            var empty_rec = false
+            var cl_err: int = 0
+            region rd {
+                let piece = tls_read_raw(mut cli) else |e| match e {
+                    closed => {
+                        r_st = 1
+                        List[byte]()
+                    },
+                    timeout => {
+                        r_st = 3
+                        List[byte]()
+                    },
+                    io => {
+                        r_st = 2
+                        List[byte]()
+                    },
+                }
+                if r_st == 0 {
+                    if piece.is_empty() {
+                        empty_rec = true
+                    } else if pre.len + piece.len >= 16384 {
+                        cl_err = flush_head_pair(
+                            client,
+                            parsed,
+                            s_bm,
+                            0,
+                            token,
+                            date,
+                            keep,
+                            pre,
+                            piece,
+                            http11,
+                            false,
+                        )
+                        if cl_err == 0 {
+                            sent = pre.len + piece.len
+                            streamed = true
+                            (mut pre).clear()
+                        }
+                    } else {
+                        for b in piece {
+                            (mut pre).push(b)
+                        }
+                    }
+                }
+            }
+            if cl_err == 1 {
+                return closed
+            }
+            if cl_err == 2 {
+                return io
+            }
+            if r_st == 3 {
                 return 504
             }
-            if pr.1 == 2 {
+            if r_st == 2 {
                 return 599
             }
-            if pr.1 == 1 {
+            if r_st == 1 {
                 eof = true
-            } else if pr.0.is_empty() {
-                continue
-            } else if pre.len + pr.0.len >= 16384 {
-                let we = flush_head_pair(
-                    client,
-                    parsed,
-                    s_bm,
-                    0,
-                    token,
-                    date,
-                    keep,
-                    pre,
-                    pr.0,
-                    http11,
-                    false,
-                )
-                if we == 1 {
-                    return closed
+            } else if empty_rec {
+                empty_run = empty_run + 1
+                if empty_run > max_empty_tls_records() {
+                    return 599
                 }
-                if we == 2 {
-                    return io
-                }
-                sent = pre.len + pr.0.len
-                streamed = true
-                (mut pre).clear()
             } else {
-                for b in pr.0 {
-                    (mut pre).push(b)
-                }
+                empty_run = 0
             }
         } else {
             var read_err = false
+            var empty_rec = false
             var cl_err: int = 0
             region chunk {
                 var r_end = false
@@ -3952,27 +4008,27 @@ fn stream_tls_close(
                         if http11 {
                             cl_err = write_bytes_client(client, chunk_frame_bytes(empty, true))
                         }
-                    } else if !piece.is_empty() {
-                        if http11 {
-                            let plen = piece.len
-                            var parts = List[List[byte]]()
-                            let cpre = "{hex_lower(plen)}\r\n".bytes()
-                            (mut parts).push(take cpre)
-                            (mut parts).push(take piece)
-                            let csuf = "\r\n".bytes()
-                            (mut parts).push(take csuf)
-                            net_writev(client, parts) else |e| match e {
-                                closed => { cl_err = 1 },
-                                io => { cl_err = 2 },
-                            }
-                            if cl_err == 0 {
-                                sent = sent + plen
-                            }
-                        } else {
-                            cl_err = write_bytes_client(client, piece)
-                            if cl_err == 0 {
-                                sent = sent + piece.len
-                            }
+                    } else if piece.is_empty() {
+                        empty_rec = true
+                    } else if http11 {
+                        let plen = piece.len
+                        var parts = List[List[byte]]()
+                        let cpre = "{hex_lower(plen)}\r\n".bytes()
+                        (mut parts).push(take cpre)
+                        (mut parts).push(take piece)
+                        let csuf = "\r\n".bytes()
+                        (mut parts).push(take csuf)
+                        net_writev(client, parts) else |e| match e {
+                            closed => { cl_err = 1 },
+                            io => { cl_err = 2 },
+                        }
+                        if cl_err == 0 {
+                            sent = sent + plen
+                        }
+                    } else {
+                        cl_err = write_bytes_client(client, piece)
+                        if cl_err == 0 {
+                            sent = sent + piece.len
                         }
                     }
                 }
@@ -3991,6 +4047,16 @@ fn stream_tls_close(
                 pacc.status = sc
                 pacc.body_bytes = sent
                 return 598
+            }
+            if empty_rec {
+                empty_run = empty_run + 1
+                if empty_run > max_empty_tls_records() {
+                    pacc.status = sc
+                    pacc.body_bytes = sent
+                    return 598
+                }
+            } else {
+                empty_run = 0
             }
         }
     }
