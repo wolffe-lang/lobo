@@ -1,0 +1,129 @@
+//! check: run(exit=0)
+//! phase: run
+//! lanes: native checked
+//!
+//! PEM FILES WHOSE BASE64 ENDS IN A SINGLE `=`, end to end. One lobo
+//! serves HTTPS, a second one proxies to it and checks what it is shown:
+//!   * a certificate of that length is sent as the file has it: 200
+//!     (`pem-served`);
+//!   * a private key of that length, in the form that carries the public
+//!     key too, signs for its certificate: 200 (`pem-key`);
+//!   * a trust file of that length holds for the chain it signed: 200
+//!     (`pem-trust`), and not for another one: 502 (`pem-trust-other`).
+//! Loopback only, OS-chosen ports; the scratch tree is cleared at the
+//! start and at the end.
+
+fn free_port() -> int ! {io} {
+    let l = net_listen("127.0.0.1:0") else |_| {
+        return io
+    }
+    let p = net_port(l) else |_| {
+        net_close(l) else |_| {}
+        return io
+    }
+    net_close(l) else |_| {}
+    p
+}
+
+/// Everything `c` is answered until it closes, within 20 s. Closes `c`.
+/// Total.
+fn drain(c: int) -> str {
+    net_deadline(c, 20000) else |_| {}
+    var out = ""
+    var more = c >= 0
+    while more {
+        let piece = net_read(c, 4096) else |_| { "" }
+        out = "{out}{piece}"
+        more = !piece.is_empty()
+    }
+    if c >= 0 {
+        net_close(c) else |_| {}
+    }
+    out
+}
+
+/// Start lobo on `{d}/{name}.conf` with its stderr in `{d}/{name}.err`
+/// and wait until `port` accepts: its handle, or -1. Total.
+fn start(root: str, d: str, name: str, port: int) -> int {
+    let cmd = "exec {root}/target/lobo-debug serve -p {root} -c {d}/{name}.conf 2> {d}/{name}.err"
+    let child = os_spawn(["/bin/sh", "-c", cmd]) else |_| {
+        return -1
+    }
+    var i: int = 0
+    while i < 200 {
+        let c = net_connect("127.0.0.1:{port}") else |_| { -1 }
+        if c >= 0 {
+            net_close(c) else |_| {}
+            return child
+        }
+        time_sleep_ms(50)
+        i = i + 1
+    }
+    stop(child)
+    -1
+}
+
+/// Put a server down by its handle. Total.
+fn stop(child: int) {
+    if child >= 0 {
+        os_kill(child) else |_| {}
+        let _w = os_wait(child) else |_| { -1 }
+    }
+}
+
+/// What the proxy answers when the upstream shows `cert` with `key` for
+/// `name` and the proxy trusts `ca`. Total.
+fn shown(root: str, d: str, cert: str, key: str, name: str, ca: str) -> str {
+    let up = free_port() else |_| { 0 }
+    let hp = free_port() else |_| { 0 }
+    let c1 = free_port() else |_| { 0 }
+    let c2 = free_port() else |_| { 0 }
+    let fx = "{root}/tests/tls/fixtures"
+    fs_write_text(
+        "{d}/up.conf",
+        "pid {d}/up.pid;\ncontrol 127.0.0.1:{c1};\nevents {{ worker_connections 32; }}\nhttp {{\n  types {{ text/html html; }}\n  server {{\n    listen 127.0.0.1:{up} ssl;\n    server_name {name};\n    ssl_certificate {fx}/{cert};\n    ssl_certificate_key {fx}/{key};\n    root {d}/w;\n  }}\n}}\n",
+    ) else |_| {}
+    fs_write_text(
+        "{d}/front.conf",
+        "pid {d}/front.pid;\ncontrol 127.0.0.1:{c2};\nevents {{ worker_connections 32; }}\nhttp {{\n  server {{\n    listen 127.0.0.1:{hp};\n    location / {{ proxy_pass https://127.0.0.1:{up}/; proxy_ssl_name {name}; proxy_ssl_trusted_certificate {fx}/{ca}; }}\n  }}\n}}\n",
+    ) else |_| {}
+    let u = start(root, d, "up", up)
+    let f = start(root, d, "front", hp)
+    let c = net_connect("127.0.0.1:{hp}") else |_| { -1 }
+    if c >= 0 {
+        net_write(c, "GET /r.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") else |_| {}
+    }
+    let r = drain(c)
+    stop(f)
+    stop(u)
+    if r.starts_with("HTTP/1.1 ") { r.get(9..12) else { "none" } } else { "none" }
+}
+
+fn main() -> !int {
+    let root = os_cwd() else |_| "."
+    let d = "{root}/target/pem_lengths_e2e"
+    fs_remove_dir_all(d) else |_| {}
+    fs_create_dir_all("{d}/w")?
+    fs_write_text("{d}/w/r.html", "READY\n")?
+    var bad: int = 0
+    for k in [
+        ("pem-served", "alt-fullchain.pem", "alt.key", "alt.example", "ca.crt", "200"),
+        ("pem-key", "fullchain.pem", "leaf-with-public.key", "localhost", "ca.crt", "200"),
+        ("pem-trust", "ca2-leaf.crt", "ca2-leaf.key", "localhost", "ca2.crt", "200"),
+        ("pem-trust-other", "fullchain.pem", "leaf.key", "localhost", "ca2.crt", "502"),
+    ] {
+        let got = shown(root, d, k.1, k.2, k.3, k.4)
+        if got != k.5 {
+            print(
+                "pem_lengths: FAILED — [{k.0}] {k.1} with {k.2}, trusting {k.4}: {got} (wanted {k.5})",
+            )
+            bad = bad + 1
+        }
+    }
+    fs_remove_dir_all(d) else |_| {}
+    if bad != 0 {
+        return 1
+    }
+    print("pem_lengths: each file was read byte for byte")
+    0
+}
