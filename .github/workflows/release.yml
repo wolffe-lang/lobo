@@ -314,16 +314,22 @@ jobs:
           fi
           test "$(cut -f1 releases.tsv)" = "$RELEASE_ID" \
             || { echo "::error::the one release on $tag is $(cut -f1 releases.tsv), not the $RELEASE_ID this run created"; exit 1; }
-          test "$(cut -f2 releases.tsv)" = "true" \
-            || { echo "::error::release $RELEASE_ID is already public before publish ran"; exit 1; }
+          # The release may be public already: the Linux archive can be published
+          # by hand while the macOS leg waits for a runner. It is then verified
+          # as it stands, and the learner smoke still runs.
+          draft=$(cut -f2 releases.tsv)
           gh api --paginate "repos/${GH_REPO}/releases/${RELEASE_ID}/assets" --jq '.[].name' | sort | tee assets.txt
           archives=$(grep -c "\.tar\.gz$" assets.txt || true)
           digests=$(grep -c "\.tar\.gz\.sha256$" assets.txt || true)
           if [ "$archives" -lt 2 ] || [ "$digests" -lt 2 ]; then
-            echo "publish: $tag carries $archives archives and $digests digests, wanted 2 and 2 (linux x86-64, macOS aarch64) — leaving it a draft" >&2
+            echo "publish: $tag carries $archives archives and $digests digests, wanted 2 and 2 (linux x86-64, macOS aarch64) — draft=$draft, left as it is" >&2
             exit 1
           fi
-          gh api --method PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" -F draft=false --jq '"published \(.tag_name) (draft=\(.draft))"'
+          case "$draft" in
+            true) gh api --method PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" -F draft=false --jq '"published \(.tag_name) (draft=\(.draft))"' ;;
+            false) echo "publish: $tag was public before this job; verifying it as it stands" ;;
+            *) echo "::error::release $RELEASE_ID reports draft=$draft"; exit 1 ;;
+          esac
           # After: still one release on the tag, no draft, four assets.
           gh api --paginate "repos/${GH_REPO}/releases" \
             --jq ".[] | select(.tag_name == \"${tag}\") | \"\(.id)\t\(.draft)\t\(.assets | length)\"" \
